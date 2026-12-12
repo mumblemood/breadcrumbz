@@ -611,8 +611,10 @@ class PolaroidOverlay(
         hitIds: List<String>? = listOf(photo.id),
     ) {
         val bitmap = motion.bitmap(photo.fileName) { filePath(photo.fileName) }
-        val ratio = bitmap?.let { it.width.toFloat() / it.height.coerceAtLeast(1) } ?: (4f / 3f)
-        val naturalHeight = imageWidth / ratio.coerceAtLeast(0.01f)
+        // Gleiches Format wie in zl, Notizbuch und Detail (PolaroidFormat).
+        val ratio = bitmap?.let { PolaroidFormat.aspect(it.width, it.height) }
+            ?: PolaroidFormat.DEFAULT_ASPECT
+        val naturalHeight = imageWidth / ratio
         // Rahmen passt sich an: Breite wird proportional mitgezogen, nie verzerrt.
         val imageHeight = naturalHeight.coerceIn(60f * scale, 120f * scale)
         val fittedWidth = imageWidth * (imageHeight / naturalHeight)
@@ -660,7 +662,13 @@ class PolaroidOverlay(
             rect.bottom - captionHeight,
         )
         if (bitmap != null) {
-            canvas.drawBitmap(bitmap, null, imageRect, bitmapPaint)
+            val crop = PolaroidFormat.cropRect(bitmap.width, bitmap.height)
+            canvas.drawBitmap(
+                bitmap,
+                android.graphics.Rect(crop[0], crop[1], crop[2], crop[3]),
+                imageRect,
+                bitmapPaint,
+            )
         } else {
             canvas.drawRect(imageRect, emptyImagePaint)
         }

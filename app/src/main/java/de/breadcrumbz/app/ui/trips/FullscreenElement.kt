@@ -89,6 +89,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
+import de.breadcrumbz.app.ui.map.PolaroidFormat
 import de.breadcrumbz.app.data.photo.PhotoImporter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -339,9 +340,13 @@ private fun PhotoPolaroidDetail(
         }
     }
 
+    val photoAspect = bitmap?.let { PolaroidFormat.aspect(it.width, it.height) }
+        ?: PolaroidFormat.DEFAULT_ASPECT
+    // Hochformat: schmaler statt endlos hoch (Bild höchstens ~400 dp).
+    val cardWidth = minOf(300f, 400f * photoAspect + 24f).dp
     Column(
         modifier = Modifier
-            .width(300.dp)
+            .width(cardWidth)
             .graphicsLayer(
                 scaleX = scale,
                 scaleY = scale,
@@ -358,7 +363,8 @@ private fun PhotoPolaroidDetail(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(4f / 3f)
+                // Gleiches Format wie auf Karte, zl und im Notizbuch.
+                .aspectRatio(photoAspect)
                 .clip(RoundedCornerShape(2.dp))
                 .background(Color(0xFFE7DAC2))
                 .clickable(enabled = !readOnly) {
@@ -1406,8 +1412,8 @@ private fun NotebookPhotoStack(
         val pileShift = with(density) { (areaWidth * 0.62f).toPx() }
         photos.forEachIndexed { index, photo ->
             val bitmap = photoBitmap(photo.id)
-            val ratio = bitmap?.let { it.width.toFloat() / it.height.coerceAtLeast(1) }
-                ?.coerceIn(0.56f, 1.78f) ?: 1.33f
+            val ratio = bitmap?.let { PolaroidFormat.aspect(it.width, it.height) }
+                ?: PolaroidFormat.DEFAULT_ASPECT
             val imageWidth = minOf(photoHeight * ratio, maxPhotoWidth)
             val imageHeight = imageWidth / ratio
             val progress = (position.value - index).coerceIn(0f, 1f)
