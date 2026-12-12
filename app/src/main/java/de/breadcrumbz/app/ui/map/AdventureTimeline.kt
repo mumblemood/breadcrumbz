@@ -815,7 +815,8 @@ fun AdventureTimeline(
             val dayPad = with(density) { 10.dp.toPx() }
             val entryPad = entryPadPx
             val dayTopPx = with(density) { 24.dp.toPx() }
-            val dayBottomPx = with(density) { (maxHeight - 10.dp).toPx() }
+            val timelineHeight = maxHeight
+            val dayBottomPx = with(density) { (timelineHeight - 10.dp).toPx() }
             // Unten ebenfalls 10 dp zwischen Eintrags- und Tagesrahmen.
             val entryBottomPx = dayBottomPx - dayPad
 
@@ -1066,7 +1067,7 @@ fun AdventureTimeline(
                     val lineY = with(density) { pointY(lastContentIndex).toDp() }
                     val boardTop = cardTopDp + 6.dp
                     // Der Pfosten endet 10 dp über dem unteren Rand – wie die Rahmen.
-                    val postBottom = minOf(boardTop + 64.dp, maxHeight - 10.dp)
+                    val postBottom = minOf(boardTop + 64.dp, timelineHeight - 10.dp)
                     // Pfosten: von der Linie bis unter das Schild.
                     Box(
                         modifier = Modifier
