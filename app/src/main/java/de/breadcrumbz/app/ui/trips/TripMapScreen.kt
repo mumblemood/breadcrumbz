@@ -971,20 +971,24 @@ fun TripMapScreen(
         val fresh = mutableMapOf<String, List<GeoPoint>>()
         routeSegments.forEach { segment ->
             val mode = segmentModes[segment.key] ?: return@forEach
-            if (mode == TransportMode.CAR || mode == TransportMode.CAMPER) {
-                routingService.route(segment.points)?.let { fresh[segment.key] = it }
-            }
+            val profile = when (mode) {
+                TransportMode.CAR, TransportMode.CAMPER -> RoutingService.Profile.DRIVING
+                TransportMode.WALK -> RoutingService.Profile.WALKING
+                else -> null
+            } ?: return@forEach
+            routingService.route(segment.points, profile)?.let { fresh[segment.key] = it }
         }
         onlinePoints = fresh
     }
 
-    // Nur Straßenpunkte für Abschnitte verwenden, die auch gerade ein Auto
-    // oder Wohnmobil nutzen – doppelter Schutz gegen veraltete Antworten.
+    // Nur Online-Punkte für Abschnitte verwenden, die gerade Auto, Wohnmobil
+    // oder zu Fuß nutzen – doppelter Schutz gegen veraltete Antworten.
     val effectiveOnlinePoints = remember(onlinePoints, segmentModes, routeSegments) {
         val allowed = routeSegments.map { it.key }.toSet()
         onlinePoints.filterKeys { key ->
             val mode = if (key in allowed) segmentModes[key] else null
-            mode == TransportMode.CAR || mode == TransportMode.CAMPER
+            mode == TransportMode.CAR || mode == TransportMode.CAMPER ||
+                mode == TransportMode.WALK
         }
     }
 
