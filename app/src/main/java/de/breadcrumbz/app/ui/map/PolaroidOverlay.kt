@@ -9,6 +9,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.LruCache
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -17,7 +18,98 @@ import de.breadcrumbz.app.domain.model.Photo
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Overlay
+import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Lage einer Polaroid-Karte relativ zum eigenen Aufnahmeort (Pixel).
+ * [x]/[y]: wo die Nadelspitze der Karte sitzt, [ox]/[oy]: wo die Nadel in
+ * der Karte steckt (Stapelmitte oder eigener Ort).
+ */
+internal data class CardPose(
+    val x: Float,
+    val y: Float,
+    val ox: Float,
+    val oy: Float,
+    val rotation: Float,
+    val alpha: Float,
+    val needle: Float,
+)
+
+/**
+ * Bewegungs-Gedächtnis der Foto-Ebene. Die Ebene selbst wird bei jeder
+ * Zustandsänderung neu gebaut – dieses Objekt überlebt das und weiß deshalb,
+ * wo jede Karte gerade liegt. So können Fotos weich an ihren neuen Platz
+ * fliegen, statt zu springen. Außerdem hält es die Bilder vor (im Hintergrund
+ * geladen), damit beim Auffächern nichts ruckelt.
+ */
+class PolaroidMotion {
+    internal class Card(var key: String, var current: CardPose) {
+        var from: CardPose = current
+        var start = 0L
+        var delay = 0L
+        var duration = 0L
+        /** 0 = umsortieren, 1 = auffächern (federt nach), 2 = zusammenlegen. */
+        var kind = 0
+    }
+
+    internal val cards = HashMap<String, Card>()
+
+    private companion object {
+        /** Ein gemeinsamer Hintergrund-Lader für alle Karten-Ansichten. */
+        val LOADER = Executors.newSingleThreadExecutor()
+    }
+    /** Stapel des letzten Bildes: wer zusammen lag, bleibt etwas länger zusammen. */
+    internal var bucketOf = HashMap<String, String>()
+    internal var expandedIds: Set<String> = emptySet()
+    internal var collapseRequestedFor: Set<String>? = null
+
+    // Weiches Ein-/Ausblenden des Schleiers und des „zusammenlegen“-Zettels.
+    internal var fanOpen = false
+    internal var fanFrom = 0f
+    internal var fanStart = 0L
+
+    internal fun fanProgress(now: Long): Float {
+        val t = ((now - fanStart) / 260f).coerceIn(0f, 1f)
+        val eased = 1f - (1f - t) * (1f - t)
+        val target = if (fanOpen) 1f else 0f
+        return fanFrom + (target - fanFrom) * eased
+    }
+
+    internal fun setFanOpen(open: Boolean, now: Long) {
+        if (open == fanOpen) return
+        fanFrom = fanProgress(now)
+        fanOpen = open
+        fanStart = now
+    }
+
+    internal val bitmaps = object : LruCache<String, Bitmap>(40 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
+    }
+    private val loading = HashSet<String>()
+    private val main = Handler(Looper.getMainLooper())
+    internal var mapRef: WeakReference<MapView>? = null
+
+    internal fun bitmap(fileName: String, path: () -> String): Bitmap? {
+        bitmaps.get(fileName)?.let { return it }
+        if (loading.add(fileName)) {
+            val filePath = path()
+            LOADER.execute {
+                // Karten sind höchstens gut 600 Pixel hoch – mehr braucht es nicht.
+                val bitmap = runCatching { PhotoImporter.decode(filePath, maxSide = 640) }.getOrNull()
+                main.post {
+                    loading.remove(fileName)
+                    if (bitmap != null) bitmaps.put(fileName, bitmap)
+                    mapRef?.get()?.invalidate()
+                }
+            }
+        }
+        return null
+    }
+}
 
 /**
  * Foto-Polaroids auf der Karte. Das Bild wird nie verzogen: Der Rahmen passt
@@ -25,19 +117,24 @@ import kotlin.math.abs
  * Rand ist für die Beschriftung dicker. Die Nadelspitze zeigt auf die Mitte
  * des oberen weißen Rahmens. Die Größe wächst und schrumpft mit dem Zoom,
  * damit man auch beim Rauszoomen alle Einträge überblicken kann.
+ *
+ * Stapel öffnen und schließen sich mit Bewegung: Beim Auffächern fliegen die
+ * Fotos nacheinander aus dem Stapel an ihren Platz und federn leicht nach,
+ * beim Zusammenlegen gleiten sie zurück. Auch Stapel, die beim Zoomen
+ * entstehen oder zerfallen, rücken weich zusammen und auseinander.
  */
 class PolaroidOverlay(
     private val photos: List<Photo>,
     private val filePath: (String) -> String,
     private val onPhotoClick: (List<String>) -> Unit,
     private val frontPhotoId: String? = null,
-    /** Fotos eines aufgeklappten Eintrags liegen einzeln an ihrem Originalort. */
+    /** Fotos, die gerade aufgefächert sind (per Tipp oder durch die zl). */
     private val expandedPhotoIds: Set<String> = emptySet(),
     /** Langes Halten auf einem Polaroid löscht dieses Foto (mit Rückfrage). */
     private val onPhotoLongClick: (String) -> Unit = {},
     /** Markiertes Foto: leichtes Leuchten hinter dem Polaroid. */
     private val highlightPhotoId: String? = null,
-    /** Zoomstufe beim Auffächern: zoomt man deutlich heraus, schließt sich der Stapel wieder. */
+    /** Zoomstufe beim Auffächern: zoomt man deutlich heraus, schließt sich der Fächer wieder. */
     private val expandedAtZoom: Double = 0.0,
     /** Pins der Reise. Sie werden hier gezeichnet, gemeinsam mit ihren Fotos. */
     private val pins: () -> List<MapPin> = { emptyList() },
@@ -45,17 +142,33 @@ class PolaroidOverlay(
     private val stopIdOf: (Photo) -> String? = { it.stopId },
     /** Schrift der Bildunterschrift (gleiche Schrift wie in der App). */
     private val captionTypeface: Typeface? = null,
+    /** Bewegungs-Gedächtnis, das das Neubauen dieser Ebene überlebt. */
+    private val motion: PolaroidMotion = PolaroidMotion(),
+    /** Per Tipp geöffnet: Schleier und „zusammenlegen“-Zettel zeigen. */
+    private val openedByTap: Boolean = false,
+    /** Der Fächer soll sich schließen (Tipp daneben, Zettel, Rauszoomen). */
+    private val onCollapse: () -> Unit = {},
 ) : Overlay() {
 
     /** Ein Pin auf der Karte: Ort und fertig skaliertes Symbol. */
     class MapPin(val stopId: String, val position: GeoPoint, val icon: Drawable?)
 
-    /**
-     * Pin und seine Fotos bilden eine Einheit. Einheiten weiter unten auf dem
-     * Bildschirm liegen vorn – so liegt nie ein fremder Pin über einem Foto,
-     * das vor ihm liegt.
-     */
-    private class PinUnit(val stopId: String?, val pin: MapPin?, val groups: MutableList<Group>)
+    /** Ein Stapel (oder ein einzelnes Foto) in Ruhelage. [cards] von hinten nach vorn. */
+    private class Stack(val key: String, val cards: List<Photo>, val stopId: String?)
+
+    /** Pin und seine Stapel bilden eine Einheit (Pins liegen nie über fremden Fotos). */
+    private class PinUnit(val pin: MapPin?, val stacks: MutableList<Stack>)
+
+    private class Target(val key: String, val pose: CardPose, val kind: Int, val order: Int)
+
+    private class Layout(
+        val stacks: List<Stack>,
+        val fan: List<Photo>,
+        val targets: Map<String, Target>,
+        /** Fächer-Rahmen auf dem Bildschirm (für den Zettel darunter). */
+        val fanCenterX: Float,
+        val fanBottom: Float,
+    )
 
     private var ignoreTapsUntilRelease = false
     private val handler = Handler(Looper.getMainLooper())
@@ -65,31 +178,15 @@ class PolaroidOverlay(
     /** Beim Karten-Verschieben darf ein Loslassen über einem Bild nichts öffnen. */
     private var tapMoved = false
 
-    private data class Group(
-        val ids: List<String>,
-        val representative: Photo,
-        val latitude: Double,
-        val longitude: Double,
-        /** Platzhalter, wenn ein Stapel vorübergehend einzeln gezeigt wird. */
-        val fanIndex: Int = 0,
-        /** Pin, zu dem die meisten Fotos dieses Stapels gehören. */
-        val stopId: String? = null,
-        /** Mitte des aufgefächerten Stapels und Versatz dieser Karte darin (Pixel). */
-        val fanCenterLat: Double = latitude,
-        val fanCenterLon: Double = longitude,
-        val fanDx: Float = 0f,
-        val fanDy: Float = 0f,
-    )
-
     private var dotRadius = 8f
-    private val cache = LruCache<String, Bitmap>(24)
     private val hitAreas = mutableListOf<Triple<RectF, List<String>, String>>()
     /** Für jeden gezeichneten Pin: wie viele Foto-Flächen lagen zu dem Zeitpunkt schon darunter. */
     private val pinOrder = mutableMapOf<String, Int>()
+    private var closeArea: RectF? = null
 
     /** Damit langes Halten auf einem Polaroid keinen neuen Pin erzeugt. */
     fun isPhotoAt(x: Float, y: Float): Boolean =
-        hitAreas.any { it.first.contains(x, y) }
+        hitAreas.any { it.first.contains(x, y) } || closeArea?.contains(x, y) == true
 
     /** Liegt an dieser Stelle ein Foto über dem Pin? Dann gehört der Tap dem Foto. */
     fun isPinCoveredAt(stopId: String, x: Float, y: Float): Boolean {
@@ -102,6 +199,9 @@ class PolaroidOverlay(
     }
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#FBF4E4")
+    }
+    private val emptyImagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#E6D9BF")
     }
     private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#55000000")
@@ -126,59 +226,85 @@ class PolaroidOverlay(
         textAlign = Paint.Align.CENTER
         typeface = captionTypeface ?: Typeface.DEFAULT
     }
+    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val veilPaint = Paint().apply { color = Color.parseColor("#FBF4E4") }
+    private val notePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#FBF4E4")
+    }
+    private val noteTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#3B2B20")
+        textAlign = Paint.Align.CENTER
+        typeface = captionTypeface ?: Typeface.DEFAULT
+    }
+
+    // Maße einer Karte bei der aktuellen Zoomstufe.
+    private var zoomFactor = 1f
+    private var scale = 4f
+    private var imageWidth = 0f
+    private var padding = 0f
+    private var captionHeight = 0f
+    private var shadowOffset = 0f
+    private var needleLength = 0f
 
     override fun draw(canvas: Canvas, mapView: MapView, shadow: Boolean) {
         if (shadow) return
         hitAreas.clear()
+        pinOrder.clear()
+        closeArea = null
+        motion.mapRef = WeakReference(mapView)
+        val now = SystemClock.uptimeMillis()
 
         // Zoom 14 entspricht der Normalgröße. Die Bilder wachsen nur etwa
         // 30 % mit, nicht 1:1 mit der Karte – dadurch bleiben sie gut lesbar
         // und verdecken auch bei starkem Hineinzoomen nicht die Umgebung.
-        val zoomFactor = (1.0 + (mapView.zoomLevelDouble - 14.0) * 0.075)
+        zoomFactor = (1.0 + (mapView.zoomLevelDouble - 14.0) * 0.075)
             .coerceIn(0.8, 1.3).toFloat()
-        // Kleiner als früher: die Karte bleibt aufgeräumt.
-        val scale = 4f * zoomFactor
-        val imageWidth = 88f * scale
-        val padding = 5f * scale
-        val captionHeight = 12f * scale
-        val shadowOffset = 3f * scale
-        val needleLength = 18f * zoomFactor
+        scale = 4f * zoomFactor
+        imageWidth = 88f * scale
+        padding = 5f * scale
+        captionHeight = 12f * scale
+        shadowOffset = 3f * scale
+        needleLength = 18f * zoomFactor
+        val density = mapView.resources.displayMetrics.density
         borderPaint.strokeWidth = 2f * scale
-        // Feine Nadel statt dicker Striche quer über die Karte.
-        pinPaint.strokeWidth = 1.6f * mapView.resources.displayMetrics.density
-        dotRadius = 3.5f * mapView.resources.displayMetrics.density
+        pinPaint.strokeWidth = 1.6f * density
+        dotRadius = 3.5f * density
         badgeTextPaint.textSize = 34f * zoomFactor
         captionPaint.textSize = 36f * zoomFactor
+        noteTextPaint.textSize = 17f * density
 
         val projection = mapView.projection
-        pinOrder.clear()
+        val placed = photos.filter { it.latitude != null && it.longitude != null }
+        val own = HashMap<String, Pair<Float, Float>>(placed.size)
+        placed.forEach { photo ->
+            val p = projection.toPixels(GeoPoint(photo.latitude!!, photo.longitude!!), null)
+            own[photo.id] = p.x.toFloat() to p.y.toFloat()
+        }
 
-        // Fotos und Pins zu Einheiten zusammenfassen (Pin + seine Fotos).
-        val pinList = pins()
+        val layout = layout(mapView, placed, own)
+        val running = animate(layout, now)
+
+        // Fotos und Pins zu Einheiten zusammenfassen (Pin + seine Stapel).
         val units = linkedMapOf<String, PinUnit>()
-        pinList.forEach { pin -> units[pin.stopId] = PinUnit(pin.stopId, pin, mutableListOf()) }
-        groups(mapView).forEach { group ->
-            val stopId = group.stopId
-            val unit = stopId?.let { units[it] }
+        pins().forEach { pin -> units[pin.stopId] = PinUnit(pin, mutableListOf()) }
+        layout.stacks.forEach { stack ->
+            val unit = stack.stopId?.let { units[it] }
             if (unit != null) {
-                unit.groups.add(group)
+                unit.stacks.add(stack)
             } else {
-                units["photo-" + group.representative.id] = PinUnit(null, null, mutableListOf(group))
+                units["photo-" + stack.key] = PinUnit(null, mutableListOf(stack))
             }
         }
         fun anchorY(unit: PinUnit): Float {
             unit.pin?.let { return projection.toPixels(it.position, null).y.toFloat() }
-            return unit.groups.maxOf {
-                projection.toPixels(GeoPoint(it.latitude, it.longitude), null).y.toFloat()
+            return unit.stacks.maxOf { stack ->
+                val front = stack.cards.last()
+                val pose = motion.cards[front.id]?.current
+                (own[front.id]?.second ?: 0f) + (pose?.oy ?: 0f)
             }
         }
         units.values.sortedBy { anchorY(it) }.forEach { unit ->
-            unit.groups.forEach { group ->
-                drawGroup(
-                    canvas, projection, group, zoomFactor, scale, imageWidth, padding,
-                    captionHeight, shadowOffset, needleLength,
-                )
-            }
+            unit.stacks.forEach { stack -> drawStack(canvas, stack, own) }
             unit.pin?.let { pin ->
                 val icon = pin.icon ?: return@let
                 val point = projection.toPixels(pin.position, null)
@@ -194,137 +320,379 @@ class PolaroidOverlay(
                 pinOrder[pin.stopId] = hitAreas.size
             }
         }
+
+        // Der offene Fächer liegt über allem. Per Tipp geöffnet, legt sich ein
+        // zarter Papierschleier über die Karte, damit die Fotos hervortreten.
+        val fanProgress = motion.fanProgress(now)
+        val veil = if (openedByTap) fanProgress else 0f
+        if (veil > 0.01f) {
+            veilPaint.alpha = (veil * 0.32f * 255).toInt()
+            canvas.drawPaint(veilPaint)
+        }
+        layout.fan.forEach { photo ->
+            val pose = motion.cards[photo.id]?.current ?: return@forEach
+            val (px, py) = own[photo.id] ?: return@forEach
+            drawCard(canvas, photo, px, py, pose, count = 1, badgeAlpha = 0f, glow = photo.id == highlightPhotoId)
+        }
+        // Klarer Weg zurück: kleiner Zettel „zusammenlegen“ unter dem Fächer.
+        if (openedByTap && layout.fan.isNotEmpty() && veil > 0.01f) {
+            drawCloseNote(canvas, layout.fanCenterX, layout.fanBottom + 14f * density, veil, density)
+        }
+
+        if (running || (fanProgress > 0f && fanProgress < 1f)) {
+            mapView.postInvalidateOnAnimation()
+        }
     }
 
-    private fun drawGroup(
-        canvas: Canvas,
-        projection: org.osmdroid.views.Projection,
-        group: Group,
-        zoomFactor: Float,
-        scale: Float,
-        imageWidth: Float,
-        padding: Float,
-        captionHeight: Float,
-        shadowOffset: Float,
-        needleLength: Float,
-    ) {
-        run {
-            val bitmap = bitmapFor(group.representative.fileName) ?: return
-            val ratio = bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1)
-            val naturalHeight = imageWidth / ratio.coerceAtLeast(0.01f)
-            // Rahmen passt sich an: Breite wird proportional mitgezogen, nie verzerrt.
-            val imageHeight = naturalHeight.coerceIn(60f * scale, 120f * scale)
-            val fittedWidth = imageWidth * (imageHeight / naturalHeight)
-            val cardWidth = fittedWidth + 2f * padding
-            val cardHeight = padding + imageHeight + captionHeight
-
-            val point = projection.toPixels(
-                GeoPoint(group.latitude, group.longitude),
-                null,
+    /** Zeichnet einen Stapel von hinten nach vorn; nur die oberen drei sind zu sehen. */
+    private fun drawStack(canvas: Canvas, stack: Stack, own: Map<String, Pair<Float, Float>>) {
+        val front = stack.cards.last()
+        stack.cards.forEach { photo ->
+            val pose = motion.cards[photo.id]?.current ?: return@forEach
+            if (pose.alpha < 0.02f) return@forEach
+            val (px, py) = own[photo.id] ?: return@forEach
+            val isFront = photo.id == front.id
+            val card = motion.cards[photo.id]
+            val settled = card == null || card.duration == 0L
+            drawCard(
+                canvas, photo, px, py, pose,
+                count = if (isFront) stack.cards.size else 1,
+                badgeAlpha = if (isFront && settled) 1f else 0f,
+                glow = isFront && stack.cards.any { it.id == highlightPhotoId },
+                hitIds = if (isFront) stack.cards.map { it.id } else null,
             )
-            // Nur leicht schräg; aufgefächerte Bilder fast gerade.
-            val tiltRange = if (group.fanIndex > 0) 5 else 11
-            val tilt = ((group.representative.id.hashCode() ushr 4) % tiltRange).toFloat() -
-                (tiltRange / 2).toFloat()
+        }
+    }
 
-            // Oberer weißer Rand: die Spitze der Nadel landet in seiner Mitte.
-            val top = needleLength - padding / 2f
-            val rect = RectF(-cardWidth / 2f, top, cardWidth / 2f, top + cardHeight)
-            val originX = point.x.toFloat()
-            val originY = point.y.toFloat()
-            // Aufgelöste Stapel liegen ordentlich im Raster um die Mitte des
-            // Stapels. Die feine Nadel zeigt weiter auf den eigenen Ort.
-            val pinX: Float
-            val pinY: Float
-            if (group.fanIndex > 0) {
-                val center = projection.toPixels(
-                    GeoPoint(group.fanCenterLat, group.fanCenterLon),
-                    null,
-                )
-                pinX = center.x + group.fanDx
-                pinY = center.y + group.fanDy
-            } else {
-                pinX = originX
-                pinY = originY
+    // ---- Anordnung --------------------------------------------------------
+
+    /**
+     * Stapel entstehen nach dem Abstand auf dem Bildschirm: Liegen zwei
+     * Polaroids so nah, dass sie sich deutlich überdecken würden, wandern sie
+     * auf einen Stapel. Damit Stapel an der Grenze nicht flackern, trennen
+     * sich Fotos, die schon zusammen liegen, erst etwas später wieder.
+     * Aufgefächerte Fotos liegen ordentlich im Raster um ihre Stapelmitte.
+     */
+    private fun layout(
+        mapView: MapView,
+        placed: List<Photo>,
+        own: Map<String, Pair<Float, Float>>,
+    ): Layout {
+        val zoom = mapView.zoomLevelDouble
+        val cardWidth = 88f * scale + 10f * scale
+        val cardHeight = 5f * scale + 88f * scale * 0.75f + 12f * scale
+        val needle = needleLength
+
+        // Fächer offen? Deutlich herauszoomen legt ihn wieder zusammen.
+        val zoomedAway = expandedPhotoIds.isNotEmpty() && zoom < expandedAtZoom - 0.75
+        val expanded = if (zoomedAway) emptySet() else expandedPhotoIds
+        if (zoomedAway && motion.collapseRequestedFor != expandedPhotoIds) {
+            motion.collapseRequestedFor = expandedPhotoIds
+            handler.post { onCollapse() }
+        }
+
+        val sorted = placed.sortedBy { it.capturedAt ?: Long.MAX_VALUE }
+        val previous = motion.bucketOf
+        val buckets = mutableListOf<MutableList<Photo>>()
+        sorted.forEach { photo ->
+            val (x, y) = own.getValue(photo.id)
+            val before = previous[photo.id]
+            val neighbour = buckets.firstOrNull { bucket ->
+                bucket.any { other ->
+                    val (ox, oy) = own.getValue(other.id)
+                    val together = before != null && previous[other.id] == before
+                    val reach = if (together) 0.95f else 0.8f
+                    abs(x - ox) < cardWidth * reach && abs(y - oy) < cardHeight * reach
+                }
+            }
+            if (neighbour != null) neighbour.add(photo) else buckets.add(mutableListOf(photo))
+        }
+        val nextBucketOf = HashMap<String, String>()
+        buckets.forEach { bucket -> bucket.forEach { nextBucketOf[it.id] = bucket.first().id } }
+        motion.bucketOf = nextBucketOf
+
+        fun stopOf(items: List<Photo>) = items.mapNotNull(stopIdOf)
+            .groupingBy { it }.eachCount()
+            .maxByOrNull { it.value }?.key
+
+        fun center(items: List<Photo>): Pair<Float, Float> {
+            val xs = items.map { own.getValue(it.id).first }
+            val ys = items.map { own.getValue(it.id).second }
+            return xs.average().toFloat() to ys.average().toFloat()
+        }
+
+        fun tilt(photo: Photo, range: Int): Float =
+            ((photo.id.hashCode() ushr 4) % range).toFloat() - (range / 2).toFloat()
+
+        val stacks = mutableListOf<Stack>()
+        val fan = mutableListOf<Photo>()
+        val targets = HashMap<String, Target>()
+        var fanLeft = Float.MAX_VALUE
+        var fanRight = -Float.MAX_VALUE
+        var fanBottom = -Float.MAX_VALUE
+
+        buckets.forEach { items ->
+            val opening = items.filter { it.id in expanded }
+            // Fächer, sobald aus diesem Stapel etwas aufgeklappt ist. Ein
+            // einzelnes Foto, das allein liegt, braucht keinen Fächer.
+            val fanned = if (items.size > 1) opening else emptyList()
+            val rest = items.filter { photo -> fanned.none { it.id == photo.id } }
+
+            if (rest.isNotEmpty()) {
+                val (cx, cy) = center(rest)
+                // Das gerade in der Mitte der Timeline liegende Bild kommt nach vorn.
+                val frontPhoto = frontPhotoId?.let { id -> rest.firstOrNull { it.id == id } }
+                val ordered = if (frontPhoto != null) rest.filter { it.id != frontPhoto.id } + frontPhoto else rest
+                val key = "stack:" + ordered.first().id + ":" + ordered.size
+                stacks.add(Stack(key, ordered, stopOf(rest)))
+                val frontTilt = tilt(ordered.last(), 11)
+                ordered.forEachIndexed { index, photo ->
+                    val layer = ordered.size - 1 - index
+                    val (px, py) = own.getValue(photo.id)
+                    val shown = min(layer, 2)
+                    val pose = CardPose(
+                        x = cx - px + shown * 14f * zoomFactor,
+                        y = cy - py - shown * 12f * zoomFactor,
+                        ox = cx - px,
+                        oy = cy - py,
+                        rotation = frontTilt + shown * 5f,
+                        alpha = if (layer <= 2) 1f else 0f,
+                        needle = if (layer == 0) 1f else 0f,
+                    )
+                    targets[photo.id] = Target("$key:$layer", pose, kind = 0, order = 0)
+                }
             }
 
-            // Hintere Karten des Stapels.
-            val layers = minOf(3, group.ids.size)
-            for (layer in layers - 1 downTo 1) {
-                canvas.save()
-                canvas.translate(pinX, pinY)
-                canvas.rotate(tilt + layer * 5f)
-                val dx = layer * 14f * zoomFactor
-                val dy = -layer * 12f * zoomFactor
-                canvas.drawRect(
-                    rect.left + dx + shadowOffset,
-                    rect.top + dy + shadowOffset,
-                    rect.right + dx + shadowOffset,
-                    rect.bottom + dy + shadowOffset,
-                    shadowPaint,
-                )
-                canvas.drawRect(
-                    rect.left + dx, rect.top + dy, rect.right + dx, rect.bottom + dy, framePaint,
-                )
-                canvas.drawRect(
-                    rect.left + dx, rect.top + dy, rect.right + dx, rect.bottom + dy, borderPaint,
-                )
-                canvas.restore()
+            if (fanned.isNotEmpty()) {
+                val (cx, cy) = center(fanned)
+                val columns = when {
+                    fanned.size <= 2 -> fanned.size
+                    fanned.size <= 4 -> 2
+                    else -> 3
+                }
+                val rows = (fanned.size + columns - 1) / columns
+                val stepX = cardWidth * 1.06f
+                val stepY = (cardHeight + needle) * 1.04f
+                fanned.forEachIndexed { index, photo ->
+                    val column = index % columns
+                    val row = index / columns
+                    val inRow = min(columns, fanned.size - row * columns)
+                    val (px, py) = own.getValue(photo.id)
+                    val tx = cx + (column - (inRow - 1) / 2f) * stepX
+                    val ty = cy + (row - (rows - 1) / 2f) * stepY - (cardHeight + needle) / 2f
+                    fanLeft = min(fanLeft, tx - cardWidth / 2f)
+                    fanRight = max(fanRight, tx + cardWidth / 2f)
+                    fanBottom = max(fanBottom, ty + needle + cardHeight)
+                    val pose = CardPose(
+                        x = tx - px,
+                        y = ty - py,
+                        ox = 0f,
+                        oy = 0f,
+                        rotation = tilt(photo, 5),
+                        alpha = 1f,
+                        needle = 1f,
+                    )
+                    targets[photo.id] = Target("fan:$index", pose, kind = 1, order = index)
+                }
+                fan.addAll(fanned)
             }
+        }
+        if (fan.isNotEmpty()) {
+            motion.collapseRequestedFor = null
+        }
+        return Layout(
+            stacks = stacks,
+            fan = fan,
+            targets = targets,
+            fanCenterX = if (fan.isEmpty()) 0f else (fanLeft + fanRight) / 2f,
+            fanBottom = fanBottom,
+        )
+    }
 
-            // Markiertes Foto leuchtet sanft, ohne das Polaroid zu verdecken.
-            if (group.ids.contains(highlightPhotoId)) {
-                val glow = 12f * zoomFactor
-                canvas.drawRect(
-                    rect.left - glow, rect.top - glow,
-                    rect.right + glow, rect.bottom + glow,
-                    glowPaint,
-                )
+    // ---- Bewegung ---------------------------------------------------------
+
+    /** Bringt jede Karte ein Stück näher an ihr Ziel. true = es bewegt sich noch etwas. */
+    private fun animate(layout: Layout, now: Long): Boolean {
+        motion.setFanOpen(layout.fan.isNotEmpty(), now)
+        motion.cards.keys.retainAll(layout.targets.keys)
+        var running = false
+        layout.targets.forEach { (id, target) ->
+            val card = motion.cards[id]
+            if (card == null) {
+                motion.cards[id] = PolaroidMotion.Card(target.key, target.pose)
+                return@forEach
             }
+            if (card.key != target.key) {
+                val wasFan = card.key.startsWith("fan:")
+                card.from = card.current
+                card.key = target.key
+                card.start = now
+                when {
+                    target.kind == 1 -> {
+                        // Auffächern: nacheinander, mit leichtem Nachfedern.
+                        card.kind = 1
+                        card.delay = min(target.order * 45L, 320L)
+                        card.duration = 460L
+                    }
+                    wasFan -> {
+                        card.kind = 2
+                        card.delay = 0L
+                        card.duration = 340L
+                    }
+                    else -> {
+                        card.kind = 0
+                        card.delay = 0L
+                        card.duration = 300L
+                    }
+                }
+            }
+            if (card.duration == 0L) {
+                card.current = target.pose
+                return@forEach
+            }
+            val elapsed = now - card.start - card.delay
+            val t = (elapsed / card.duration.toFloat()).coerceIn(0f, 1f)
+            if (t >= 1f) {
+                card.current = target.pose
+                card.duration = 0L
+                return@forEach
+            }
+            running = true
+            val eased = when (card.kind) {
+                1 -> easeOutBack(t)
+                2 -> easeInOutCubic(t)
+                else -> easeOutCubic(t)
+            }
+            card.current = lerp(card.from, target.pose, eased)
+        }
+        return running
+    }
 
-            // Vorderste Karte mit unverzerrtem Bild und Titel.
+    private fun lerp(a: CardPose, b: CardPose, t: Float): CardPose {
+        val clamped = t.coerceIn(0f, 1f)
+        return CardPose(
+            x = a.x + (b.x - a.x) * t,
+            y = a.y + (b.y - a.y) * t,
+            ox = a.ox + (b.ox - a.ox) * clamped,
+            oy = a.oy + (b.oy - a.oy) * clamped,
+            rotation = a.rotation + (b.rotation - a.rotation) * t,
+            alpha = a.alpha + (b.alpha - a.alpha) * clamped,
+            needle = a.needle + (b.needle - a.needle) * clamped,
+        )
+    }
+
+    private fun easeOutCubic(t: Float): Float {
+        val u = 1f - t
+        return 1f - u * u * u
+    }
+
+    private fun easeInOutCubic(t: Float): Float =
+        if (t < 0.5f) 4f * t * t * t else 1f - (-2f * t + 2f).let { it * it * it } / 2f
+
+    /** Schießt minimal über das Ziel hinaus und federt zurück. */
+    private fun easeOutBack(t: Float): Float {
+        val c1 = 1.25f
+        val c3 = c1 + 1f
+        val u = t - 1f
+        return 1f + c3 * u * u * u + c1 * u * u
+    }
+
+    // ---- Zeichnen ---------------------------------------------------------
+
+    private fun drawCard(
+        canvas: Canvas,
+        photo: Photo,
+        ownX: Float,
+        ownY: Float,
+        pose: CardPose,
+        count: Int,
+        badgeAlpha: Float,
+        glow: Boolean,
+        hitIds: List<String>? = listOf(photo.id),
+    ) {
+        val bitmap = motion.bitmap(photo.fileName) { filePath(photo.fileName) }
+        val ratio = bitmap?.let { it.width.toFloat() / it.height.coerceAtLeast(1) } ?: (4f / 3f)
+        val naturalHeight = imageWidth / ratio.coerceAtLeast(0.01f)
+        // Rahmen passt sich an: Breite wird proportional mitgezogen, nie verzerrt.
+        val imageHeight = naturalHeight.coerceIn(60f * scale, 120f * scale)
+        val fittedWidth = imageWidth * (imageHeight / naturalHeight)
+        val cardWidth = fittedWidth + 2f * padding
+        val cardHeight = padding + imageHeight + captionHeight
+
+        // Oberer weißer Rand: die Spitze der Nadel landet in seiner Mitte.
+        val top = needleLength - padding / 2f
+        val rect = RectF(-cardWidth / 2f, top, cardWidth / 2f, top + cardHeight)
+        val pinX = ownX + pose.x
+        val pinY = ownY + pose.y
+        val alpha = pose.alpha.coerceIn(0f, 1f)
+        val faded = alpha < 0.99f
+        if (faded) canvas.saveLayerAlpha(null, (alpha * 255).toInt())
+
+        // Markiertes Foto leuchtet sanft, ohne das Polaroid zu verdecken.
+        if (glow) {
+            val glowSize = 12f * zoomFactor
             canvas.save()
             canvas.translate(pinX, pinY)
-            canvas.rotate(tilt)
+            canvas.rotate(pose.rotation)
             canvas.drawRect(
-                rect.left + shadowOffset,
-                rect.top + shadowOffset,
-                rect.right + shadowOffset,
-                rect.bottom + shadowOffset,
-                shadowPaint,
+                rect.left - glowSize, rect.top - glowSize,
+                rect.right + glowSize, rect.bottom + glowSize,
+                glowPaint,
             )
-            canvas.drawRect(rect, framePaint)
-            canvas.drawBitmap(
-                bitmap,
-                null,
-                RectF(
-                    rect.left + padding,
-                    rect.top + padding,
-                    rect.right - padding,
-                    rect.bottom - captionHeight,
-                ),
-                null,
-            )
-            canvas.drawRect(rect, borderPaint)
-            val title = group.representative.caption.take(12)
-            if (title.isNotBlank()) {
-                canvas.drawText(title, 0f, rect.bottom - 14f * zoomFactor, captionPaint)
-            }
             canvas.restore()
+        }
 
-            // Nadel vom Originalort bis zur Mitte des oberen weißen Rahmens.
+        canvas.save()
+        canvas.translate(pinX, pinY)
+        canvas.rotate(pose.rotation)
+        canvas.drawRect(
+            rect.left + shadowOffset,
+            rect.top + shadowOffset,
+            rect.right + shadowOffset,
+            rect.bottom + shadowOffset,
+            shadowPaint,
+        )
+        canvas.drawRect(rect, framePaint)
+        val imageRect = RectF(
+            rect.left + padding,
+            rect.top + padding,
+            rect.right - padding,
+            rect.bottom - captionHeight,
+        )
+        if (bitmap != null) {
+            canvas.drawBitmap(bitmap, null, imageRect, bitmapPaint)
+        } else {
+            canvas.drawRect(imageRect, emptyImagePaint)
+        }
+        canvas.drawRect(rect, borderPaint)
+        val title = photo.caption.take(12)
+        if (title.isNotBlank()) {
+            canvas.drawText(title, 0f, rect.bottom - 14f * zoomFactor, captionPaint)
+        }
+        canvas.restore()
+
+        // Nadel vom Ort bis zur Mitte des oberen weißen Rahmens.
+        if (pose.needle > 0.02f) {
+            val originX = ownX + pose.ox
+            val originY = ownY + pose.oy
+            val needleAlpha = (pose.needle.coerceIn(0f, 1f) * 255).toInt()
+            pinPaint.alpha = needleAlpha
             canvas.drawLine(originX, originY, pinX, pinY + top, pinPaint)
             canvas.drawCircle(originX, originY, dotRadius, pinPaint)
-            if (group.ids.size > 1) {
-                val badgeRadius = 34f * zoomFactor
-                val badgeX = pinX + cardWidth / 2f - badgeRadius * 0.35f
-                val badgeY = pinY + needleLength + 28f * zoomFactor
-                canvas.drawCircle(badgeX, badgeY, badgeRadius, badgePaint)
-                val label = "×${group.ids.size}"
-                val textY = badgeY - (badgeTextPaint.descent() + badgeTextPaint.ascent()) / 2
-                canvas.drawText(label, badgeX, textY, badgeTextPaint)
-            }
+            pinPaint.alpha = 255
+        }
+        if (count > 1 && badgeAlpha > 0f) {
+            val badgeRadius = 34f * zoomFactor
+            val badgeX = pinX + cardWidth / 2f - badgeRadius * 0.35f
+            val badgeY = pinY + needleLength + 28f * zoomFactor
+            canvas.drawCircle(badgeX, badgeY, badgeRadius, badgePaint)
+            val label = "×$count"
+            val textY = badgeY - (badgeTextPaint.descent() + badgeTextPaint.ascent()) / 2
+            canvas.drawText(label, badgeX, textY, badgeTextPaint)
+        }
+        if (faded) canvas.restore()
 
+        if (hitIds != null && alpha > 0.5f) {
             val hitPad = 24f * zoomFactor
             hitAreas.add(
                 Triple(
@@ -334,12 +702,47 @@ class PolaroidOverlay(
                         pinX + cardWidth / 2f + hitPad,
                         pinY + top + cardHeight + hitPad,
                     ),
-                    group.ids,
-                    group.representative.id,
+                    hitIds,
+                    photo.id,
                 ),
             )
         }
     }
+
+    /** Kleiner Papierzettel mit Tintenrand: ein Tipp legt den Fächer zusammen. */
+    private fun drawCloseNote(canvas: Canvas, centerX: Float, top: Float, alpha: Float, density: Float) {
+        val label = "▴ zusammenlegen"
+        val textWidth = noteTextPaint.measureText(label)
+        val width = textWidth + 28f * density
+        val height = 34f * density
+        val rect = RectF(centerX - width / 2f, top, centerX + width / 2f, top + height)
+        val a = (alpha.coerceIn(0f, 1f) * 255).toInt()
+        canvas.save()
+        canvas.rotate(-2f, rect.centerX(), rect.centerY())
+        shadowPaint.alpha = (a * 0x55) / 255
+        canvas.drawRoundRect(
+            RectF(rect.left + 2f * density, rect.top + 2f * density, rect.right + 2f * density, rect.bottom + 2f * density),
+            6f * density, 6f * density, shadowPaint,
+        )
+        shadowPaint.alpha = 0x55
+        notePaint.alpha = a
+        canvas.drawRoundRect(rect, 6f * density, 6f * density, notePaint)
+        val oldStroke = borderPaint.strokeWidth
+        borderPaint.strokeWidth = 1.5f * density
+        borderPaint.alpha = a
+        canvas.drawRoundRect(rect, 6f * density, 6f * density, borderPaint)
+        borderPaint.strokeWidth = oldStroke
+        borderPaint.alpha = 255
+        noteTextPaint.alpha = a
+        val baseline = rect.centerY() - (noteTextPaint.descent() + noteTextPaint.ascent()) / 2f
+        canvas.drawText(label, rect.centerX(), baseline, noteTextPaint)
+        canvas.restore()
+        // Großzügige Tippfläche.
+        val pad = 10f * density
+        closeArea = RectF(rect.left - pad, rect.top - pad, rect.right + pad, rect.bottom + pad)
+    }
+
+    // ---- Berührung --------------------------------------------------------
 
     private fun cancelLongPress() {
         longPress?.let { handler.removeCallbacks(it) }
@@ -360,7 +763,7 @@ class PolaroidOverlay(
                             longPress = null
                             onPhotoLongClick(photoId)
                         }.also {
-                            // Übliches Android-Haltechangesignal, nicht zwei Sekunden.
+                            // Übliches Android-Haltesignal, nicht zwei Sekunden.
                             handler.postDelayed(
                                 it,
                                 ViewConfiguration.getLongPressTimeout().toLong(),
@@ -386,10 +789,19 @@ class PolaroidOverlay(
                 ignoreTapsUntilRelease = false
                 tapMoved = false
                 if (blocked) return false
+                if (closeArea?.contains(event.x, event.y) == true) {
+                    mapView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                    onCollapse()
+                    return true
+                }
                 val hit = hitAreas.lastOrNull { it.first.contains(event.x, event.y) }
                 if (hit != null) {
                     onPhotoClick(hit.second)
                     return true
+                }
+                // Tipp daneben auf die freie Karte: der Fächer legt sich zusammen.
+                if (motion.fanOpen && expandedPhotoIds.isNotEmpty()) {
+                    onCollapse()
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
@@ -399,109 +811,5 @@ class PolaroidOverlay(
             }
         }
         return false
-    }
-
-    /**
-     * Stapel entstehen nach dem Abstand auf dem Bildschirm: Liegen zwei
-     * Polaroids so nah, dass sie sich deutlich überdecken würden, wandern sie
-     * auf einen Stapel. Beim Rauszoomen rücken die Orte zusammen und es
-     * entstehen Stapel, beim Reinzoomen fallen sie von selbst wieder
-     * auseinander. Ein angetippter Stapel bleibt aufgefächert, bis man
-     * deutlich herauszoomt.
-     */
-    private fun groups(mapView: MapView): List<Group> {
-        val zoom = mapView.zoomLevelDouble
-        val projection = mapView.projection
-        val zoomFactor = (1.0 + (zoom - 14.0) * 0.075).coerceIn(0.8, 1.3).toFloat()
-        // Ungefähre Kartengröße (wie in draw): Polaroids, die sich mehr als ein
-        // wenig überdecken würden, wandern auf einen Stapel.
-        val scale = 4f * zoomFactor
-        val cardWidth = 88f * scale + 10f * scale
-        val cardHeight = 5f * scale + 88f * scale * 0.75f + 12f * scale
-        val needle = 18f * zoomFactor
-        val expanded = if (expandedPhotoIds.isNotEmpty() && zoom >= expandedAtZoom - 0.75) {
-            expandedPhotoIds
-        } else {
-            emptySet()
-        }
-        val placed = photos.filter { it.latitude != null && it.longitude != null }
-            .sortedBy { it.capturedAt ?: Long.MAX_VALUE }
-        val screen = placed.associate { photo ->
-            val point = projection.toPixels(GeoPoint(photo.latitude!!, photo.longitude!!), null)
-            photo.id to (point.x.toFloat() to point.y.toFloat())
-        }
-        val buckets = mutableListOf<MutableList<Photo>>()
-        placed.forEach { photo ->
-            val (x, y) = screen.getValue(photo.id)
-            val neighbour = buckets.firstOrNull { bucket ->
-                bucket.any { other ->
-                    val (ox, oy) = screen.getValue(other.id)
-                    abs(x - ox) < cardWidth * 0.8f && abs(y - oy) < cardHeight * 0.8f
-                }
-            }
-            if (neighbour != null) neighbour.add(photo) else buckets.add(mutableListOf(photo))
-        }
-
-        fun stopOf(items: List<Photo>) = items.mapNotNull(stopIdOf)
-            .groupingBy { it }.eachCount()
-            .maxByOrNull { it.value }?.key
-
-        return buckets.flatMap { items ->
-            val sorted = items.sortedBy { it.capturedAt ?: Long.MAX_VALUE }
-            val centerLat = sorted.mapNotNull { it.latitude }.average()
-            val centerLon = sorted.mapNotNull { it.longitude }.average()
-            if (items.size > 1 && items.any { it.id in expanded }) {
-                // Aufgefächert: ordentliches Raster um die Mitte des Stapels.
-                val columns = when {
-                    sorted.size <= 2 -> sorted.size
-                    sorted.size <= 4 -> 2
-                    else -> 3
-                }
-                val rows = (sorted.size + columns - 1) / columns
-                val stepX = cardWidth * 1.06f
-                val stepY = (cardHeight + needle) * 1.04f
-                sorted.mapIndexed { index, photo ->
-                    val column = index % columns
-                    val row = index / columns
-                    val inRow = minOf(columns, sorted.size - row * columns)
-                    Group(
-                        ids = listOf(photo.id),
-                        representative = photo,
-                        latitude = photo.latitude!!,
-                        longitude = photo.longitude!!,
-                        fanIndex = index + 1,
-                        stopId = stopIdOf(photo),
-                        fanCenterLat = centerLat,
-                        fanCenterLon = centerLon,
-                        fanDx = (column - (inRow - 1) / 2f) * stepX,
-                        fanDy = (row - (rows - 1) / 2f) * stepY - (cardHeight + needle) / 2f,
-                    )
-                }
-            } else {
-                // Das gerade in der Mitte der Timeline liegende Bild kommt nach vorn.
-                val front = frontPhotoId?.let { id -> sorted.firstOrNull { it.id == id } }
-                val ordered = if (front != null) {
-                    sorted.filter { it.id != front.id } + front
-                } else {
-                    sorted
-                }
-                listOf(
-                    Group(
-                        ids = ordered.map { it.id },
-                        representative = ordered.last(),
-                        latitude = centerLat,
-                        longitude = centerLon,
-                        stopId = stopOf(items),
-                    ),
-                )
-            }
-        }.sortedBy { it.representative.capturedAt ?: Long.MAX_VALUE }
-    }
-
-    private fun bitmapFor(fileName: String): Bitmap? {
-        cache.get(fileName)?.let { return it }
-        val bitmap = PhotoImporter.decode(filePath(fileName), maxSide = 1024) ?: return null
-        cache.put(fileName, bitmap)
-        return bitmap
     }
 }
