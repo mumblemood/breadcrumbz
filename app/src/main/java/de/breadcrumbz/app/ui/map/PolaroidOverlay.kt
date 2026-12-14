@@ -86,7 +86,18 @@ class PolaroidMotion {
         fanStart = now
     }
 
-    internal val bitmaps = object : LruCache<String, Bitmap>(40 * 1024) {
+    /**
+     * Bilder für die Karte. Groß genug für die größte Karte, und so viele,
+     * dass auch eine Reise mit sehr vielen Fotos nicht ständig nachladen muss –
+     * ständiges Verdrängen und Nachladen ließ die Polaroids flackern.
+     */
+    internal val bitmaps = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 1024 / 5).toInt().coerceIn(32 * 1024, 160 * 1024),
+    ) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
+    }
+    /** Winzige Vorschau je Foto: wird ein großes Bild verdrängt, bleibt nie ein leerer Rahmen. */
+    private val thumbs = object : LruCache<String, Bitmap>(16 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
     }
     private val loading = HashSet<String>()
@@ -98,16 +109,29 @@ class PolaroidMotion {
         if (loading.add(fileName)) {
             val filePath = path()
             LOADER.execute {
-                // Karten sind höchstens gut 600 Pixel hoch – mehr braucht es nicht.
-                val bitmap = runCatching { PhotoImporter.decode(filePath, maxSide = 640) }.getOrNull()
+                // Karten sind höchstens knapp 500 Pixel breit – mehr braucht es nicht.
+                val bitmap = runCatching { PhotoImporter.decode(filePath, maxSide = 512) }.getOrNull()
+                val thumb = bitmap?.let { full ->
+                    runCatching {
+                        val factor = 96f / maxOf(full.width, full.height)
+                        Bitmap.createScaledBitmap(
+                            full,
+                            (full.width * factor).toInt().coerceAtLeast(1),
+                            (full.height * factor).toInt().coerceAtLeast(1),
+                            true,
+                        )
+                    }.getOrNull()
+                }
                 main.post {
                     loading.remove(fileName)
                     if (bitmap != null) bitmaps.put(fileName, bitmap)
-                    mapRef?.get()?.invalidate()
+                    if (thumb != null) thumbs.put(fileName, thumb)
+                    mapRef?.get()?.postInvalidate()
                 }
             }
         }
-        return null
+        // Solange das große Bild lädt: die kleine Vorschau (gleiches Format).
+        return thumbs.get(fileName)
     }
 }
 
@@ -443,7 +467,9 @@ class PolaroidOverlay(
                 // Das gerade in der Mitte der Timeline liegende Bild kommt nach vorn.
                 val frontPhoto = frontPhotoId?.let { id -> rest.firstOrNull { it.id == id } }
                 val ordered = if (frontPhoto != null) rest.filter { it.id != frontPhoto.id } + frontPhoto else rest
-                val key = "stack:" + ordered.first().id + ":" + ordered.size
+                // Fester Name des Stapels (ältestes Foto): wechselt nur das
+                // vordere Foto, wird nur umgelegt, nicht neu geflogen.
+                val key = "stack:" + rest.first().id + ":" + rest.size
                 stacks.add(Stack(key, ordered, stopOf(rest)))
                 val frontTilt = tilt(ordered.last(), 11)
                 ordered.forEachIndexed { index, photo ->
@@ -522,6 +548,21 @@ class PolaroidOverlay(
                 motion.cards[id] = PolaroidMotion.Card(target.key, target.pose)
                 return@forEach
             }
+            if (card.key != target.key && sameStack(card.key, target.key)) {
+                // Nur die Reihenfolge im selben Stapel ändert sich (z. B. das
+                // Foto der zl kommt nach vorn): sofort umlegen, nicht fliegen.
+                // Sonst zuckten beim Wischen durch die zl alle Karten.
+                card.key = target.key
+                if (card.duration != 0L && card.kind != 0) {
+                    card.from = card.current
+                    card.start = now
+                    card.delay = 0L
+                    card.kind = 0
+                    card.duration = 160L
+                } else {
+                    card.duration = 0L
+                }
+            }
             if (card.key != target.key) {
                 val wasFan = card.key.startsWith("fan:")
                 card.from = card.current
@@ -567,6 +608,11 @@ class PolaroidOverlay(
         }
         return running
     }
+
+    /** Gleicher Stapel, nur andere Lage darin? ("stack:<id>:<anzahl>:<lage>") */
+    private fun sameStack(a: String, b: String): Boolean =
+        a.startsWith("stack:") && b.startsWith("stack:") &&
+            a.substringBeforeLast(':') == b.substringBeforeLast(':')
 
     private fun lerp(a: CardPose, b: CardPose, t: Float): CardPose {
         val clamped = t.coerceIn(0f, 1f)
@@ -618,8 +664,10 @@ class PolaroidOverlay(
         // Rahmen passt sich an: Breite wird proportional mitgezogen, nie verzerrt.
         val imageHeight = naturalHeight.coerceIn(60f * scale, 120f * scale)
         val fittedWidth = imageWidth * (imageHeight / naturalHeight)
-        val cardWidth = fittedWidth + 2f * padding
-        val cardHeight = padding + imageHeight + captionHeight
+        // Hochkant: gedrehtes Polaroid, dicker Rand mit Beschriftung rechts.
+        val sideways = bitmap != null && PolaroidFormat.isSideways(bitmap.width, bitmap.height)
+        val cardWidth = if (sideways) padding + fittedWidth + captionHeight else fittedWidth + 2f * padding
+        val cardHeight = if (sideways) 2f * padding + imageHeight else padding + imageHeight + captionHeight
 
         // Oberer weißer Rand: die Spitze der Nadel landet in seiner Mitte.
         val top = needleLength - padding / 2f
@@ -655,12 +703,11 @@ class PolaroidOverlay(
             shadowPaint,
         )
         canvas.drawRect(rect, framePaint)
-        val imageRect = RectF(
-            rect.left + padding,
-            rect.top + padding,
-            rect.right - padding,
-            rect.bottom - captionHeight,
-        )
+        val imageRect = if (sideways) {
+            RectF(rect.left + padding, rect.top + padding, rect.right - captionHeight, rect.bottom - padding)
+        } else {
+            RectF(rect.left + padding, rect.top + padding, rect.right - padding, rect.bottom - captionHeight)
+        }
         if (bitmap != null) {
             val crop = PolaroidFormat.cropRect(bitmap.width, bitmap.height)
             canvas.drawBitmap(
@@ -675,7 +722,18 @@ class PolaroidOverlay(
         canvas.drawRect(rect, borderPaint)
         val title = photo.caption.take(12)
         if (title.isNotBlank()) {
-            canvas.drawText(title, 0f, rect.bottom - 14f * zoomFactor, captionPaint)
+            if (sideways) {
+                // Von unten nach oben lesbar, mittig im rechten Rand.
+                val stripX = rect.right - captionHeight / 2f
+                val stripY = rect.centerY()
+                canvas.save()
+                canvas.rotate(-90f, stripX, stripY)
+                val baseline = stripY - (captionPaint.descent() + captionPaint.ascent()) / 2f
+                canvas.drawText(title, stripX, baseline, captionPaint)
+                canvas.restore()
+            } else {
+                canvas.drawText(title, 0f, rect.bottom - 14f * zoomFactor, captionPaint)
+            }
         }
         canvas.restore()
 
