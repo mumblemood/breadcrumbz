@@ -1177,6 +1177,8 @@ private fun DiaryPhotoStack(
                 ?: PolaroidFormat.DEFAULT_ASPECT
             val imageWidth = minOf(photoHeight * ratio, maxPhotoWidth)
             val imageHeight = imageWidth / ratio
+            // Hochkant: gedrehtes Polaroid, dicker Rand rechts statt unten.
+            val sideways = bitmap != null && PolaroidFormat.isSideways(bitmap.width, bitmap.height)
             val progress = (position.value - index).coerceIn(0f, 1f)
             val restTilt = listOf(-2f, 1.5f, -1f, 2.5f, -1.8f)[index % 5]
             val pileTilt = listOf(6f, 9f, 4f, 11f, 7f)[index % 5]
@@ -1208,7 +1210,12 @@ private fun DiaryPhotoStack(
             ) {
                 Box(
                     modifier = Modifier
-                        .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 26.dp)
+                        .padding(
+                            start = 8.dp,
+                            end = if (sideways) 26.dp else 8.dp,
+                            top = 8.dp,
+                            bottom = if (sideways) 8.dp else 26.dp,
+                        )
                         .size(width = imageWidth, height = imageHeight)
                         .background(bookPageEdge),
                 ) {

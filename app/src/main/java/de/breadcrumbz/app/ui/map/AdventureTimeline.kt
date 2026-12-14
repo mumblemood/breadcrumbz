@@ -470,7 +470,14 @@ fun AdventureTimeline(
                     TimelineKind.PHOTO -> listOfNotNull(item.photoId)
                     else -> emptyList()
                 }
-                val imageHeight = if (item.kind == TimelineKind.PHOTO) {
+                // Hochkant-Foto: Polaroid liegt gedreht, der dicke Rand mit
+                // der Unterschrift sitzt rechts statt unten.
+                val sideways = item.kind == TimelineKind.PHOTO &&
+                    item.photoId?.let(photoBitmap)
+                        ?.let { PolaroidFormat.isSideways(it.width, it.height) } == true
+                val imageHeight = if (sideways) {
+                    photoHeightPx - with(density) { 8.dp.toPx() }
+                } else if (item.kind == TimelineKind.PHOTO) {
                     photoHeightPx - photoCaptionHeightPx
                 } else {
                     photoHeightPx
@@ -508,7 +515,11 @@ fun AdventureTimeline(
                     // Polaroid: Bild plus 4 dp Rand links und rechts. Die
                     // Bildunterschrift steht darunter und macht es nicht breiter.
                     TimelineKind.PHOTO -> (photoWidths.firstOrNull()
-                        ?: with(density) { 88.dp.toPx() }) + with(density) { 8.dp.toPx() }
+                        ?: with(density) { 88.dp.toPx() }) + if (sideways) {
+                        with(density) { 4.dp.toPx() } + photoCaptionHeightPx
+                    } else {
+                        with(density) { 8.dp.toPx() }
+                    }
                     else -> daySlotPx
                 }
                 // 5 % Reserve für den 1.03-fachen Fokus-Scale; einzelne Fotos
@@ -1325,14 +1336,21 @@ fun AdventureTimeline(
                                 val bitmap = point.photoId?.let(photoBitmap)
                                 val imageWidth = point.photoWidthsPx.firstOrNull()
                                     ?.let { with(density) { it.toDp() } } ?: 100.dp
+                                val sideways = bitmap != null &&
+                                    PolaroidFormat.isSideways(bitmap.width, bitmap.height)
+                                val captionSize = with(density) { photoCaptionHeightPx.toDp() }
                                 val imageHeight = with(density) {
-                                    (photoHeightPx - photoCaptionHeightPx).toDp()
+                                    if (sideways) {
+                                        photoHeightPx.toDp() - 8.dp
+                                    } else {
+                                        (photoHeightPx - photoCaptionHeightPx).toDp()
+                                    }
                                 }
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                val marked = highlighted || point.photoId == highlightPhotoId
+                                PolaroidCard(
+                                    sideways = sideways,
+                                    captionSize = captionSize,
                                     modifier = Modifier
-                                        // Rahmen genau um das Bild – wie ein echtes Polaroid.
-                                        .width(imageWidth + 8.dp)
                                         .rotate(if (point.photoId == centerPhotoId) -4f else -8f)
                                         .shadow(
                                             if (point.photoId == highlightPhotoId) 8.dp else 0.dp,
@@ -1343,41 +1361,33 @@ fun AdventureTimeline(
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(paper)
                                         .border(
-                                            if (highlighted ||
-                                                point.photoId == highlightPhotoId
-                                            ) 2.dp else 1.dp,
-                                            if (highlighted ||
-                                                point.photoId == highlightPhotoId
-                                            ) accent else Color(0xFFDCCDB4),
+                                            if (marked) 2.dp else 1.dp,
+                                            if (marked) accent else Color(0xFFDCCDB4),
                                             RoundedCornerShape(4.dp),
-                                        )
-                                        .padding(start = 4.dp, end = 4.dp, top = 4.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(imageWidth)
-                                            .height(imageHeight)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(Color(0xFFE7DAC2)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (bitmap != null) {
-                                            Image(
-                                                bitmap = bitmap,
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize(),
-                                            )
-                                        }
-                                    }
-                                    // Polaroid-Unterkante immer zeigen – auch ohne
-                                    // Bildtitel (z. B. frisch geteilte Fotos).
-                                    Box(
-                                        modifier = Modifier.height(
-                                            with(density) { photoCaptionHeightPx.toDp() },
                                         ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
+                                    border = 4.dp,
+                                    image = {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(imageWidth)
+                                                .height(imageHeight)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(Color(0xFFE7DAC2)),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (bitmap != null) {
+                                                Image(
+                                                    bitmap = bitmap,
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            }
+                                        }
+                                    },
+                                    caption = {
+                                        // Polaroid-Unterkante immer zeigen – auch ohne
+                                        // Bildtitel (z. B. frisch geteilte Fotos).
                                         if (point.label.isNotBlank()) {
                                             Text(
                                                 text = point.label,
@@ -1387,8 +1397,8 @@ fun AdventureTimeline(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                         }
-                                    }
-                                }
+                                    },
+                                )
                             }
 
                             // Pin ohne Eintrag: keine Karte, nur der Pin auf der Linie.

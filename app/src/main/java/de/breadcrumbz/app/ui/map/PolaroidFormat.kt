@@ -12,6 +12,12 @@ object PolaroidFormat {
     /** Solange ein Bild noch lädt: übliches Kameraformat. */
     const val DEFAULT_ASPECT = 4f / 3f
 
+    /**
+     * Hochkant-Fotos liegen in einem gedrehten Polaroid: der dicke Rand mit
+     * der Beschriftung sitzt rechts statt unten (Markus, 2026-12-14).
+     */
+    fun isSideways(width: Int, height: Int): Boolean = aspect(width, height) < 1f
+
     /** Breite durch Höhe des Bildausschnitts im Polaroid. */
     fun aspect(width: Int, height: Int): Float =
         if (width <= 0 || height <= 0) {
