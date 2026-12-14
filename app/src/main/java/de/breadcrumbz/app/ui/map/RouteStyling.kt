@@ -1,6 +1,8 @@
 package de.breadcrumbz.app.ui.map
 
 import android.graphics.DashPathEffect
+import de.breadcrumbz.app.data.route.OnlineRoute
+import de.breadcrumbz.app.domain.model.RouteChoice
 import de.breadcrumbz.app.domain.model.RouteMode
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.TransportMode
@@ -41,8 +43,19 @@ object RouteStyling {
         routeMode: RouteMode,
         /** Verkehrsmittel pro Abschnitt (Start>Ziel als Schlüssel). */
         segmentModes: Map<String, TransportMode> = emptyMap(),
-        /** Fertige Straßenpunkte pro Abschnitt (Start>Ziel als Schlüssel). */
-        overridePoints: Map<String, List<GeoPoint>> = emptyMap(),
+        /** Fertige Online-Routen pro Abschnitt (Start>Ziel als Schlüssel). */
+        overridePoints: Map<String, OnlineRoute> = emptyMap(),
+        /**
+         * Geltende Routenführung pro Abschnitt (Häkchen oder automatisch).
+         * Fehlt ein Abschnitt, wird die Linie wie bisher lokal gezeichnet.
+         */
+        segmentRouting: Map<String, RouteChoice> = emptyMap(),
+        /**
+         * Hier landen sichtbare Luftlinien-Stücke von Fuß-/Autoabschnitten
+         * (Pin im Gelände, keine Straßenverbindung). Sie liegen gestrichelt
+         * zwischen den Spuren. Null = sie werden Teil der Spur.
+         */
+        offroadLines: MutableList<Polyline>? = null,
         /** Selbst gesetzte Punkte pro Abschnitt – auch offline sichtbar. */
         waypoints: Map<String, List<GeoPoint>> = emptyMap(),
         onLineClick: (GeoPoint) -> Unit = {},
@@ -87,29 +100,39 @@ object RouteStyling {
                 val mode = segmentModes[key] ?: defaultMode
                 // Veraltete Straßendaten dürfen niemals in einen anderen Modus
                 // hineinwirken – sonst bleibt CAR sichtbar, obwohl WALK gewählt ist.
+                // Flüge bleiben immer Bögen – Häkchen gelten nur am Boden/Wasser.
+                val choice = segmentRouting[key]?.takeIf { mode != TransportMode.PLANE }
                 val online = overridePoints[key]?.takeIf {
-                    mode == TransportMode.CAR || mode == TransportMode.CAMPER ||
-                        mode == TransportMode.WALK
+                    choice == RouteChoice.ROADS || choice == RouteChoice.ALL_PATHS
                 }
-                val raw = online ?: routeVia(
-                    from = GeoPoint(from.latitude, from.longitude),
-                    to = GeoPoint(to.latitude, to.longitude),
-                    via = waypoints[to.id].orEmpty(),
-                    mode = mode,
-                )
-                // Online-Punkte werden alle km gesampelt und als Spline
-                // gezeichnet. Auch offline Punkte laufen durch einen Spline,
-                // damit die Linie überall gleich weich aussieht.
-                val points = if (online != null &&
-                    (mode == TransportMode.CAR || mode == TransportMode.CAMPER)
-                ) {
-                    sketchLine(raw)
-                } else if (online != null && mode == TransportMode.WALK) {
-                    // Fußwege genau so, wie sie auf der Karte liegen: kein
-                    // Glätten, sonst schneiden Serpentinen die Kurven ab.
-                    online
-                } else {
-                    smooth(raw)
+                // Online-Stücke: Straßen werden alle km gesampelt und als Spline
+                // gezeichnet; Wege genau so, wie sie liegen (Serpentinen!);
+                // Luftlinien-Stücke bleiben gerade.
+                val pieces = online?.pieces?.map { piece ->
+                    when {
+                        piece.offroad -> piece.copy(points = listOf(piece.points.first(), piece.points.last()))
+                        choice == RouteChoice.ROADS -> piece.copy(points = sketchLine(piece.points))
+                        else -> piece
+                    }
+                }
+                val points = when {
+                    pieces != null -> OnlineRoute(pieces).points
+                    choice == RouteChoice.DIRECT -> buildList {
+                        // Luftlinie: gerade von Punkt zu Punkt, auch offline.
+                        add(GeoPoint(from.latitude, from.longitude))
+                        addAll(waypoints[to.id].orEmpty())
+                        add(GeoPoint(to.latitude, to.longitude))
+                    }
+                    // Auch offline laufen die Punkte durch einen Spline,
+                    // damit die Linie überall gleich weich aussieht.
+                    else -> smooth(
+                        routeVia(
+                            from = GeoPoint(from.latitude, from.longitude),
+                            to = GeoPoint(to.latitude, to.longitude),
+                            via = waypoints[to.id].orEmpty(),
+                            mode = mode,
+                        ),
+                    )
                 }
                 if (mode == TransportMode.PLANE) planePaths?.add(points)
                 // An- und Abreise sind nur Rahmen der Reise: dünner und blasser.
@@ -121,7 +144,25 @@ object RouteStyling {
                     else -> null
                 }
                 if (track != null && trackPaths != null) {
-                    trackPaths.add(TrackPath(points, track, subtle))
+                    if (pieces != null && pieces.any { it.offroad } && offroadLines != null) {
+                        // Straße – Luftlinie – Straße: Spur nur, wo es Weg gibt,
+                        // dazwischen die normale gestrichelte Linie.
+                        pieces.forEach { piece ->
+                            if (piece.offroad) {
+                                offroadLines.add(underLine(mapView, piece.points, subtle))
+                                offroadLines.add(
+                                    topLine(mapView, piece.points, subtle) { _, _, point ->
+                                        onLineClick(point ?: GeoPoint(to.latitude, to.longitude))
+                                        true
+                                    },
+                                )
+                            } else {
+                                trackPaths.add(TrackPath(piece.points, track, subtle))
+                            }
+                        }
+                    } else {
+                        trackPaths.add(TrackPath(points, track, subtle))
+                    }
                     // Unsichtbare Linien behalten Tippen und Routenverlauf bei.
                     add(underLine(mapView, points, subtle).apply { color = 0 })
                     add(topLine(mapView, points, subtle) { _, _, point ->

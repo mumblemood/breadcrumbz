@@ -12,6 +12,7 @@ import de.breadcrumbz.app.domain.model.OverlayMode
 import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.model.RouteMode
 import de.breadcrumbz.app.domain.model.RouteWaypoint
+import de.breadcrumbz.app.domain.model.RouteChoice
 import de.breadcrumbz.app.domain.model.SegmentMode
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.StopSource
@@ -801,20 +802,62 @@ class TripMapViewModel(
     /** Verkehrsmittel nur für den Abschnitt zwischen zwei Pins ändern. */
     fun setSegmentMode(fromStopId: String, toStopId: String, mode: TransportMode) {
         viewModelScope.launch(Dispatchers.IO) {
-            val now = System.currentTimeMillis()
-            repository.upsertSegmentMode(
-                SegmentMode(
-                    id = segmentKey(fromStopId, toStopId),
-                    tripId = tripId,
-                    fromStopId = fromStopId,
-                    toStopId = toStopId,
-                    mode = mode,
-                    createdAt = now,
-                    updatedAt = now,
-                ),
-            )
+            segmentLock.withLock {
+                val id = segmentKey(fromStopId, toStopId)
+                val existing = repository.observeSegmentModes(tripId).first()
+                    .firstOrNull { it.id == id }
+                val now = System.currentTimeMillis()
+                repository.upsertSegmentMode(
+                    SegmentMode(
+                        id = id,
+                        tripId = tripId,
+                        fromStopId = fromStopId,
+                        toStopId = toStopId,
+                        mode = mode,
+                        createdAt = existing?.createdAt ?: now,
+                        updatedAt = now,
+                        // Eine selbst gewählte Routenführung bleibt erhalten.
+                        routing = existing?.routing,
+                    ),
+                )
+            }
         }
     }
+
+    /**
+     * Routenführung eines Abschnitts setzen (null = automatisch).
+     * [currentMode] ist das gerade gezeigte Verkehrsmittel: es wird mit
+     * gespeichert, falls der Abschnitt noch keinen eigenen Eintrag hat.
+     */
+    fun setSegmentRouting(
+        fromStopId: String,
+        toStopId: String,
+        routing: RouteChoice?,
+        currentMode: TransportMode,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            segmentLock.withLock {
+                val id = segmentKey(fromStopId, toStopId)
+                val existing = repository.observeSegmentModes(tripId).first()
+                    .firstOrNull { it.id == id }
+                val now = System.currentTimeMillis()
+                repository.upsertSegmentMode(
+                    SegmentMode(
+                        id = id,
+                        tripId = tripId,
+                        fromStopId = fromStopId,
+                        toStopId = toStopId,
+                        mode = existing?.mode ?: currentMode,
+                        createdAt = existing?.createdAt ?: now,
+                        updatedAt = now,
+                        routing = routing,
+                    ),
+                )
+            }
+        }
+    }
+
+    private val segmentLock = Mutex()
 
     /**
      * Anreise und Abreise der Reise gemeinsam setzen. Es gibt höchstens zwei

@@ -6,6 +6,7 @@ import de.breadcrumbz.app.domain.model.OverlayMode
 import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.StopSource
+import de.breadcrumbz.app.domain.model.RouteChoice
 import de.breadcrumbz.app.domain.model.RouteMode
 import de.breadcrumbz.app.domain.model.RouteWaypoint
 import de.breadcrumbz.app.domain.model.SegmentMode
@@ -175,6 +176,7 @@ fun RouteSegmentModeEntity.toDomain() = SegmentMode(
     mode = enumValue(mode, TransportMode.CAR),
     createdAt = createdAt,
     updatedAt = updatedAt,
+    routing = routing?.let { name -> RouteChoice.entries.firstOrNull { it.name == name } },
 )
 
 fun SegmentMode.toEntity() = RouteSegmentModeEntity(
@@ -185,4 +187,5 @@ fun SegmentMode.toEntity() = RouteSegmentModeEntity(
     mode = mode.name,
     createdAt = createdAt,
     updatedAt = updatedAt,
+    routing = routing?.name,
 )

@@ -200,6 +200,8 @@ internal fun RouteSegmentModeEntity.toJson() = JSONObject().apply {
     put("mode", mode)
     put("createdAt", createdAt)
     put("updatedAt", updatedAt)
+    // Fehlt in alten Backups – dann gilt „automatisch“.
+    routing?.let { put("routing", it) }
 }
 
 internal fun JSONObject.toSegmentMode() = RouteSegmentModeEntity(
@@ -211,4 +213,9 @@ internal fun JSONObject.toSegmentMode() = RouteSegmentModeEntity(
     createdAt = longOrNull("createdAt") ?: System.currentTimeMillis(),
     // Fehlt der Zeitstempel (alte Backups), gewinnt beim Import der Stand auf dem Handy.
     updatedAt = longOrNull("updatedAt") ?: longOrNull("createdAt") ?: 0L,
+    routing = if (has("routing") && !isNull("routing")) {
+        optString("routing").takeIf { it.isNotBlank() }
+    } else {
+        null
+    },
 )

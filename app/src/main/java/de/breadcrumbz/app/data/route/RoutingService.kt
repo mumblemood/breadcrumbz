@@ -1,6 +1,7 @@
 package de.breadcrumbz.app.data.route
 
 import de.breadcrumbz.app.BuildConfig
+import de.breadcrumbz.app.domain.util.haversineMeters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -15,81 +16,141 @@ import java.util.Locale
  * Holt Routenlinien aus dem Internet. Nur Koordinaten werden gesendet; es gibt
  * kein Konto, keinen Schlüssel und keinen Nutzer-Namen.
  *
- * - Auto/Campingbus: OSRM (router.project-osrm.org), Straßen.
- * - Zu Fuß: BRouter (brouter.de) mit dem Profil „hiking-mountain“. Es nimmt
- *   alle begehbaren Wege inkl. kleiner Wanderpfade (bis SAC T3) und zieht
- *   markierte Wanderwege vor. Fällt BRouter aus, hilft der Fuß-Router der
- *   FOSSGIS (routing.openstreetmap.de) aus.
+ * - Nur Straßen ([Profile.DRIVING]): OSRM (router.project-osrm.org).
+ * - Alle Wege ([Profile.WALKING]): BRouter (brouter.de) mit dem Profil
+ *   „hiking-mountain“. Es nimmt alle begehbaren Wege inkl. kleiner Wanderpfade
+ *   (bis SAC T3) und zieht markierte Wanderwege vor. Fällt BRouter aus, hilft
+ *   der Fuß-Router der FOSSGIS (routing.openstreetmap.de) aus.
  *
- * Fällt alles aus, bleibt die bisherige, lokal gezeichnete Linie sichtbar.
+ * Gemischte Strecken: Liegt ein Pin abseits von Straße/Weg, wird das Stück bis
+ * zur Straße als Luftlinie angehängt. Gibt es zwischen zwei Punkten gar keine
+ * Verbindung, wird dieses Stück zur Luftlinie (Straße – Luftlinie – Straße).
+ *
+ * Fällt der Dienst ganz aus, gibt es null: die lokale Linie bleibt sichtbar.
  */
 class RoutingService {
     enum class Profile { DRIVING, WALKING }
 
-    private val cache = object : LinkedHashMap<String, List<GeoPoint>>(64, 0.75f, true) {
+    private sealed interface Outcome {
+        data class Found(val line: List<GeoPoint>) : Outcome
+        /** Dienst antwortet, findet aber keine Verbindung. */
+        data object NoRoute : Outcome
+        /** Offline, Zeitüberschreitung, Serverfehler. */
+        data object Failed : Outcome
+    }
+
+    private val cache = object : LinkedHashMap<String, OnlineRoute>(64, 0.75f, true) {
         override fun removeEldestEntry(
-            eldest: MutableMap.MutableEntry<String, List<GeoPoint>>?,
+            eldest: MutableMap.MutableEntry<String, OnlineRoute>?,
         ): Boolean = size > 64
     }
 
     /**
      * @param points Pins und selbst gesetzte Zwischenpunkte in Fahrtrichtung.
-     * @return Wegpunkte oder null, wenn keine Verbindung da ist.
+     * @return Route in Stücken oder null, wenn keine Verbindung zum Dienst da ist.
      */
     suspend fun route(
         points: List<GeoPoint>,
         profile: Profile = Profile.DRIVING,
-    ): List<GeoPoint>? = withContext(Dispatchers.IO) {
+    ): OnlineRoute? = withContext(Dispatchers.IO) {
         if (points.size < 2) return@withContext null
-        val coords = points.map {
-            String.format(Locale.US, "%.5f,%.5f", it.longitude, it.latitude)
-        }
-        val key = profile.name + ":" + coords.joinToString(";")
+        val key = profile.name + ":" + points.joinToString(";") { coordinate(it) }
         synchronized(cache) { cache[key] }?.let { return@withContext it }
 
-        val result = when (profile) {
-            Profile.DRIVING -> osrm(OSRM_DRIVING, coords)
-            Profile.WALKING -> brouterHiking(coords) ?: osrm(OSRM_FOOT, coords)
-        } ?: return@withContext null
+        val fetch: (List<GeoPoint>) -> Outcome = when (profile) {
+            Profile.DRIVING -> { legPoints -> osrm(OSRM_DRIVING, legPoints) }
+            Profile.WALKING -> { legPoints ->
+                brouterHiking(legPoints).takeIf { it is Outcome.Found }
+                    ?: osrm(OSRM_FOOT, legPoints)
+            }
+        }
+        val result = assemble(points, fetch) ?: return@withContext null
         synchronized(cache) { cache[key] = result }
         result
     }
 
-    private fun osrm(base: String, coords: List<String>): List<GeoPoint>? {
-        val address = base + URLEncoder.encode(coords.joinToString(";"), "UTF-8") +
-            "?overview=full&geometries=geojson&alternatives=false&steps=false"
-        val body = fetch(address) ?: return null
-        return try {
-            val coordinates = JSONObject(body).optJSONArray("routes")
-                ?.optJSONObject(0)
-                ?.optJSONObject("geometry")
-                ?.optJSONArray("coordinates")
-                ?: return null
-            toPoints(coordinates)
-        } catch (_: Exception) {
-            null
+    private fun assemble(
+        points: List<GeoPoint>,
+        fetch: (List<GeoPoint>) -> Outcome,
+    ): OnlineRoute? {
+        when (val whole = fetch(points)) {
+            is Outcome.Found -> return OnlineRoute(withConnectors(points, whole.line))
+            Outcome.Failed -> return null
+            Outcome.NoRoute -> Unit
+        }
+        // Keine durchgehende Verbindung: jedes Teilstück einzeln versuchen.
+        // Wo es keinen Weg gibt, wird genau dieses Stück zur Luftlinie.
+        val pieces = mutableListOf<RoutePiece>()
+        for (index in 1 until points.size) {
+            val leg = listOf(points[index - 1], points[index])
+            val outcome = if (points.size == 2) Outcome.NoRoute else fetch(leg)
+            when (outcome) {
+                is Outcome.Found -> pieces += withConnectors(leg, outcome.line)
+                Outcome.NoRoute -> pieces += RoutePiece(leg, offroad = true)
+                Outcome.Failed -> return null
+            }
+        }
+        return OnlineRoute(pieces)
+    }
+
+    /** Pin abseits der Straße: Luftlinie bis zum ersten bzw. ab dem letzten Straßenpunkt. */
+    private fun withConnectors(points: List<GeoPoint>, line: List<GeoPoint>): List<RoutePiece> {
+        val start = points.first()
+        val end = points.last()
+        return buildList {
+            if (distance(start, line.first()) > CONNECTOR_METERS) {
+                add(RoutePiece(listOf(start, line.first()), offroad = true))
+            }
+            add(RoutePiece(line, offroad = false))
+            if (distance(line.last(), end) > CONNECTOR_METERS) {
+                add(RoutePiece(listOf(line.last(), end), offroad = true))
+            }
         }
     }
 
-    private fun brouterHiking(coords: List<String>): List<GeoPoint>? {
+    private fun osrm(base: String, points: List<GeoPoint>): Outcome {
+        val address = base +
+            URLEncoder.encode(points.joinToString(";") { coordinate(it) }, "UTF-8") +
+            "?overview=full&geometries=geojson&alternatives=false&steps=false"
+        val (status, body) = fetch(address) ?: return Outcome.Failed
+        return try {
+            val json = JSONObject(body)
+            when (json.optString("code")) {
+                "Ok" -> {
+                    val coordinates = json.optJSONArray("routes")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("geometry")
+                        ?.optJSONArray("coordinates")
+                    toPoints(coordinates)?.let { Outcome.Found(it) } ?: Outcome.NoRoute
+                }
+                "NoRoute", "NoSegment" -> Outcome.NoRoute
+                else -> Outcome.Failed
+            }
+        } catch (_: Exception) {
+            if (status in 200..299) Outcome.NoRoute else Outcome.Failed
+        }
+    }
+
+    private fun brouterHiking(points: List<GeoPoint>): Outcome {
         val address = "https://brouter.de/brouter?lonlats=" +
-            URLEncoder.encode(coords.joinToString("|"), "UTF-8") +
+            URLEncoder.encode(points.joinToString("|") { coordinate(it) }, "UTF-8") +
             "&profile=hiking-mountain&alternativeidx=0&format=geojson"
-        val body = fetch(address, timeoutMs = 12_000) ?: return null
+        val (status, body) = fetch(address, timeoutMs = 12_000) ?: return Outcome.Failed
+        if (status !in 200..299) return Outcome.Failed
         return try {
             val coordinates = JSONObject(body).optJSONArray("features")
                 ?.optJSONObject(0)
                 ?.optJSONObject("geometry")
                 ?.optJSONArray("coordinates")
-                ?: return null
-            toPoints(coordinates)
+            toPoints(coordinates)?.let { Outcome.Found(it) } ?: Outcome.Failed
         } catch (_: Exception) {
-            null
+            Outcome.Failed
         }
     }
 
     /** GeoJSON-Koordinaten [lon, lat, (Höhe)] in GeoPoints, ohne Doppelpunkte. */
-    private fun toPoints(coordinates: JSONArray): List<GeoPoint>? {
+    private fun toPoints(coordinates: JSONArray?): List<GeoPoint>? {
+        if (coordinates == null) return null
         val result = mutableListOf<GeoPoint>()
         for (index in 0 until coordinates.length()) {
             val pair = coordinates.optJSONArray(index) ?: continue
@@ -105,7 +166,8 @@ class RoutingService {
         return result.takeIf { it.size >= 2 }
     }
 
-    private fun fetch(address: String, timeoutMs: Int = 8_000): String? {
+    /** HTTP-Status und Text – auch bei Fehlern (OSRM meldet „NoRoute“ mit 400). */
+    private fun fetch(address: String, timeoutMs: Int = 8_000): Pair<Int, String>? {
         var connection: HttpURLConnection? = null
         return try {
             connection = URL(address).openConnection() as HttpURLConnection
@@ -116,8 +178,10 @@ class RoutingService {
                 "User-Agent",
                 "Breadcrumbz/${BuildConfig.VERSION_NAME} (+https://github.com/mumblemood/breadcrumbz)",
             )
-            if (connection.responseCode !in 200..299) return null
-            connection.inputStream.bufferedReader().use { it.readText() }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            status to body
         } catch (_: Exception) {
             // Offline oder Dienst nicht erreichbar: alte Zeichnung bleibt.
             null
@@ -126,8 +190,16 @@ class RoutingService {
         }
     }
 
+    private fun coordinate(point: GeoPoint): String =
+        String.format(Locale.US, "%.5f,%.5f", point.longitude, point.latitude)
+
+    private fun distance(a: GeoPoint, b: GeoPoint): Double =
+        haversineMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+
     private companion object {
         const val OSRM_DRIVING = "https://router.project-osrm.org/route/v1/driving/"
         const val OSRM_FOOT = "https://routing.openstreetmap.de/routed-foot/route/v1/driving/"
+        /** Ab diesem Abstand zwischen Pin und Straße gibt es ein Luftlinien-Stück. */
+        const val CONNECTOR_METERS = 25.0
     }
 }

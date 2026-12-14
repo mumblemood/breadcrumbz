@@ -90,6 +90,7 @@ import de.breadcrumbz.app.R
 import de.breadcrumbz.app.data.photo.ImportedPhoto
 import de.breadcrumbz.app.data.photo.PhotoImporter
 import de.breadcrumbz.app.data.photo.PhotoSourceReader
+import de.breadcrumbz.app.data.route.OnlineRoute
 import de.breadcrumbz.app.data.route.RoutingService
 import de.breadcrumbz.app.data.settings.SettingsStore
 import de.breadcrumbz.app.data.share.TripShareManager
@@ -97,7 +98,9 @@ import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.TimelineItem
 import de.breadcrumbz.app.domain.model.OverlayMode
+import de.breadcrumbz.app.domain.model.RouteChoice
 import de.breadcrumbz.app.domain.model.RouteMode
+import de.breadcrumbz.app.domain.model.defaultRouteChoice
 import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.model.TimelineKind
 import de.breadcrumbz.app.domain.util.chronologicalStops
@@ -986,11 +989,30 @@ fun TripMapScreen(
         }
     }
 
+    // Routenführung pro Abschnitt: eigenes Häkchen oder automatisch passend
+    // zum Verkehrsmittel (Auto → Straßen, zu Fuß → alle Wege).
+    val segmentRouting = remember(routeSegments, storedSegmentModes, segmentModes) {
+        val stored = storedSegmentModes.associate { it.id to it.routing }
+        buildMap {
+            routeSegments.forEach { segment ->
+                val mode = segmentModes[segment.key] ?: return@forEach
+                val choice = stored[segment.key] ?: mode.defaultRouteChoice()
+                if (choice != null) put(segment.key, choice)
+            }
+        }
+    }
+
+    fun profileFor(choice: RouteChoice?): RoutingService.Profile? = when (choice) {
+        RouteChoice.ROADS -> RoutingService.Profile.DRIVING
+        RouteChoice.ALL_PATHS -> RoutingService.Profile.WALKING
+        else -> null
+    }
+
     var onlinePoints by remember {
-        mutableStateOf<Map<String, List<GeoPoint>>>(emptyMap())
+        mutableStateOf<Map<String, Pair<RoutingService.Profile, OnlineRoute>>>(emptyMap())
     }
     LaunchedEffect(
-        routeSegments, segmentModes, onlineRouting, trip?.routeMode,
+        routeSegments, segmentModes, segmentRouting, onlineRouting, trip?.routeMode,
     ) {
         if (!onlineRouting || trip?.routeMode == RouteMode.DIRECT) {
             onlinePoints = emptyMap()
@@ -999,34 +1021,37 @@ fun TripMapScreen(
         // Alte Straßenpunkte sofort entfernen, statt sie bis zum neuen
         // Routing-Ergebnis weiter zu zeigen.
         onlinePoints = emptyMap()
-        val fresh = mutableMapOf<String, List<GeoPoint>>()
+        val fresh = mutableMapOf<String, Pair<RoutingService.Profile, OnlineRoute>>()
         routeSegments.forEach { segment ->
-            val mode = segmentModes[segment.key] ?: return@forEach
-            val profile = when (mode) {
-                TransportMode.CAR, TransportMode.CAMPER -> RoutingService.Profile.DRIVING
-                TransportMode.WALK -> RoutingService.Profile.WALKING
-                else -> null
-            } ?: return@forEach
-            routingService.route(segment.points, profile)?.let { fresh[segment.key] = it }
+            if (segmentModes[segment.key] == TransportMode.PLANE) return@forEach
+            val profile = profileFor(segmentRouting[segment.key]) ?: return@forEach
+            routingService.route(segment.points, profile)?.let {
+                fresh[segment.key] = profile to it
+            }
         }
         onlinePoints = fresh
     }
 
-    // Nur Online-Punkte für Abschnitte verwenden, die gerade Auto, Wohnmobil
-    // oder zu Fuß nutzen – doppelter Schutz gegen veraltete Antworten.
-    val effectiveOnlinePoints = remember(onlinePoints, segmentModes, routeSegments) {
+    // Nur Online-Routen verwenden, die zur gerade geltenden Routenführung
+    // passen – doppelter Schutz gegen veraltete Antworten.
+    val effectiveOnlinePoints = remember(onlinePoints, segmentModes, segmentRouting, routeSegments) {
         val allowed = routeSegments.map { it.key }.toSet()
-        onlinePoints.filterKeys { key ->
-            val mode = if (key in allowed) segmentModes[key] else null
-            mode == TransportMode.CAR || mode == TransportMode.CAMPER ||
-                mode == TransportMode.WALK
+        buildMap {
+            onlinePoints.forEach { (key, value) ->
+                val (profile, route) = value
+                if (key in allowed && segmentModes[key] != TransportMode.PLANE &&
+                    profileFor(segmentRouting[key]) == profile
+                ) {
+                    put(key, route)
+                }
+            }
         }
     }
 
     // Zum Antippen zählt die gezeichnete Linie, nicht die gerade Verbindung.
     val routeEditSegments = remember(routeSegments, effectiveOnlinePoints) {
         routeSegments.map { segment ->
-            segment.key to (effectiveOnlinePoints[segment.key] ?: segment.points)
+            segment.key to (effectiveOnlinePoints[segment.key]?.points ?: segment.points)
         }
     }
 
@@ -1034,15 +1059,19 @@ fun TripMapScreen(
     // jeder Kartenbewegung. So bleiben die Striche der Reiselinie stabil.
     val planePaths = remember { mutableListOf<List<GeoPoint>>() }
     val trackPaths = remember { mutableListOf<TrackPath>() }
+    val offroadLines = remember { mutableListOf<Polyline>() }
     val routeLines = remember(
         orderedRouteStops, segmentModes, trip?.defaultTransportMode, trip?.routeMode,
-        effectiveOnlinePoints, waypointPointsByStop, routeEditSegments,
+        effectiveOnlinePoints, waypointPointsByStop, routeEditSegments, segmentRouting,
     ) {
         planePaths.clear()
         trackPaths.clear()
+        offroadLines.clear()
         RouteStyling.build(
             planePaths = planePaths,
             trackPaths = trackPaths,
+            offroadLines = offroadLines,
+            segmentRouting = segmentRouting,
             mapView = mapView,
             stops = orderedRouteStops,
             defaultMode = trip?.defaultTransportMode ?: TransportMode.CAR,
@@ -1624,6 +1653,8 @@ fun TripMapScreen(
                         // Die Route liegt unter den Bildern: Fotos sind immer
                         // sichtbar und bekommen den Tap zuerst.
                         routeLines.forEach { view.overlays.add(it) }
+                        // Luftlinien-Stücke zwischen Straßen-/Fußspuren.
+                        offroadLines.forEach { view.overlays.add(it) }
                         // Fußspuren und Reifenspuren statt gestrichelter Linie.
                         view.overlays.add(trackOverlay)
                         // Kleines Flugzeug fliegt auf Flug-Abschnitten mit.
@@ -2015,6 +2046,55 @@ fun TripMapScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             TransportIcon(effectiveMode, size = 24.dp)
+                        }
+                        // Routenführung per Häkchen. Flüge bleiben Bögen.
+                        if (effectiveMode != TransportMode.PLANE) {
+                            val ownChoice = storedSegmentModes
+                                .firstOrNull { it.id == segment.key }?.routing
+                            val shownChoice = ownChoice ?: effectiveMode.defaultRouteChoice()
+                            Text(
+                                "Routenführung",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(top = 10.dp),
+                            )
+                            RouteChoice.entries.forEach { choice ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(
+                                        checked = shownChoice == choice,
+                                        onCheckedChange = { checked ->
+                                            // Häkchen weg = wieder automatisch.
+                                            viewModel.setSegmentRouting(
+                                                segment.fromStopId,
+                                                segment.arrivalStopId,
+                                                if (checked) choice else null,
+                                                effectiveMode,
+                                            )
+                                            if (trip?.routeMode == RouteMode.DIRECT) {
+                                                viewModel.setRouteMode(RouteMode.AUTO)
+                                            }
+                                        },
+                                    )
+                                    Text(choice.label, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            val hint = when {
+                                shownChoice == null ->
+                                    "Ohne Häkchen: Linie wird von Hand gezeichnet."
+                                shownChoice == RouteChoice.DIRECT -> null
+                                !onlineRouting ->
+                                    "Online-Routing ist in den Einstellungen aus – " +
+                                        "die Linie wird lokal gezeichnet."
+                                else ->
+                                    "Ohne Weg- oder Straßenverbindung wird das fehlende " +
+                                        "Stück automatisch als Luftlinie ergänzt."
+                            }
+                            hint?.let {
+                                Text(
+                                    it,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF6B5A48),
+                                )
+                            }
                         }
                         endpointRows.forEach { (isAnreise, endpointId, label) ->
                             val checked = stops.firstOrNull { it.id == endpointId }
