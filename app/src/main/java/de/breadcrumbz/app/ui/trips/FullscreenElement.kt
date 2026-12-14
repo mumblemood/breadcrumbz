@@ -56,6 +56,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -666,6 +668,39 @@ fun FullscreenElement(
                                                     FontStyle.Normal
                                                 },
                                             )
+                                        }
+                                        // Häkchen: Pin ohne Eintrag in der Zeitleiste
+                                        // zeigen oder nur auf der Karte lassen.
+                                        if (stop.entryId == null && linkedEntries.isEmpty()) {
+                                            Spacer(Modifier.height(6.dp))
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable(enabled = !readOnly) {
+                                                        viewModel.setStopShowInTimeline(
+                                                            stop.id,
+                                                            !stop.showInTimeline,
+                                                        )
+                                                    }
+                                                    .padding(end = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Checkbox(
+                                                    checked = stop.showInTimeline,
+                                                    onCheckedChange = null,
+                                                    enabled = !readOnly,
+                                                    colors = CheckboxDefaults.colors(
+                                                        checkedColor = ink,
+                                                        uncheckedColor = ink,
+                                                        checkmarkColor = frame,
+                                                    ),
+                                                )
+                                                Text(
+                                                    "In der Zeitleiste anzeigen",
+                                                    color = ink,
+                                                    style = MetaTextStyle.copy(fontSize = 13.sp, lineHeight = 15.sp),
+                                                )
+                                            }
                                         }
                                         // Pins haben kein Verkehrsmittel. Das
                                         // wird ausschließlich am Reiseabschnitt

@@ -51,6 +51,9 @@ data class StopEntity(
     val entryId: String?,
     @ColumnInfo(defaultValue = "0")
     val isArrivalDeparture: Boolean = false,
+    /** Häkchen am Pin: erscheint der Pin in der Zeitleiste? */
+    @ColumnInfo(defaultValue = "1")
+    val showInTimeline: Boolean = true,
     val title: String,
     val latitude: Double,
     val longitude: Double,
@@ -88,7 +91,7 @@ data class RouteSegmentModeEntity(
     val mode: String,
     val createdAt: Long,
     val updatedAt: Long,
-    /** ROADS / ALL_PATHS / DIRECT oder null (automatisch). Seit DB v15. */
+    /** ROADS / ALL_PATHS / DIRECT oder null (automatisch). Seit DB v16. */
     val routing: String? = null,
 )
 
