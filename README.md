@@ -76,6 +76,14 @@ veröffentlicht.
 
 Das geplante Karten- und Overlay-Design ist in `docs/map-design.md` beschrieben.
 
+## Reise im Browser ansehen
+
+Unter <https://mumblemood.github.io/breadcrumbz/> lässt sich ein Backup
+(`.zip`) oder eine verschickte Reise (`.breadcrumbz`, auch mit Passwort) im
+Browser ansehen: Karte, Zeitleiste, Tagebuch und Fotos. Die Datei wird nicht
+hochgeladen, alles läuft im Browser-Tab. Bearbeiten geht nur in der App.
+Der Code liegt in [`web/`](web/).
+
 ## Technik
 
 - Kotlin und Jetpack Compose (Material 3)

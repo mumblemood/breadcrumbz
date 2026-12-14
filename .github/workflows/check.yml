@@ -5,6 +5,7 @@ name: Zweig prüfen
 on:
   push:
     branches-ignore: [ main ]
+    paths-ignore: [ 'web/**', '.github/workflows/pages.yml' ]
 
 jobs:
   apk:
