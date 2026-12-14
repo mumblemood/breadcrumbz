@@ -82,6 +82,7 @@ import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -736,6 +737,7 @@ private fun DiaryPageContent(
         TextStyle(
             color = bookInk,
             fontFamily = BodyFont,
+            fontWeight = FontWeight.Medium,
             fontSize = (BODY_SIZE * s).toSp(),
             lineHeight = (RULE_STEP * s).toSp(),
         )
@@ -744,6 +746,7 @@ private fun DiaryPageContent(
         TextStyle(
             color = bookMeta,
             fontFamily = BodyFont,
+            fontWeight = FontWeight.Medium,
             fontStyle = FontStyle.Italic,
             fontSize = (META_SIZE * s).toSp(),
         )

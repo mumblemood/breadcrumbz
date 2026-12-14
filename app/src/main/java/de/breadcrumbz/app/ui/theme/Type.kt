@@ -41,6 +41,11 @@ val BodyFont = FontFamily(
     ),
     Font(
         R.font.nunito,
+        weight = FontWeight.Medium,
+        variationSettings = FontVariation.Settings(FontVariation.weight(500)),
+    ),
+    Font(
+        R.font.nunito,
         weight = FontWeight.SemiBold,
         variationSettings = FontVariation.Settings(FontVariation.weight(600)),
     ),
