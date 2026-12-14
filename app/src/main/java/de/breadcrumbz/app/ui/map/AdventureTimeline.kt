@@ -38,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -47,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -399,6 +401,8 @@ fun AdventureTimeline(
     var dragTargetEntryId by remember { mutableStateOf<String?>(null) }
     // Ein gerade gezogenes Eintragsfoto darf nicht zusätzlich die Eintragskarte ziehen.
     var photoDragActive by remember { mutableStateOf(false) }
+    // Eintrag, aus dem gerade ein Foto gezogen wird: liegt beim Ziehen obenauf.
+    var draggingPhotoEntryId by remember { mutableStateOf<String?>(null) }
     // Schon beim Antippen blockieren, damit die Karte keinen Drag startet.
     var photoPressed by remember { mutableStateOf(false) }
     // Nur echte Fingerbewegungen dürfen die Karte mitziehen. Ein Scroll, den
@@ -890,7 +894,7 @@ fun AdventureTimeline(
                 (if (cardContentPx > 0f) cardContentPx else slot) / 2f
 
             // Eintragsrahmen: 10 dp um den sichtbaren Inhalt (Text + Bilder).
-            val entryFrames = remember(points, entryPad, entryTopPx, entryBottomPx) {
+            val entryFrames: Map<String, Rect> = remember(points, entryPad, entryTopPx, entryBottomPx) {
                 points.filter { it.kind == 2 && it.item?.entryId != null }
                     .mapNotNull { entry ->
                         val id = entry.item?.entryId ?: return@mapNotNull null
@@ -904,6 +908,8 @@ fun AdventureTimeline(
             }
             // Tagesrahmen: 10 dp um alles, was zum Tag gehört – Karten und
             // Eintragsrahmen. Zwischen zwei Tagen bleibt immer eine Lücke.
+            // Für Gesten, die länger dauern als eine Anordnung gilt.
+            val liveFrames = rememberUpdatedState(entryFrames)
             val dayFrames = remember(points, entryFrames, dayPad, dayTopPx, dayBottomPx) {
                 points.filter { it.kind == 0 }
                     .mapNotNull { it.dayKey }
@@ -1219,6 +1225,7 @@ fun AdventureTimeline(
                     val cardY = cardTopDp
                     val highlighted = point.key == centerKey
                     val dragOffset = remember(point.key) { mutableStateOf(Offset.Zero) }
+                    val livePoint = rememberUpdatedState(point)
                     val cardWidth = with(density) { point.slot.toDp() }
                     val halfCardPx = point.slot / 2f
 
@@ -1255,25 +1262,39 @@ fun AdventureTimeline(
                             // Nur minimal vergrößern, sonst schiebt die Karte
                             // in den Rahmen des Nachbarn.
                             .scale(if (highlighted) 1.03f else 1f)
+                            .zIndex(
+                                if (dragOffset.value != Offset.Zero ||
+                                    (point.entryId != null && point.entryId == draggingPhotoEntryId)
+                                ) 10f else 0f,
+                            )
                             .pointerInput(point.key) {
                                 var dragX = 0f
                                 var dragY = 0f
                                 var grabX = 0f
                                 var grabY = 0f
-                                var grabSet = false
                                 var edgeJob: kotlinx.coroutines.Job? = null
                                 var blockedByPhoto = false
                                 var startScroll = 0
-                                // Bilder dürfen in Einträge jeden Tages wandern;
-                                // der alte Eintrag bleibt dabei erhalten.
-                                fun isAllowedTarget(
-                                    candidate: TimelinePoint,
-                                    x: Float,
-                                ): Boolean = candidate.kind == 2 &&
-                                    abs(candidate.x - x) < candidate.slot / 2f + 56f
+                                // Immer die aktuelle Lage lesen: Die Geste läuft
+                                // länger als eine Anordnung gilt.
+                                fun me(): TimelinePoint = livePoint.value
+                                fun cardLeftX(): Float = me().x - me().slot / 2f
+                                /** Fingerposition in zl-Koordinaten. */
+                                fun fingerX(): Float = cardLeftX() + grabX + dragX +
+                                    (scrollState.value - startScroll)
+                                // Ziel ist der Eintrag, über dessen Rahmen der Finger
+                                // gerade ist – nie der eigene.
+                                fun targetEntry(): String? {
+                                    val x = fingerX()
+                                    return liveFrames.value.entries.firstOrNull { entry ->
+                                        entry.key != me().entryId &&
+                                            x >= entry.value.left - 16f &&
+                                            x <= entry.value.right + 16f
+                                    }?.key
+                                }
 
                                 detectDragGesturesAfterLongPress(
-                                    onDragStart = {
+                                    onDragStart = { start ->
                                         if (photoDragActive || photoPressed) {
                                             blockedByPhoto = true
                                             return@detectDragGesturesAfterLongPress
@@ -1281,7 +1302,8 @@ fun AdventureTimeline(
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         dragX = 0f
                                         dragY = 0f
-                                        grabSet = false
+                                        grabX = start.x
+                                        grabY = start.y
                                         startScroll = scrollState.value
                                         dragOffset.value = Offset.Zero
                                     },
@@ -1290,11 +1312,6 @@ fun AdventureTimeline(
                                             return@detectDragGesturesAfterLongPress
                                         }
                                         change.consume()
-                                        if (!grabSet) {
-                                            grabX = change.position.x
-                                            grabY = change.position.y
-                                            grabSet = true
-                                        }
                                         dragX += amount.x
                                         dragY += amount.y
                                         // Scrollen während des Ziehens mitnehmen,
@@ -1305,8 +1322,7 @@ fun AdventureTimeline(
                                         )
                                         // Am Bildschirmrand scrollt die Zeitleiste mit.
                                         val rootX = timelineBounds.left +
-                                            point.x - halfCardPx - scrollState.value +
-                                            change.position.x
+                                            fingerX() - scrollState.value
                                         val edge = with(density) { 56.dp.toPx() }
                                         val edgeDelta = when {
                                             rootX < timelineBounds.left + edge -> -24f
@@ -1321,13 +1337,8 @@ fun AdventureTimeline(
                                                 )
                                             }
                                         }
-                                        // Nur gültige Ziele leuchten auf. Das
-                                        // Rand-Scrollen zählt zur Drag-Bewegung dazu.
-                                        val finalX = point.x + dragX +
-                                            (scrollState.value - startScroll)
-                                        dragTargetEntryId = points.firstOrNull { candidate ->
-                                            isAllowedTarget(candidate, finalX)
-                                        }?.item?.entryId
+                                        // Nur Fotos und Pins können in einen Eintrag.
+                                        dragTargetEntryId = if (me().kind == 2) null else targetEntry()
                                     },
                                     onDragEnd = {
                                         edgeJob?.cancel()
@@ -1335,39 +1346,34 @@ fun AdventureTimeline(
                                             blockedByPhoto = false
                                             return@detectDragGesturesAfterLongPress
                                         }
+                                        val current = me()
+                                        val target = if (current.kind == 2) null else targetEntry()
                                         dragOffset.value = Offset.Zero
                                         dragTargetEntryId = null
                                         val source = when {
-                                            point.kind == 3 ->
-                                                point.photoId?.let { "photo-$it" }
-                                            point.kind == 1 ->
-                                                point.item?.stopId?.let { "stop-$it" }
+                                            current.kind == 3 ->
+                                                current.photoId?.let { "photo-$it" }
+                                            current.kind == 1 ->
+                                                current.item?.stopId?.let { "stop-$it" }
                                             else -> null
                                         }
-                                        if (point.kind == 2 && item?.entryId != null) {
-                                            val cardLeft = timelineBounds.left +
-                                                point.x - halfCardPx - startScroll
-                                            val cardTop = timelineBounds.top +
-                                                with(density) { cardY.toPx() }
-                                            onDropEntry(
-                                                item.entryId!!,
-                                                cardLeft + grabX + dragX,
-                                                cardTop + grabY + dragY,
-                                            )
+                                        val stillPx = with(density) { 12.dp.toPx() }
+                                        val heldStill = abs(dragX) < stillPx && abs(dragY) < stillPx
+                                        val draggedEntryId = current.item?.entryId
+                                        if (current.kind == 2 && draggedEntryId != null && !heldStill) {
+                                            // Eintrag auf die Karte ziehen: Fingerposition
+                                            // auf dem Bildschirm.
+                                            val screenX = timelineBounds.left +
+                                                fingerX() - scrollState.value
+                                            val screenY = timelineBounds.top +
+                                                with(density) { cardY.toPx() } + grabY + dragY
+                                            onDropEntry(draggedEntryId, screenX, screenY)
                                         }
                                         // Lang gedrückt, aber kaum bewegt: kein
                                         // Drag & Drop, sondern neuer tbe mit dem Foto.
-                                        val stillPx = with(density) { 12.dp.toPx() }
-                                        val heldStill = abs(dragX) < stillPx &&
-                                            abs(dragY) < stillPx
-                                        if (point.kind == 3 && heldStill) {
-                                            point.photoId?.let(onPhotoLongPress)
-                                        } else if (source != null) {
-                                            val finalX = point.x + dragX +
-                                                (scrollState.value - startScroll)
-                                            val target = points.firstOrNull { candidate ->
-                                                isAllowedTarget(candidate, finalX)
-                                            }?.item?.entryId
+                                        if (current.kind == 3 && heldStill) {
+                                            current.photoId?.let(onPhotoLongPress)
+                                        } else if (source != null && !heldStill) {
                                             onDropElement(source, target)
                                         }
                                     },
@@ -1589,10 +1595,13 @@ fun AdventureTimeline(
                                                                 photoDragOffset.y.toDp()
                                                             },
                                                         )
+                                                        // Das gezogene Foto liegt über seinen Nachbarn.
+                                                        .zIndex(if (photoDragOffset != Offset.Zero) 1f else 0f)
                                                         .onGloballyPositioned { coordinates ->
                                                             if (!photoPressed && !photoDragActive) {
+                                                                // Linke Kante; plus Griffpunkt = Finger.
                                                                 photoRootX = coordinates
-                                                                    .boundsInRoot().center.x
+                                                                    .boundsInRoot().left
                                                             }
                                                         }
                                                         .pointerInput(photoId) {
@@ -1609,21 +1618,22 @@ fun AdventureTimeline(
                                                             var startScroll = scrollState.value
                                                             var edgeJob: kotlinx.coroutines.Job? = null
                                                             fun targetEntry(x: Float): String? =
-                                                                entryFrames.entries.firstOrNull { entry ->
+                                                                liveFrames.value.entries.firstOrNull { entry ->
                                                                     entry.key != entryId &&
                                                                         x >= entry.value.left - 16f &&
                                                                         x <= entry.value.right + 16f
                                                                 }?.key
 
                                                             detectDragGesturesAfterLongPress(
-                                                                onDragStart = {
+                                                                onDragStart = { start ->
                                                                     haptic.performHapticFeedback(
                                                                         HapticFeedbackType.LongPress,
                                                                     )
                                                                     photoDragActive = true
+                                                                    draggingPhotoEntryId = entryId
                                                                     dragX = 0f
                                                                     dragY = 0f
-                                                                    startRootX = photoRootX
+                                                                    startRootX = photoRootX + start.x
                                                                     startScroll = scrollState.value
                                                                     photoDragOffset = Offset.Zero
                                                                     dragTargetEntryId = null
@@ -1665,6 +1675,7 @@ fun AdventureTimeline(
                                                                 onDragEnd = {
                                                                     edgeJob?.cancel()
                                                                     photoDragActive = false
+                                                                    draggingPhotoEntryId = null
                                                                     photoDragOffset = Offset.Zero
                                                                     val contentX = startRootX + dragX -
                                                                         timelineBounds.left +
@@ -1686,6 +1697,7 @@ fun AdventureTimeline(
                                                                 onDragCancel = {
                                                                     edgeJob?.cancel()
                                                                     photoDragActive = false
+                                                                    draggingPhotoEntryId = null
                                                                     photoDragOffset = Offset.Zero
                                                                     dragTargetEntryId = null
                                                                 },
