@@ -366,13 +366,13 @@ fun AdventureTimeline(
     /** Ein Bild nimmt fast die ganze Eintragshöhe ein – zugeschnitten auf 4:3. */
     fun photoWidthPx(photoId: String, heightPx: Float = photoHeightPx): Float {
         val bitmap = photoBitmap(photoId)
-        val ratio = if (bitmap != null && bitmap.height > 0) {
-            bitmap.width.toFloat() / bitmap.height.toFloat()
+        // Gleiches Format wie auf der Karte und im Notizbuch (PolaroidFormat).
+        val ratio = if (bitmap != null) {
+            PolaroidFormat.aspect(bitmap.width, bitmap.height)
         } else {
-            4f / 3f
+            PolaroidFormat.DEFAULT_ASPECT
         }
-        // Fast das echte Seitenverhältnis: Hochformat bis 9:16, Querformat bis 16:9.
-        return (heightPx * ratio.coerceIn(0.56f, 1.78f) * zoomFactor)
+        return (heightPx * ratio * zoomFactor)
             .coerceIn(with(density) { 56.dp.toPx() }, with(density) { 250.dp.toPx() })
     }
     // Beim Ziehen wird der Eintrag hervorgehoben, auf den man zusteuert.

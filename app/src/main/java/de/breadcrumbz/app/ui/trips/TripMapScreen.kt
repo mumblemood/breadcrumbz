@@ -108,6 +108,7 @@ import de.breadcrumbz.app.state.TripMapViewModel
 import de.breadcrumbz.app.ui.map.AdventureTimeline
 import de.breadcrumbz.app.ui.map.PinInteractionOverlay
 import de.breadcrumbz.app.ui.map.PlaneOverlay
+import de.breadcrumbz.app.ui.map.PolaroidMotion
 import de.breadcrumbz.app.ui.map.PolaroidOverlay
 import de.breadcrumbz.app.ui.map.RouteEditOverlay
 import de.breadcrumbz.app.ui.map.RouteStyling
@@ -143,10 +144,12 @@ import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import android.view.HapticFeedbackConstants
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.log2
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -447,6 +450,14 @@ fun TripMapScreen(
     var centerKey by remember { mutableStateOf<String?>(null) }
     val markers = remember { mutableMapOf<String, Marker>() }
     var stackPhotoIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    /** Zoomstufe, bei der der Fächer aufging (deutlich herauszoomen schließt ihn). */
+    var stackAtZoom by remember { mutableStateOf(0.0) }
+    /** Fächer per Tipp geöffnet (nicht durch die zl): mit Schleier und Zettel. */
+    var stackByTap by remember { mutableStateOf(false) }
+    /** Wo jede Foto-Karte gerade liegt – überlebt das Neubauen der Foto-Ebene. */
+    val polaroidMotion = remember { PolaroidMotion() }
+    /** Element, für das Stapel gerade automatisch aufgefächert sind. */
+    var autoStackKey by remember { mutableStateOf<String?>(null) }
     var coverPickerOpen by remember { mutableStateOf(false) }
     var segmentDialog by remember { mutableStateOf<SegmentDialog?>(null) }
     var defaultModePickerOpen by remember { mutableStateOf(false) }
@@ -828,24 +839,44 @@ fun TripMapScreen(
     }
     val polaroidOverlay = remember(
         placedPhotos, viewModel, frontPhotoId, stackPhotoIds, highlightedPhotoId,
-        entryStopIds, captionTypeface, readOnly,
+        entryStopIds, captionTypeface, readOnly, stackAtZoom, stackByTap,
     ) {
         PolaroidOverlay(
             photos = placedPhotos,
             filePath = { name -> viewModel.photoPath(name) },
             onPhotoClick = { ids ->
                 if (ids.size == 1) {
+                    // Foto aus einem offenen Fächer: Der Fächer bleibt offen,
+                    // damit man nach dem Vollbild das nächste Foto antippen kann.
+                    val openFan = stackPhotoIds
+                    val openByTap = stackByTap
+                    val openZoom = stackAtZoom
                     focusPhoto(ids.first(), moveMap = false)
+                    if (ids.first() in openFan) {
+                        stackPhotoIds = openFan
+                        stackByTap = openByTap
+                        stackAtZoom = openZoom
+                    }
                 } else {
+                    autoStackKey = null
+                    stackAtZoom = mapView.zoomLevelDouble
+                    stackByTap = true
                     stackPhotoIds = ids
                     highlightedPhotoId = ids.first()
+                    mapView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 }
             },
+            onCollapse = {
+                stackPhotoIds = emptyList()
+                autoStackKey = null
+            },
+            motion = polaroidMotion,
+            openedByTap = stackByTap,
             frontPhotoId = frontPhotoId,
             expandedPhotoIds = stackPhotoIds.toSet(),
             onPhotoLongClick = { id -> if (!readOnly) photoToDelete = id },
             highlightPhotoId = highlightedPhotoId,
-            expandedAtZoom = mapView.zoomLevelDouble,
+            expandedAtZoom = stackAtZoom,
             // Pins werden mit ihren Fotos gezeichnet: kein Pin liegt über
             // einem fremden Foto, das vor ihm liegt.
             pins = {
@@ -971,20 +1002,24 @@ fun TripMapScreen(
         val fresh = mutableMapOf<String, List<GeoPoint>>()
         routeSegments.forEach { segment ->
             val mode = segmentModes[segment.key] ?: return@forEach
-            if (mode == TransportMode.CAR || mode == TransportMode.CAMPER) {
-                routingService.route(segment.points)?.let { fresh[segment.key] = it }
-            }
+            val profile = when (mode) {
+                TransportMode.CAR, TransportMode.CAMPER -> RoutingService.Profile.DRIVING
+                TransportMode.WALK -> RoutingService.Profile.WALKING
+                else -> null
+            } ?: return@forEach
+            routingService.route(segment.points, profile)?.let { fresh[segment.key] = it }
         }
         onlinePoints = fresh
     }
 
-    // Nur Straßenpunkte für Abschnitte verwenden, die auch gerade ein Auto
-    // oder Wohnmobil nutzen – doppelter Schutz gegen veraltete Antworten.
+    // Nur Online-Punkte für Abschnitte verwenden, die gerade Auto, Wohnmobil
+    // oder zu Fuß nutzen – doppelter Schutz gegen veraltete Antworten.
     val effectiveOnlinePoints = remember(onlinePoints, segmentModes, routeSegments) {
         val allowed = routeSegments.map { it.key }.toSet()
         onlinePoints.filterKeys { key ->
             val mode = if (key in allowed) segmentModes[key] else null
-            mode == TransportMode.CAR || mode == TransportMode.CAMPER
+            mode == TransportMode.CAR || mode == TransportMode.CAMPER ||
+                mode == TransportMode.WALK
         }
     }
 
@@ -1272,8 +1307,6 @@ fun TripMapScreen(
 
     var itemZoomUntil by remember { mutableStateOf(0L) }
     var lastFollowAt by remember { mutableStateOf(0L) }
-    /** Element, für das Stapel gerade automatisch aufgefächert sind. */
-    var autoStackKey by remember { mutableStateOf<String?>(null) }
 
     fun followRoute(previousKey: String, nextKey: String, part: Float) {
         val now = System.currentTimeMillis()
@@ -1340,6 +1373,9 @@ fun TripMapScreen(
         val view = itemView(key) ?: return
         val ids = photoIdsFor(item)
         if (ids.size > 1 || item.kind == TimelineKind.PHOTO) {
+            // Zielzoom merken: Während die Karte hinzoomt, bleibt der Fächer offen.
+            stackAtZoom = min(view.zoom, mapView.zoomLevelDouble)
+            stackByTap = false
             stackPhotoIds = ids
             autoStackKey = key
         } else if (autoStackKey != null) {
