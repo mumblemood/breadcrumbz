@@ -88,7 +88,8 @@ object RouteStyling {
                 // Veraltete Straßendaten dürfen niemals in einen anderen Modus
                 // hineinwirken – sonst bleibt CAR sichtbar, obwohl WALK gewählt ist.
                 val online = overridePoints[key]?.takeIf {
-                    mode == TransportMode.CAR || mode == TransportMode.CAMPER
+                    mode == TransportMode.CAR || mode == TransportMode.CAMPER ||
+                        mode == TransportMode.WALK
                 }
                 val raw = online ?: routeVia(
                     from = GeoPoint(from.latitude, from.longitude),
@@ -103,6 +104,10 @@ object RouteStyling {
                     (mode == TransportMode.CAR || mode == TransportMode.CAMPER)
                 ) {
                     sketchLine(raw)
+                } else if (online != null && mode == TransportMode.WALK) {
+                    // Fußwege genau so, wie sie auf der Karte liegen: kein
+                    // Glätten, sonst schneiden Serpentinen die Kurven ab.
+                    online
                 } else {
                     smooth(raw)
                 }
