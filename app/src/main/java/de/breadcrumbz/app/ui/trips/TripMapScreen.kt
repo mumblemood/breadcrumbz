@@ -465,6 +465,9 @@ fun TripMapScreen(
     var segmentDialog by remember { mutableStateOf<SegmentDialog?>(null) }
     var defaultModePickerOpen by remember { mutableStateOf(false) }
     var photoTargetEntryId by remember { mutableStateOf<String?>(null) }
+    // „+“ → „Bild einfügen“: Auswahl landet als lose Fotos in der zl.
+    var pickLoosePhotos by remember { mutableStateOf(false) }
+    var addMenuOpen by remember { mutableStateOf(false) }
     // Loses Foto lang gedrückt (ohne Ziehen): kleines Menü dazu.
     var photoMenuId by remember { mutableStateOf<String?>(null) }
     var zoomOutToCurrent by remember { mutableStateOf(false) }
@@ -628,6 +631,45 @@ fun TripMapScreen(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
         val targetId = photoTargetEntryId
+        if (pickLoosePhotos) {
+            // „+“ → „Bild einfügen“: Fotos ohne Eintrag in die zl, ihr Ort
+            // und ihre Zeit kommen aus den Bilddaten.
+            pickLoosePhotos = false
+            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            scope.launch(Dispatchers.IO) {
+                val imported = uris.mapNotNull { uri ->
+                    try {
+                        val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
+                        if (!mimeType.startsWith("image/")) return@mapNotNull null
+                        val source = PhotoSourceReader.readWithMetadata(context, uri)
+                            ?: return@mapNotNull null
+                        ImportedPhoto(
+                            bytes = source.bytes,
+                            mimeType = mimeType,
+                            latitude = source.latitude,
+                            longitude = source.longitude,
+                            capturedAt = source.capturedAt,
+                        )
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+                val message = try {
+                    val added = viewModel.addLoosePhotos(imported)
+                    when (added) {
+                        0 -> "Kein lesbares Bild gefunden."
+                        1 -> "1 Foto in die Zeitleiste übernommen."
+                        else -> "$added Fotos in die Zeitleiste übernommen."
+                    }
+                } catch (_: Throwable) {
+                    "Fotos konnten nicht gespeichert werden."
+                }
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                }
+            }
+            return@rememberLauncherForActivityResult
+        }
         if (uris.isNotEmpty() && targetId != null) {
             scope.launch(Dispatchers.IO) {
                 val imported = mutableListOf<ImportedPhoto>()
@@ -1805,12 +1847,14 @@ fun TripMapScreen(
                     }
                 }
 
-                // Neuer Eintrag immer unten rechts, unabhängig vom gewählten Pin.
-                if (!readOnly) FloatingActionButton(
-                    onClick = { openNewEntry() },
+                // „+“ immer unten rechts: Auswahl Neuer Eintrag oder Bild einfügen.
+                if (!readOnly) Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(16.dp),
+                ) {
+                FloatingActionButton(
+                    onClick = { addMenuOpen = true },
                     // Rotes Siegel mit dunklerem Prägerand.
                     shape = CircleShape,
                     containerColor = SealRed,
@@ -1824,9 +1868,31 @@ fun TripMapScreen(
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_add),
-                            contentDescription = "Neuer Eintrag",
+                            contentDescription = "Hinzufügen",
                         )
                     }
+                }
+                DropdownMenu(
+                    expanded = addMenuOpen,
+                    onDismissRequest = { addMenuOpen = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("📝  Neuer Eintrag") },
+                        onClick = {
+                            addMenuOpen = false
+                            openNewEntry()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("🖼  Bild einfügen") },
+                        onClick = {
+                            addMenuOpen = false
+                            photoTargetEntryId = null
+                            pickLoosePhotos = true
+                            startGalleryPick()
+                        },
+                    )
+                }
                 }
             }
 
