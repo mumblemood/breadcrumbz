@@ -134,7 +134,10 @@ class TripMapViewModel(
         }
         buildList {
             // Pins in Einträgen erscheinen nur im Eintrag, nicht noch einmal allein.
-            allStops.filter { it.entryId == null && it.id !in outerStopIds }.forEach { stop ->
+            // Ausgeblendete Pins (Häkchen aus) bleiben auf der Karte, fehlen aber hier.
+            allStops.filter {
+                it.entryId == null && it.id !in outerStopIds && it.showInTimeline
+            }.forEach { stop ->
                 add(
                     TimelineItem(
                         id = "stop-${stop.id}",
@@ -272,7 +275,8 @@ class TripMapViewModel(
     suspend fun createEntryFromPhoto(photoId: String): Entry? = withContext(Dispatchers.IO) {
         val photo = repository.observePhotos(tripId).first()
             .firstOrNull { it.id == photoId } ?: return@withContext null
-        if (photo.entryId != null) return@withContext null
+        // Auch ein Foto aus einem Eintrag darf einen eigenen Eintrag bekommen;
+        // der alte Eintrag bleibt mit seinen übrigen Fotos bestehen.
         var entry = createEntry(photo.stopId)
         val photoTime = photo.capturedAt
         if (photoTime != null) {
@@ -406,6 +410,15 @@ class TripMapViewModel(
             val stop = repository.observeStops(tripId).first()
                 .firstOrNull { it.id == stopId } ?: return@launch
             repository.updateStop(stop.copy(visitedAt = time))
+        }
+    }
+
+    /** Häkchen am Pin: in der Zeitleiste anzeigen oder ausblenden. */
+    fun setStopShowInTimeline(stopId: String, show: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val stop = repository.observeStops(tripId).first()
+                .firstOrNull { it.id == stopId } ?: return@launch
+            repository.updateStop(stop.copy(showInTimeline = show))
         }
     }
 
