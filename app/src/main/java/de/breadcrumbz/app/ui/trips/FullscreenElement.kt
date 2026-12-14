@@ -89,6 +89,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
+import de.breadcrumbz.app.ui.map.PolaroidCard
 import de.breadcrumbz.app.ui.map.PolaroidFormat
 import de.breadcrumbz.app.data.photo.PhotoImporter
 import androidx.compose.ui.graphics.graphicsLayer
@@ -342,11 +343,15 @@ private fun PhotoPolaroidDetail(
 
     val photoAspect = bitmap?.let { PolaroidFormat.aspect(it.width, it.height) }
         ?: PolaroidFormat.DEFAULT_ASPECT
-    // Hochformat: schmaler statt endlos hoch (Bild höchstens ~400 dp).
-    val cardWidth = minOf(300f, 400f * photoAspect + 24f).dp
-    Column(
+    // Hochkant: das Polaroid liegt gedreht, der dicke Rand mit Titel, Zeit
+    // und Ort sitzt rechts und läuft von unten nach oben.
+    val sideways = bitmap != null && PolaroidFormat.isSideways(bitmap.width, bitmap.height)
+    val imageWidth = if (sideways) 340.dp * photoAspect else 276.dp
+    PolaroidCard(
+        sideways = sideways,
+        captionSize = 84.dp,
+        border = 12.dp,
         modifier = Modifier
-            .width(cardWidth)
             .graphicsLayer(
                 scaleX = scale,
                 scaleY = scale,
@@ -356,109 +361,116 @@ private fun PhotoPolaroidDetail(
             )
             .clip(RoundedCornerShape(4.dp))
             .background(paper)
-            .border(3.dp, ink, RoundedCornerShape(4.dp))
-            .padding(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                // Gleiches Format wie auf Karte, zl und im Notizbuch.
-                .aspectRatio(photoAspect)
-                .clip(RoundedCornerShape(2.dp))
-                .background(Color(0xFFE7DAC2))
-                .clickable(enabled = !readOnly) {
-                    if (editingTitle) {
-                        editingTitle = false
-                    } else {
-                        onOpenOriginal()
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = if (readOnly) "Foto" else "Original anzeigen",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Text("Foto konnte nicht geladen werden", color = ink)
+            .border(3.dp, ink, RoundedCornerShape(4.dp)),
+        image = {
+            Box(
+                modifier = Modifier
+                    // Gleiches Format wie auf Karte, zl und im Notizbuch.
+                    .size(width = imageWidth, height = imageWidth / photoAspect)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color(0xFFE7DAC2))
+                    .clickable(enabled = !readOnly) {
+                        if (editingTitle) {
+                            editingTitle = false
+                        } else {
+                            onOpenOriginal()
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = if (readOnly) "Foto" else "Original anzeigen",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text("Foto konnte nicht geladen werden", color = ink)
+                }
             }
-        }
-        Spacer(Modifier.height(12.dp))
-        if (editingTitle && !readOnly) {
-            BasicTextField(
-                value = titleDraft,
-                onValueChange = {
-                    titleDraft = it
-                    viewModel.updatePhotoCaption(photo.id, it)
-                },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.titleMedium.copy(
-                    color = ink,
-                    fontFamily = comic,
-                    fontSize = 24.sp,
-                    textAlign = TextAlign.Center,
-                ),
+        },
+        caption = {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRequester(focusRequester),
-            )
-        } else {
-            Text(
-                text = titleDraft.ifBlank { "Titel" },
-                color = if (titleIsEmpty) ink.copy(alpha = 0.55f) else ink,
-                fontFamily = comic,
-                fontSize = 24.sp,
-                fontStyle = if (titleIsEmpty) FontStyle.Italic else FontStyle.Normal,
-                style = MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.clickable(enabled = !readOnly) { editingTitle = true },
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        // Ort und Zeitpunkt ganz unten, in einer Zeile und bewusst blasser
-        // als der Titel – sie sollen nicht vom Foto ablenken.
-        val metaInk = ink.copy(alpha = 0.55f)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_clock),
-                contentDescription = "Zeitpunkt",
-                tint = metaInk,
-                modifier = Modifier.size(13.dp),
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = dateText(photo.capturedAt ?: photo.createdAt),
-                color = metaInk,
-                style = MaterialTheme.typography.labelSmall,
-                fontStyle = if (photo.capturedAt == null) {
-                    FontStyle.Italic
+                    .fillMaxHeight()
+                    .padding(horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                if (editingTitle && !readOnly) {
+                    BasicTextField(
+                        value = titleDraft,
+                        onValueChange = {
+                            titleDraft = it
+                            viewModel.updatePhotoCaption(photo.id, it)
+                        },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.titleMedium.copy(
+                            color = ink,
+                            fontFamily = comic,
+                            fontSize = 24.sp,
+                            textAlign = TextAlign.Center,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester),
+                    )
                 } else {
-                    FontStyle.Normal
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.width(12.dp))
-            PlacePinIcon(tint = metaInk, size = 13.dp)
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = resolvedPlace,
-                color = metaInk,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-    }
+                    Text(
+                        text = titleDraft.ifBlank { "Titel" },
+                        color = if (titleIsEmpty) ink.copy(alpha = 0.55f) else ink,
+                        fontFamily = comic,
+                        fontSize = 24.sp,
+                        fontStyle = if (titleIsEmpty) FontStyle.Italic else FontStyle.Normal,
+                        style = MaterialTheme.typography.titleMedium,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.clickable(enabled = !readOnly) { editingTitle = true },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                // Ort und Zeitpunkt ganz unten, in einer Zeile und bewusst blasser
+                // als der Titel – sie sollen nicht vom Foto ablenken.
+                val metaInk = ink.copy(alpha = 0.55f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_clock),
+                        contentDescription = "Zeitpunkt",
+                        tint = metaInk,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = dateText(photo.capturedAt ?: photo.createdAt),
+                        color = metaInk,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontStyle = if (photo.capturedAt == null) {
+                            FontStyle.Italic
+                        } else {
+                            FontStyle.Normal
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    PlacePinIcon(tint = metaInk, size = 13.dp)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = resolvedPlace,
+                        color = metaInk,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
+    )
 }
 
 /**
@@ -1416,6 +1428,8 @@ private fun NotebookPhotoStack(
                 ?: PolaroidFormat.DEFAULT_ASPECT
             val imageWidth = minOf(photoHeight * ratio, maxPhotoWidth)
             val imageHeight = imageWidth / ratio
+            // Hochkant: gedrehtes Polaroid, dicker Rand rechts statt unten.
+            val sideways = bitmap != null && PolaroidFormat.isSideways(bitmap.width, bitmap.height)
             val progress = (position.value - index).coerceIn(0f, 1f)
             // Links leicht gefächert, rechts locker hingeworfen.
             val restTilt = listOf(-3f, 2f, -1.5f, 3.5f, -2.5f)[index % 5]
@@ -1443,7 +1457,12 @@ private fun NotebookPhotoStack(
                     .background(PolaroidWhite)
                     .border(1.dp, pageEdge)
                     .clickable { onOpen(photo.id) }
-                    .padding(start = 7.dp, end = 7.dp, top = 7.dp, bottom = 22.dp),
+                    .padding(
+                        start = 7.dp,
+                        end = if (sideways) 22.dp else 7.dp,
+                        top = 7.dp,
+                        bottom = if (sideways) 7.dp else 22.dp,
+                    ),
             ) {
                 Box(
                     modifier = Modifier
