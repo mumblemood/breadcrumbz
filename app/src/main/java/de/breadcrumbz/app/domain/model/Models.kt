@@ -39,6 +39,8 @@ data class Stop(
     val entryId: String?,
     /** Anreise oder Abreise: zählt nicht bei Datum und Kilometern der Gesamtreise. */
     val isArrivalDeparture: Boolean = false,
+    /** Häkchen am Pin: erscheint der Pin in der Zeitleiste? */
+    val showInTimeline: Boolean = true,
     val title: String,
     val latitude: Double,
     val longitude: Double,

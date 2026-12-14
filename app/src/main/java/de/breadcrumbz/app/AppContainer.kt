@@ -18,6 +18,7 @@ import de.breadcrumbz.app.data.db.MIGRATION_10_11
 import de.breadcrumbz.app.data.db.MIGRATION_11_12
 import de.breadcrumbz.app.data.db.MIGRATION_12_13
 import de.breadcrumbz.app.data.db.MIGRATION_13_14
+import de.breadcrumbz.app.data.db.MIGRATION_14_15
 import de.breadcrumbz.app.data.photo.InternalPhotoStore
 import de.breadcrumbz.app.data.share.TripShareManager
 import de.breadcrumbz.app.data.route.RoutingService
@@ -69,6 +70,7 @@ class AppContainer(context: Context) {
         MIGRATION_11_12,
         MIGRATION_12_13,
         MIGRATION_13_14,
+        MIGRATION_14_15,
     ).build()
 
     private val tripDao = database.tripDao()

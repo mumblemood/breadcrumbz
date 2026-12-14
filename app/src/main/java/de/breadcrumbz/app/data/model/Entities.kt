@@ -51,6 +51,9 @@ data class StopEntity(
     val entryId: String?,
     @ColumnInfo(defaultValue = "0")
     val isArrivalDeparture: Boolean = false,
+    /** Häkchen am Pin: erscheint der Pin in der Zeitleiste? */
+    @ColumnInfo(defaultValue = "1")
+    val showInTimeline: Boolean = true,
     val title: String,
     val latitude: Double,
     val longitude: Double,

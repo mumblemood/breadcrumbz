@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
@@ -86,6 +88,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.cos
 
@@ -93,6 +96,8 @@ import kotlin.math.cos
 // Die Linie schwingt deutlich, aber ruhig: 12 dp hoch und runter.
 private const val WAVE_DP = 12f
 private const val WAVE_FREQUENCY = 0.7f
+/** So lange nach dem letzten Wischen führt noch die zl. */
+private const val USER_LEAD_MS = 600L
 
 private val TimelineTitle = TextStyle(
     fontFamily = HandFont,
@@ -319,8 +324,23 @@ fun AdventureTimeline(
     val scrollScope = rememberCoroutineScope()
     val textMeasurer = rememberTextMeasurer()
     val typography = MaterialTheme.typography
-    val zoomFactor = (mapZoom / 14f).coerceIn(0.85f, 1.25f)
     val scrollState = rememberScrollState()
+    // Fasst der Finger die zl an oder wischt sie gerade, führt die zl:
+    // Karte und Regler folgen, aber nichts zieht die zl zurück.
+    var userTouching by remember { mutableStateOf(false) }
+    var lastUserScrollAt by remember { mutableStateOf(0L) }
+    fun userLeads(): Boolean =
+        userTouching || System.currentTimeMillis() - lastUserScrollAt < USER_LEAD_MS
+    // Die Bildgröße folgt dem Kartenzoom – aber erst, wenn die zl ruht.
+    // Sonst ändern sich beim Wischen alle Breiten und alles springt.
+    var layoutZoom by remember { mutableStateOf(mapZoom) }
+    LaunchedEffect(mapZoom, userTouching) {
+        if (userTouching) return@LaunchedEffect
+        delay(USER_LEAD_MS)
+        while (scrollState.isScrollInProgress || userLeads()) delay(100)
+        layoutZoom = mapZoom
+    }
+    val zoomFactor = (layoutZoom / 14f).coerceIn(0.85f, 1.25f)
     var timelineBounds by remember { mutableStateOf(Rect.Zero) }
     val availableHeightPx = if (timelineBounds.height > 0f) {
         timelineBounds.height
@@ -654,6 +674,26 @@ fun AdventureTimeline(
         with(density) { 320.dp.toPx() }
     }
 
+    // Ändert sich die Anordnung (z. B. Bildgröße nach dem Kartenzoom), bleibt
+    // das Element in der Mitte genau dort stehen – nichts springt weg.
+    var anchorLayout by remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
+    LaunchedEffect(points) {
+        val old = anchorLayout
+        val fresh = points.associate { it.key to it.x }
+        anchorLayout = fresh
+        if (old.isEmpty() || userTouching) return@LaunchedEffect
+        val center = scrollState.value + viewportPx / 2f
+        val anchorKey = old.entries
+            .filter { it.key in fresh }
+            .minByOrNull { abs(it.value - center) }?.key ?: return@LaunchedEffect
+        val delta = (fresh[anchorKey] ?: return@LaunchedEffect) - (old[anchorKey] ?: return@LaunchedEffect)
+        if (abs(delta) < 1f) return@LaunchedEffect
+        // Erst nach dem nächsten Bild ist die neue Breite gemessen.
+        withFrameNanos { }
+        programmaticScrollUntil = System.currentTimeMillis() + 150L
+        scrollState.dispatchRawDelta(delta)
+    }
+
     val scrollFraction = if (scrollState.maxValue > 0) {
         (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
     } else {
@@ -664,6 +704,7 @@ fun AdventureTimeline(
     LaunchedEffect(scrollFraction) {
         val fromUser = scrollState.isScrollInProgress &&
             System.currentTimeMillis() >= programmaticScrollUntil
+        if (fromUser) lastUserScrollAt = System.currentTimeMillis()
         onScrollFraction(scrollFraction, fromUser)
         if (!fromUser) return@LaunchedEffect
         // Genaue Lage der Mitte zwischen zwei Elementen – damit die Karte
@@ -691,6 +732,8 @@ fun AdventureTimeline(
         if (externalFractionOrigin == "timeline" || externalFractionOrigin == "focus") {
             return@LaunchedEffect
         }
+        // Die Karte bewegt sich, weil die zl sie zieht: nicht zurückschieben.
+        if (externalFractionOrigin == "map" && userLeads()) return@LaunchedEffect
         val maxScroll = (contentWidthPx - viewportPx).coerceAtLeast(0f)
         val target = (fraction * maxScroll).roundToInt()
         if (externalFractionOrigin == "bar") {
@@ -704,6 +747,7 @@ fun AdventureTimeline(
     }
     LaunchedEffect(externalKey, externalSeq, externalOrigin, viewportPx) {
         if (externalKey == null || externalOrigin == "timeline") return@LaunchedEffect
+        if (externalOrigin != "focus" && userLeads()) return@LaunchedEffect
         // Ein Foto im Eintrag hat keinen eigenen Punkt: wir scrollen zu seinem
         // Eintrag und markieren das einzelne Bild dort.
         val targetKey = if (externalKey.startsWith("entryphoto-")) {
@@ -763,6 +807,16 @@ fun AdventureTimeline(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                // Nur mitlesen (Initial-Durchlauf, nichts verbrauchen): Liegt
+                // ein Finger auf der zl?
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            userTouching = event.changes.any { it.pressed }
+                        }
+                    }
+                }
                 .horizontalScroll(scrollState)
                 .onGloballyPositioned { timelineBounds = it.boundsInRoot() },
         ) {
@@ -1047,10 +1101,21 @@ fun AdventureTimeline(
 
                 // Von Hand gewählte Verkehrsmittel: kleines Stempel-Symbol mitten
                 // auf dem Abschnitt, genau auf der Linie.
+                // Je nach Länge des Abschnitts mehrfach: etwa alle 140 dp ein
+                // Stempel, mit Abstand zu den Pins an beiden Enden.
+                val stampSpacingPx = with(density) { 140.dp.toPx() }
+                val stampEndGapPx = with(density) { 30.dp.toPx() }
                 if (points.size > 1) segmentHits.forEach { hit ->
                     val mode = segmentModes[segmentKey(hit.fromStopId, hit.toStopId)]
                         ?: return@forEach
-                    val centerX = hit.center
+                    val usable = (hit.right - hit.left - 2 * stampEndGapPx).coerceAtLeast(0f)
+                    val count = 1 + (usable / stampSpacingPx).toInt()
+                    repeat(count) { stampIndex ->
+                    val centerX = if (count == 1) {
+                        hit.center
+                    } else {
+                        hit.left + stampEndGapPx + usable * stampIndex / (count - 1)
+                    }
                     val lineY = with(density) { curveY(centerX).toDp() }
                     val x = with(density) { centerX.toDp() }
                     Box(
@@ -1067,6 +1132,7 @@ fun AdventureTimeline(
                             tint = ink,
                             modifier = Modifier.size(15.dp),
                         )
+                    }
                     }
                 }
 
@@ -1293,8 +1359,7 @@ fun AdventureTimeline(
                                         // Drag & Drop, sondern neuer tbe mit dem Foto.
                                         val stillPx = with(density) { 12.dp.toPx() }
                                         val heldStill = abs(dragX) < stillPx &&
-                                            abs(dragY) < stillPx &&
-                                            scrollState.value == startScroll
+                                            abs(dragY) < stillPx
                                         if (point.kind == 3 && heldStill) {
                                             point.photoId?.let(onPhotoLongPress)
                                         } else if (source != null) {
@@ -1606,7 +1671,12 @@ fun AdventureTimeline(
                                                                         scrollState.value
                                                                     val target = targetEntry(contentX)
                                                                     dragTargetEntryId = null
-                                                                    if (target != null) {
+                                                                    val stillPx = with(density) { 12.dp.toPx() }
+                                                                    if (abs(dragX) < stillPx && abs(dragY) < stillPx) {
+                                                                        // Lang gedrückt, nicht gezogen: Auswahl
+                                                                        // „Neuer Eintrag“ mit diesem Foto.
+                                                                        onPhotoLongPress(photoId)
+                                                                    } else if (target != null) {
                                                                         onDropElement(
                                                                             "photo-$photoId",
                                                                             target,

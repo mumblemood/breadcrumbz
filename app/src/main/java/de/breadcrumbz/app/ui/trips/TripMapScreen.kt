@@ -1352,7 +1352,9 @@ fun TripMapScreen(
             val dip = (base - legZoom).coerceIn(0.0, 2.5)
             zoom = base - dip * sin(Math.PI * part)
         }
-        syncLockUntil = now + 250L
+        // Solange die zl die Karte zieht, meldet die Karte ihre Position
+        // nicht zurück – sonst ziehen beide gegeneinander und es springt.
+        syncLockUntil = now + 600L
         rawMapCenter = null
         mapCenter = center
         val target = zoom.coerceIn(mapView.minZoomLevel, 17.0)
@@ -2153,9 +2155,16 @@ fun TripMapScreen(
             onDismissRequest = { photoMenuId = null },
             title = { Text("Foto") },
             text = {
+                val inEntry = photos.firstOrNull { it.id == id }?.entryId != null
                 Text(
-                    "Dieses Foto hat noch keinen Tagebucheintrag. Zum Zuordnen " +
-                        "an einen bestehenden Eintrag: lang drücken und ziehen.",
+                    if (inEntry) {
+                        "Neuen Tagebucheintrag mit diesem Foto anlegen? Das Foto " +
+                            "wandert dann aus seinem bisherigen Eintrag in den neuen. " +
+                            "Zum Verschieben in einen anderen Eintrag: lang drücken und ziehen."
+                    } else {
+                        "Dieses Foto hat noch keinen Tagebucheintrag. Zum Zuordnen " +
+                            "an einen bestehenden Eintrag: lang drücken und ziehen."
+                    },
                 )
             },
             confirmButton = {
