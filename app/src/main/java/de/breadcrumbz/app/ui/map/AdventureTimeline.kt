@@ -66,10 +66,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.breadcrumbz.app.R
+import de.breadcrumbz.app.ui.theme.BodyFont
 import de.breadcrumbz.app.ui.theme.HandFont
 import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.util.segmentKey
@@ -85,7 +87,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
-import kotlin.math.sin
+import kotlin.math.cos
 
 // Schrift wie überall in der App: Titel in Handschrift (Caveat), Text in Nunito.
 // Die Linie schwingt deutlich, aber ruhig: 12 dp hoch und runter.
@@ -100,6 +102,13 @@ private val TimelineTitle = TextStyle(
 )
 private val TimelineTitleSmall = TimelineTitle.copy(fontSize = 17.sp, lineHeight = 19.sp)
 private val TimelinePhotoCaption = TimelineTitle.copy(fontSize = 14.sp, lineHeight = 15.sp)
+private val DayTabStyle = TimelineTitle.copy(fontSize = 16.sp, lineHeight = 18.sp)
+/** Kleine Zahlen (Datum, km): Nunito wie aller Text. */
+private val TimelineSmallNumber = TextStyle(
+    fontFamily = BodyFont,
+    fontSize = 10.sp,
+    lineHeight = 12.sp,
+)
 
 private data class TimelinePoint(
     val key: String,
@@ -120,6 +129,10 @@ private data class TimelinePoint(
     val textWidthPx: Float = 0f,
     /** Für Einträge/Fotos: Breiten der Bilder in der Reihenfolge. */
     val photoWidthsPx: List<Float> = emptyList(),
+    /** Breite des sichtbaren Inhalts (ohne Reserve für das Vergrößern). */
+    val contentWidthPx: Float = 0f,
+    /** Höhe auf der Welle: -1 = oben, 1 = unten. */
+    val wave: Float = 0f,
 )
 
 /** Klickbereich für einen Reiseabschnitt auf der gezeichneten Zeitleiste. */
@@ -190,18 +203,23 @@ private fun TimelineFrame(
 @Composable
 private fun DayFrameWithTab(label: String, rect: Rect) {
     val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
     val extraTopPx = with(density) { 20.dp.toPx() }
     val widthPx = rect.width
     val heightPx = rect.height + extraTopPx
     val radius = with(density) { 14.dp.toPx() }
-    val tabWidth = with(density) { 78.dp.toPx() }
+    // Das Lesezeichen ist so breit wie seine Beschriftung plus 10 dp je Seite.
+    val labelWidthPx = remember(label, density) {
+        textMeasurer.measure(label, DayTabStyle, maxLines = 1).size.width.toFloat()
+    }
+    val tabWidth = maxOf(labelWidthPx + with(density) { 20.dp.toPx() }, with(density) { 44.dp.toPx() })
     val tabRadius = with(density) { 9.dp.toPx() }
     val edgeGap = with(density) { 4.dp.toPx() }
     val minTabLeft = radius + edgeGap
     val maxTabLeft = (widthPx - tabWidth - edgeGap).coerceAtLeast(minTabLeft)
     val tabLeft = with(density) { 18.dp.toPx() }.coerceIn(minTabLeft, maxTabLeft)
     val strokeWidth = with(density) { 1.dp.toPx() }
-    val tabTextX = with(density) { (tabLeft + 8.dp.toPx()).toDp() }
+    val tabTextX = with(density) { (tabLeft + (tabWidth - labelWidthPx) / 2f).toDp() }
 
     Box(
         modifier = Modifier
@@ -242,10 +260,7 @@ private fun DayFrameWithTab(label: String, rect: Rect) {
         Text(
             text = label,
             color = ink,
-            fontFamily = HandFont,
-            fontSize = 16.sp,
-            lineHeight = 18.sp,
-            fontWeight = FontWeight.Bold,
+            style = DayTabStyle,
             maxLines = 1,
             modifier = Modifier.offset(x = tabTextX, y = 1.dp),
         )
@@ -418,6 +433,8 @@ fun AdventureTimeline(
         val result = mutableListOf<TimelinePoint>()
         val kmOf = { item: TimelineItem -> item.stopId?.let { stopKm[it] } ?: 0.0 }
         val gapPx = itemGapPx
+        // Innerhalb eines Eintrags: genau der Abstand, der auch gezeichnet wird.
+        val innerGapPx = with(density) { 8.dp.toPx() }
         val padPx = with(density) { 16.dp.toPx() }
         val iconPx = with(density) { 22.dp.toPx() }
         val daySlotPx = with(density) { 22.dp.toPx() }
@@ -481,15 +498,17 @@ fun AdventureTimeline(
                 val stripWidth = if (photoWidths.isEmpty()) {
                     0f
                 } else {
-                    photoWidths.sum() + gapPx * (photoWidths.size - 1)
+                    photoWidths.sum() + innerGapPx * (photoWidths.size - 1)
                 }
                 val rawSlot = when (item.kind) {
                     TimelineKind.STOP -> iconPx + padPx
                     TimelineKind.ENTRY -> textWidth +
-                        (if (stripWidth > 0f) gapPx + stripWidth else 0f) + padPx
+                        (if (stripWidth > 0f && textWidth > 0f) innerGapPx else 0f) +
+                        stripWidth + padPx
+                    // Polaroid: Bild plus 4 dp Rand links und rechts. Die
+                    // Bildunterschrift steht darunter und macht es nicht breiter.
                     TimelineKind.PHOTO -> (photoWidths.firstOrNull()
-                        ?: with(density) { 88.dp.toPx() }) +
-                        (if (textWidth > 0f) gapPx + textWidth else 0f) + padPx
+                        ?: with(density) { 88.dp.toPx() }) + with(density) { 8.dp.toPx() }
                     else -> daySlotPx
                 }
                 // 5 % Reserve für den 1.03-fachen Fokus-Scale; einzelne Fotos
@@ -513,6 +532,7 @@ fun AdventureTimeline(
                         slot = slot,
                         textWidthPx = textWidth,
                         photoWidthsPx = photoWidths,
+                        contentWidthPx = rawSlot,
                     ),
                 )
             }
@@ -520,9 +540,23 @@ fun AdventureTimeline(
         var cursor = startPx
         // Der erste Eintrag eines Tages rückt nah an das senkrechte Datum.
         val dayGapPx = with(density) { 6.dp.toPx() }
+        // Zwischen zwei Tagen etwas mehr Luft, damit Eintrags- und Tagesrahmen
+        // überall gleich gepolstert sein können.
+        val dayBreakPx = with(density) { 20.dp.toPx() }
+        var dayIndex = 0
         result.forEachIndexed { index, point ->
-            result[index] = point.copy(x = cursor + point.slot / 2f)
-            cursor += point.slot + if (point.kind == 0) dayGapPx else gapPx
+            if (point.kind == 0) dayIndex = 0
+            // Jeder Tag beginnt im Tal der Welle: so kommen die ersten Pins
+            // nie dem Lesezeichen „Tag N“ in die Quere.
+            val wave = cos(dayIndex * WAVE_FREQUENCY)
+            dayIndex++
+            result[index] = point.copy(x = cursor + point.slot / 2f, wave = wave)
+            val nextIsDay = result.getOrNull(index + 1)?.kind == 0
+            cursor += point.slot + when {
+                point.kind == 0 -> dayGapPx
+                nextIsDay -> gapPx + dayBreakPx
+                else -> gapPx
+            }
         }
         result
     }
@@ -531,6 +565,42 @@ fun AdventureTimeline(
     val contentWidthPx = (points.lastOrNull()?.let { it.x + it.slot / 2f } ?: startPx) +
         with(density) { (if (points.isNotEmpty()) 130.dp else 56.dp).toPx() }
     val contentWidth = with(density) { contentWidthPx.toDp() }
+
+    val waveAmpPx = with(density) { WAVE_DP.dp.toPx() }
+    /** Höhe der Linie genau am Punkt [index]. */
+    fun pointY(index: Int): Float =
+        baseY + (points.getOrNull(index)?.wave ?: 0f) * waveAmpPx
+
+    /**
+     * Höhe der gezeichneten Linie an der Stelle [x] – exakt auf der Kurve.
+     * km-Steine, Verkehrsmittel-Stempel und Markierung sitzen so wirklich
+     * auf der Linie statt knapp daneben.
+     */
+    fun curveY(x: Float): Float {
+        if (points.isEmpty()) return baseY
+        if (x <= points.first().x) return pointY(0)
+        if (x >= points.last().x) return pointY(points.lastIndex)
+        val next = points.indexOfFirst { it.x >= x }.coerceAtLeast(1)
+        val x0 = points[next - 1].x
+        val x1 = points[next].x
+        val y0 = pointY(next - 1)
+        val y1 = pointY(next)
+        val mid = (x0 + x1) / 2f
+        // Kubische Kurve wie im Canvas: (x0,y0) (mid,y0) (mid,y1) (x1,y1).
+        fun bx(t: Float): Float {
+            val u = 1f - t
+            return u * u * u * x0 + 3f * u * u * t * mid + 3f * u * t * t * mid + t * t * t * x1
+        }
+        var lo = 0f
+        var hi = 1f
+        repeat(24) {
+            val m = (lo + hi) / 2f
+            if (bx(m) < x) lo = m else hi = m
+        }
+        val t = (lo + hi) / 2f
+        val u = 1f - t
+        return y0 * (u * u * u + 3f * u * u * t) + y1 * (3f * u * t * t + t * t * t)
+    }
 
     // An-/Abreise-Pins haben keinen eigenen Punkt in der zl. Ihr Abschnitt
     // wird trotzdem gezeichnet: als Linie vom ersten sichtbaren Punkt nach
@@ -665,25 +735,6 @@ fun AdventureTimeline(
         return points.last().x
     }
 
-    /** Wie milestoneX, aber als Position zwischen den Punkten (für die Höhe auf der Welle). */
-    fun milestoneIndex(target: Double): Float {
-        if (points.isEmpty() || points.first().km >= target) return 0f
-        for (index in 1 until points.size) {
-            val previous = points[index - 1]
-            val current = points[index]
-            if (current.km >= target) {
-                val span = current.km - previous.km
-                val fraction = if (span > 0.0) {
-                    ((target - previous.km) / span).coerceIn(0.0, 1.0).toFloat()
-                } else {
-                    1f
-                }
-                return index - 1 + fraction
-            }
-        }
-        return points.lastIndex.toFloat()
-    }
-
     val kmTargets = remember(totalKm) {
         buildList {
             var value = 100.0
@@ -759,93 +810,56 @@ fun AdventureTimeline(
                 }
             }
 
-            // Tages- und Eintragsrahmen haben rundum dieselbe Polsterung.
+            // Tages- und Eintragsrahmen haben rundum dieselbe Polsterung: 10 dp.
+            // Verschachtelt: [Tag (Eintrag Text Bilder) (Eintrag …)].
             val dayPad = with(density) { 10.dp.toPx() }
-            val dayGap = with(density) { 14.dp.toPx() }
-            // Kleiner als der Abstand zwischen zwei Punkten (8 dp), sonst
-            // berühren sich die Rahmen benachbarter Einträge.
-            // Größer als die Innen-Padding der Karten (8 dp), damit kein Text
-            // über den Rahmen ragt. Die Trennung der Rahmen erfolgt weiter unten.
             val entryPad = entryPadPx
-            // Schrifthöhe des vertikalen Datums. Die Hälfte davon korrigiert
-            // nur die Drehung; der sichtbare Abstand bleibt 5 dp.
-            val dayFontPx = with(density) { 10.sp.toPx() }
-            val halfFontPx = dayFontPx / 2f
-            val endGapPx = with(density) { 5.dp.toPx() }
             val dayTopPx = with(density) { 24.dp.toPx() }
-            val dayBottomPx = with(density) { (maxHeight - 10.dp).toPx() }
+            val timelineHeight = maxHeight
+            val dayBottomPx = with(density) { (timelineHeight - 10.dp).toPx() }
             // Unten ebenfalls 10 dp zwischen Eintrags- und Tagesrahmen.
             val entryBottomPx = dayBottomPx - dayPad
 
-            // Die Klammer-Systematik [Tag (Eintrag Bilder) (Eintrag Bilder)]:
-            // Jeder Rahmen wird aus den echten Breiten seiner Kinder gebaut.
-            val dayFrames = remember(points, dayPad, dayGap, dayTopPx, dayBottomPx) {
-                val dayKeys = points.filter { it.kind == 0 }
-                    .mapNotNull { it.dayKey }
-                    .distinct()
-                dayKeys.mapIndexed { index, key ->
-                    val children = points.filter { it.dayKey == key }
-                    if (children.isEmpty()) return@mapIndexed key to Rect.Zero
-                    // Alle Karten zählen: eine breite Karte in der Mitte darf
-                    // nicht über den Tagesrahmen hinausragen.
-                    val firstEdge = children.minOf { it.x - it.slot / 2f } - dayPad
-                    val lastEdge = children.maxOf { it.x + it.slot / 2f } + dayPad
-                    val left = if (index == 0) {
-                        firstEdge
-                    } else {
-                        val prevChildren = points.filter { it.dayKey == dayKeys[index - 1] }
-                        val prevEdge = prevChildren.maxOf { it.x + it.slot / 2f } + dayPad
-                        (prevEdge + firstEdge) / 2f + dayGap / 2f
-                    }
-                    val right = if (index == dayKeys.lastIndex) {
-                        lastEdge
-                    } else {
-                        val nextChildren = points.filter { it.dayKey == dayKeys[index + 1] }
-                        val nextEdge = nextChildren.minOf { it.x - it.slot / 2f } - dayPad
-                        (lastEdge + nextEdge) / 2f - dayGap / 2f
-                    }
-                    val safeLeft = minOf(left, right - 8f)
-                    val safeRight = maxOf(right, safeLeft + 8f)
-                    key to Rect(safeLeft, dayTopPx, safeRight, dayBottomPx)
-                }.filter { it.second != Rect.Zero }.toMap()
-            }
-            // Die Rahmen werden ausschließlich aus den echten Kartenbreiten
-            // gebaut. Sie werden nie verschoben, ohne dass sich die Karten
-            // mitbewegen – das war die Ursache für überlagerte Textfelder.
-            val entryFrames = remember(
-                points, dayFrames, entryPad, entryTopPx, entryBottomPx, endGapPx,
-            ) {
+            /** Linke/rechte Kante des sichtbaren Inhalts eines Punkts. */
+            fun TimelinePoint.visibleHalf(): Float =
+                (if (contentWidthPx > 0f) contentWidthPx else slot) / 2f
+
+            // Eintragsrahmen: 10 dp um den sichtbaren Inhalt (Text + Bilder).
+            val entryFrames = remember(points, entryPad, entryTopPx, entryBottomPx) {
                 points.filter { it.kind == 2 && it.item?.entryId != null }
                     .mapNotNull { entry ->
                         val id = entry.item?.entryId ?: return@mapNotNull null
                         val children = points.filter { it.entryId == id }
                         if (children.isEmpty()) return@mapNotNull null
-                        val dayRect = entry.dayKey?.let { dayFrames[it] }
-                        val rawLeft = children.minOf { it.x - it.slot / 2f } - entryPad
-                        val rawRight = children.maxOf { it.x + it.slot / 2f } + entryPad
-                        val left = if (dayRect != null) maxOf(rawLeft, dayRect.left) else rawLeft
-                        // Das letzte Ereignis endet 5 dp vor der Tageskante.
-                        val right = if (dayRect != null) {
-                            minOf(rawRight, dayRect.right - endGapPx)
-                        } else {
-                            rawRight
-                        }
+                        val left = children.minOf { it.x - it.visibleHalf() } - entryPad
+                        val right = children.maxOf { it.x + it.visibleHalf() } + entryPad
                         if (right <= left + 4f) return@mapNotNull null
                         id to Rect(left, entryTopPx, right, entryBottomPx)
                     }.toMap()
             }
-            // Das letzte sichtbare Ereignis eines Tages wird um den Unterschied
-            // zwischen Rahmenpolsterung und gewünschtem Endabstand nach rechts
-            // gesetzt. Die Linie selbst bleibt an ihrer Zeitposition.
-            val lastContentKeyByDay = remember(points) {
-                points.filter { it.kind != 0 }
-                    .groupBy { it.dayKey }
-                    .mapValues { (_, dayPoints) ->
-                        dayPoints.maxByOrNull { it.x + it.slot / 2f }?.key
-                    }
+            // Tagesrahmen: 10 dp um alles, was zum Tag gehört – Karten und
+            // Eintragsrahmen. Zwischen zwei Tagen bleibt immer eine Lücke.
+            val dayFrames = remember(points, entryFrames, dayPad, dayTopPx, dayBottomPx) {
+                points.filter { it.kind == 0 }
+                    .mapNotNull { it.dayKey }
+                    .distinct()
+                    .mapNotNull { key ->
+                        val children = points.filter { it.dayKey == key }
+                        if (children.isEmpty()) return@mapNotNull null
+                        val frames = children.mapNotNull { child ->
+                            child.entryId?.let { entryFrames[it] }
+                        }
+                        val left = minOf(
+                            children.minOf { it.x - it.slot / 2f },
+                            frames.minOfOrNull { it.left } ?: Float.MAX_VALUE,
+                        ) - dayPad
+                        val right = maxOf(
+                            children.maxOf { it.x + it.slot / 2f },
+                            frames.maxOfOrNull { it.right } ?: -Float.MAX_VALUE,
+                        ) + dayPad
+                        key to Rect(left, dayTopPx, maxOf(right, left + 8f), dayBottomPx)
+                    }.toMap()
             }
-            // Karten bleiben genau in ihrem Rahmen (kein Versatz nach rechts).
-            val endShiftPx = 0f
 
             Box(
                 modifier = Modifier
@@ -868,22 +882,26 @@ fun AdventureTimeline(
                 }
                 dayFrames.forEach { (key, rect) ->
                     val dayPoint = points.firstOrNull { it.kind == 0 && it.dayKey == key }
-                    // Fester Abstand von 5 dp ab dem linken Tagesrand. Die
-                    // halbe Schrifthöhe ist nur die Dreh-Korrektur, damit die
-                    // sichtbare Kante bei 5 dp liegt.
-                    val dateGapPx = with(density) { 5.dp.toPx() }
-                    val dateX = rect.left + dateGapPx + halfFontPx
-                    if (dayPoint?.detail?.isNotBlank() == true) {
+                    val detail = dayPoint?.detail.orEmpty()
+                    if (detail.isNotBlank()) {
+                        // Senkrechtes Datum: 5 dp vom linken Tagesrand, mittig
+                        // auf der Höhe der Karten. Die gemessene Textgröße
+                        // gleicht die Drehung exakt aus.
+                        val size = textMeasurer.measure(detail, TimelineSmallNumber, maxLines = 1).size
+                        val dateGapPx = with(density) { 5.dp.toPx() }
+                        val pivotX = rect.left + dateGapPx + size.height / 2f
+                        val centerY = (entryTopPx + entryBottomPx) / 2f
+                        val pivotY = (centerY + size.width / 2f)
+                            .coerceAtMost(entryBottomPx)
                         Text(
-                            text = dayPoint.detail,
+                            text = detail,
                             color = ink.copy(alpha = 0.85f),
-                            fontSize = 10.sp,
+                            style = TimelineSmallNumber,
+                            maxLines = 1,
                             modifier = Modifier
                                 .offset(
-                                    x = with(density) { dateX.toDp() },
-                                    y = with(density) {
-                                        (rect.top + rect.height / 2f + 30f).toDp()
-                                    },
+                                    x = with(density) { pivotX.toDp() },
+                                    y = with(density) { (pivotY - size.height / 2f).toDp() },
                                 )
                                 .graphicsLayer(
                                     rotationZ = -90f,
@@ -898,9 +916,7 @@ fun AdventureTimeline(
                 ) {
                     if (points.isEmpty()) return@Canvas
 
-                    val yAt = { index: Int ->
-                        baseY + (sin(index * WAVE_FREQUENCY) * with(density) { WAVE_DP.dp.toPx() })
-                    }
+                    val yAt = { index: Int -> pointY(index) }
                     // Identische Werte wie auf der Karte (RouteStyling).
                     val path = Path()
                     path.moveTo(points.first().x, yAt(0))
@@ -920,8 +936,8 @@ fun AdventureTimeline(
                             val middle = (anreiseEndX + points.first().x) / 2
                             add(
                                 Path().apply {
-                                    moveTo(anreiseEndX, yAt(-1))
-                                    cubicTo(middle, yAt(-1), middle, yAt(0), points.first().x, yAt(0))
+                                    moveTo(anreiseEndX, baseY)
+                                    cubicTo(middle, baseY, middle, yAt(0), points.first().x, yAt(0))
                                 },
                             )
                         }
@@ -933,8 +949,8 @@ fun AdventureTimeline(
                                     moveTo(points.last().x, yAt(lastIndex))
                                     cubicTo(
                                         middle, yAt(lastIndex),
-                                        middle, yAt(lastIndex + 1),
-                                        abreiseEndX, yAt(lastIndex + 1),
+                                        middle, baseY,
+                                        abreiseEndX, baseY,
                                     )
                                 },
                             )
@@ -982,8 +998,10 @@ fun AdventureTimeline(
                     val centerIndex = points.indexOfFirst { it.key == centerKey }
                     if (centerIndex >= 0) {
                         val center = Offset(points[centerIndex].x, yAt(centerIndex))
-                        drawCircle(Color(0xFFF6E27A).copy(alpha = 0.55f), radius = 27f, center = center)
-                        drawCircle(accent, radius = 27f, center = center, style = Stroke(width = 3f))
+                        // In dp, damit der Ring auf jedem Handy gleich groß ist.
+                        val ring = 13.dp.toPx()
+                        drawCircle(Color(0xFFF6E27A).copy(alpha = 0.55f), radius = ring, center = center)
+                        drawCircle(accent, radius = ring, center = center, style = Stroke(width = 2.dp.toPx()))
                     }
 
                 }
@@ -991,11 +1009,9 @@ fun AdventureTimeline(
                 // Kilometersteine sitzen direkt auf der Linie – wie Meilensteine
                 // am Weg. Sie liegen unter Pins und Karten.
                 if (points.isNotEmpty()) kmTargets.forEach { target ->
-                    val position = milestoneIndex(target)
-                    val lineY = with(density) {
-                        (baseY + sin(position * WAVE_FREQUENCY) * WAVE_DP.dp.toPx()).toDp()
-                    }
-                    val x = with(density) { milestoneX(target).toDp() }
+                    val stoneX = milestoneX(target)
+                    val lineY = with(density) { curveY(stoneX).toDp() }
+                    val x = with(density) { stoneX.toDp() }
                     val label = "${target.toInt()} km"
                     Box(
                         modifier = Modifier
@@ -1007,8 +1023,7 @@ fun AdventureTimeline(
                         Text(
                             text = label,
                             color = ink,
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp,
+                            style = TimelineSmallNumber,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             modifier = Modifier
@@ -1025,17 +1040,7 @@ fun AdventureTimeline(
                     val mode = segmentModes[segmentKey(hit.fromStopId, hit.toStopId)]
                         ?: return@forEach
                     val centerX = hit.center
-                    val nextIndex = points.indexOfFirst { it.x >= centerX }
-                    if (nextIndex <= 0) return@forEach
-                    val a = points[nextIndex - 1]
-                    val b = points[nextIndex]
-                    val t = ((centerX - a.x) / (b.x - a.x).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    val eased = t * t * (3f - 2f * t)
-                    val waveA = sin((nextIndex - 1) * WAVE_FREQUENCY)
-                    val waveB = sin(nextIndex * WAVE_FREQUENCY)
-                    val lineY = with(density) {
-                        (baseY + (waveA + (waveB - waveA) * eased) * WAVE_DP.dp.toPx()).toDp()
-                    }
+                    val lineY = with(density) { curveY(centerX).toDp() }
                     val x = with(density) { centerX.toDp() }
                     Box(
                         modifier = Modifier
@@ -1059,16 +1064,16 @@ fun AdventureTimeline(
                 if (lastContentIndex >= 0 && totalKm > 0.0) {
                     val last = points[lastContentIndex]
                     val signX = with(density) { (last.x + last.slot / 2f).toDp() } + 18.dp
-                    val lineY = with(density) {
-                        (baseY + sin(lastContentIndex * WAVE_FREQUENCY) * WAVE_DP.dp.toPx()).toDp()
-                    }
+                    val lineY = with(density) { pointY(lastContentIndex).toDp() }
                     val boardTop = cardTopDp + 6.dp
+                    // Der Pfosten endet 10 dp über dem unteren Rand – wie die Rahmen.
+                    val postBottom = minOf(boardTop + 64.dp, timelineHeight - 10.dp)
                     // Pfosten: von der Linie bis unter das Schild.
                     Box(
                         modifier = Modifier
                             .offset(x = signX + 14.dp, y = lineY)
                             .width(5.dp)
-                            .height(boardTop - lineY + 64.dp)
+                            .height((postBottom - lineY).coerceAtLeast(0.dp))
                             .background(signPost, RoundedCornerShape(2.dp))
                             .border(1.dp, ink, RoundedCornerShape(2.dp)),
                     )
@@ -1133,17 +1138,12 @@ fun AdventureTimeline(
                     val item = point.item
                     // Dieselbe Welle wie die gezeichnete Linie (6 dp, nicht 6 px),
                     // damit Pins und Karten genau auf der Linie sitzen.
-                    val lineY = with(density) {
-                        (baseY + sin(index * WAVE_FREQUENCY) * WAVE_DP.dp.toPx()).toDp()
-                    }
+                    val lineY = with(density) { pointY(index).toDp() }
                     val cardY = cardTopDp
                     val highlighted = point.key == centerKey
                     val dragOffset = remember(point.key) { mutableStateOf(Offset.Zero) }
                     val cardWidth = with(density) { point.slot.toDp() }
                     val halfCardPx = point.slot / 2f
-                    val cardEndShiftPx = if (
-                        point.kind != 0 && lastContentKeyByDay[point.dayKey] == point.key
-                    ) endShiftPx else 0f
 
                     // Genau ein Pin je Ereignis: Eintrag oder einzelner Pin.
                     // Fotos bekommen keinen eigenen Pin mehr.
@@ -1169,7 +1169,7 @@ fun AdventureTimeline(
                         modifier = Modifier
                             .offset(
                                 x = with(density) {
-                                    (point.x - halfCardPx + cardEndShiftPx).toDp() +
+                                    (point.x - halfCardPx).toDp() +
                                         dragOffset.value.x.toDp()
                                 },
                                 y = cardY + with(density) { dragOffset.value.y.toDp() },
@@ -1331,7 +1331,8 @@ fun AdventureTimeline(
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
-                                        .width(cardWidth)
+                                        // Rahmen genau um das Bild – wie ein echtes Polaroid.
+                                        .width(imageWidth + 8.dp)
                                         .rotate(if (point.photoId == centerPhotoId) -4f else -8f)
                                         .shadow(
                                             if (point.photoId == highlightPhotoId) 8.dp else 0.dp,
@@ -1383,6 +1384,7 @@ fun AdventureTimeline(
                                                 color = ink,
                                                 style = TimelinePhotoCaption,
                                                 maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
                                     }
@@ -1445,7 +1447,9 @@ fun AdventureTimeline(
                                 }
                                 Row(
                                     modifier = Modifier
-                                        .width(cardWidth)
+                                        // Genau der gemessene Inhalt, mittig in der Karte:
+                                        // links und rechts gleich viel Papier.
+                                        .width(with(density) { point.contentWidthPx.toDp() })
                                         .background(notebookPaper, RoundedCornerShape(8.dp))
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
                                         .clickable { item?.let(onItemClick) },
@@ -1476,7 +1480,7 @@ fun AdventureTimeline(
                                         }
                                     }
                                     if (ordered.isNotEmpty()) {
-                                        Spacer(Modifier.width(8.dp))
+                                        if (point.textWidthPx > 0f) Spacer(Modifier.width(8.dp))
                                         // Derselbe Abstand wie bei der Breitenberechnung,
                                         // sonst ragt der Streifen über den Rahmen hinaus.
                                         val stripWidth = point.photoWidthsPx.sum() +
