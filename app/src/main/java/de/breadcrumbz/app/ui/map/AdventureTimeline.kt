@@ -130,7 +130,7 @@ private data class TimelinePoint(
     /** Für Einträge/Fotos: Breiten der Bilder in der Reihenfolge. */
     val photoWidthsPx: List<Float> = emptyList(),
     /** Breite des sichtbaren Inhalts (ohne Reserve für das Vergrößern). */
-    val contentWidthPx: Float = 0f,
+    val cardContentPx: Float = 0f,
     /** Höhe auf der Welle: -1 = oben, 1 = unten. */
     val wave: Float = 0f,
 )
@@ -532,7 +532,7 @@ fun AdventureTimeline(
                         slot = slot,
                         textWidthPx = textWidth,
                         photoWidthsPx = photoWidths,
-                        contentWidthPx = rawSlot,
+                        cardContentPx = rawSlot,
                     ),
                 )
             }
@@ -822,7 +822,7 @@ fun AdventureTimeline(
 
             /** Linke/rechte Kante des sichtbaren Inhalts eines Punkts. */
             fun TimelinePoint.visibleHalf(): Float =
-                (if (contentWidthPx > 0f) contentWidthPx else slot) / 2f
+                (if (cardContentPx > 0f) cardContentPx else slot) / 2f
 
             // Eintragsrahmen: 10 dp um den sichtbaren Inhalt (Text + Bilder).
             val entryFrames = remember(points, entryPad, entryTopPx, entryBottomPx) {
@@ -1449,7 +1449,7 @@ fun AdventureTimeline(
                                     modifier = Modifier
                                         // Genau der gemessene Inhalt, mittig in der Karte:
                                         // links und rechts gleich viel Papier.
-                                        .width(with(density) { point.contentWidthPx.toDp() })
+                                        .width(with(density) { point.cardContentPx.toDp() })
                                         .background(notebookPaper, RoundedCornerShape(8.dp))
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
                                         .clickable { item?.let(onItemClick) },
