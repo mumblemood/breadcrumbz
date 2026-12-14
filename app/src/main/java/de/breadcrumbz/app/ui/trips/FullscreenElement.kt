@@ -127,20 +127,12 @@ import java.util.Locale
 
 // Feste Papier-Optik: Diese Farben gelten unabhängig vom Systemthema (hell/dunkel).
 private val paper = Color(0xFFF6EFE1)
-private val leftPage = Color(0xFFEFE4CF)
-// Die Seiten hinter der aktuellen Seite – leicht dunkler, damit man sie sieht.
-private val pageBack = Color(0xFFE8D9BF)
 private val pageEdge = Color(0xFFCDBB9C)
 
 private val ink = Color(0xFF3B2B20)
 private val frame = Color(0xFFDCCDB4)
-private val notebookTab = Color(0xFF2E6B6B)
-private val marginLine = Color(0xFFB8782F)
 // Handschrift aus der App selbst (Caveat) – sieht auf allen Geräten gleich aus.
 private val comic = HandFont
-// Ledereinband und Lesebändchen des Notizbuchs.
-private val leather = Color(0xFF5A3E2B)
-private val leatherDark = Color(0xFF3E2A1D)
 
 /** TextButton mit Lesbarkeit auf dem festen Papierhintergrund. */
 @Composable
@@ -155,59 +147,6 @@ private fun InkTextButton(
         colors = ButtonDefaults.textButtonColors(contentColor = ink),
         content = content,
     )
-}
-
-/** Kleines Polaroid mit überlappendem Plus – Taste für neue Fotos im Eintrag. */
-@Composable
-private fun AddPhotoIcon() {
-    // Etwas größer als das Polaroid: das Plus bleibt vollständig sichtbar.
-    Box(
-        modifier = Modifier.size(38.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        // Weißer Papierrand, leicht gedreht, mit Bildausschnitt und schmalem Streifen.
-        Box(
-            modifier = Modifier
-                .size(width = 23.dp, height = 27.dp)
-                .offset(x = (-3).dp, y = 2.dp)
-                .graphicsLayer(rotationZ = -9f)
-                .background(paper, RoundedCornerShape(2.dp))
-                .border(1.dp, pageEdge, RoundedCornerShape(2.dp))
-                .padding(3.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(16.dp)
-                    .clip(RoundedCornerShape(1.dp))
-                    .background(ink.copy(alpha = 0.6f)),
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(pageEdge),
-            )
-        }
-        // Das Plus liegt oben rechts über dem Polaroid, aber innerhalb der Taste.
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .size(18.dp)
-                .clip(CircleShape)
-                .background(frame)
-                .border(1.dp, ink, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                Icons.Default.Add,
-                contentDescription = "Fotos hinzufügen",
-                tint = ink,
-                modifier = Modifier.size(12.dp),
-            )
-        }
-    }
 }
 
 @Composable
@@ -228,52 +167,6 @@ private const val BIG_IMAGE_MAX_SIDE = 2048
 private fun dateText(time: Long?): String =
     time?.let { SimpleDateFormat("dd.MM.yyyy · HH:mm", Locale.GERMANY).format(Date(it)) }
         ?: "Ohne Zeit"
-
-/** Breite der linken Lasche und des Falzes im Notizbuch. */
-private val NOTEBOOK_STRIP = 36.dp
-private val NOTEBOOK_FOLD = 5.dp
-
-/** Die weiße, blätternde Seite: Schatten am Falz, Randlinie, feine Linierung. */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawNotebookPage() {
-    drawRect(
-        brush = Brush.horizontalGradient(
-            colors = listOf(ink.copy(alpha = 0.22f), ink.copy(alpha = 0.06f), Color.Transparent),
-            startX = 0f,
-            endX = 28.dp.toPx(),
-        ),
-        topLeft = Offset.Zero,
-        size = Size(28.dp.toPx(), size.height),
-    )
-    val marginX = 14.dp.toPx()
-    var lineY = 96.dp.toPx()
-    while (lineY < size.height - 8.dp.toPx()) {
-        drawLine(
-            color = frame.copy(alpha = 0.55f),
-            start = Offset(marginX + 4.dp.toPx(), lineY),
-            end = Offset(size.width - 8.dp.toPx(), lineY),
-            strokeWidth = 1.dp.toPx(),
-        )
-        lineY += 28.dp.toPx()
-    }
-    drawLine(
-        color = marginLine.copy(alpha = 0.38f),
-        start = Offset(marginX, 0f),
-        end = Offset(marginX, size.height),
-        strokeWidth = 1.dp.toPx(),
-    )
-    drawLine(
-        color = pageEdge,
-        start = Offset(0f, size.height - 1.dp.toPx()),
-        end = Offset(size.width, size.height - 1.dp.toPx()),
-        strokeWidth = 1.dp.toPx(),
-    )
-    drawRect(
-        color = ink.copy(alpha = 0.18f),
-        topLeft = Offset.Zero,
-        size = size,
-        style = Stroke(width = 1.dp.toPx()),
-    )
-}
 
 /** Zeit und Ort: bewusst klein, damit der Text des Eintrags im Vordergrund steht. */
 private val MetaTextStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, lineHeight = 13.sp)
@@ -496,21 +389,9 @@ fun FullscreenElement(
     var photoPan by remember(detailPhoto?.id) { mutableStateOf(Offset.Zero) }
     var photoRotation by remember(detailPhoto?.id) { mutableStateOf(0f) }
     // Blättern im Notizbuch: vorheriger und nächster Eintrag der Reise.
-    val pageFlip = remember { Animatable(0f) }
-    val flipScope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
     val orderedEntries = remember(entries) {
         entries.sortedWith(compareBy<Entry>({ it.entryAt ?: Long.MAX_VALUE }, { it.createdAt }))
     }
-    val currentEntryIndex = if (entryOnly) {
-        orderedEntries.indexOfFirst { it.id == elementKey.removePrefix("entry-") }
-    } else {
-        -1
-    }
-    val nextEntryKey = orderedEntries.getOrNull(currentEntryIndex + 1)
-        ?.takeIf { currentEntryIndex >= 0 }?.let { "entry-${it.id}" }
-    val previousEntryKey = orderedEntries.getOrNull(currentEntryIndex - 1)
-        ?.let { "entry-${it.id}" }
 
     Dialog(
         onDismissRequest = onClose,
@@ -566,9 +447,28 @@ fun FullscreenElement(
                 else -> Alignment.TopStart
             },
         ) {
-            DetailSurface(
-                // Das Notizbuch schneidet nichts ab: Fotos dürfen über den Rand gleiten.
-                plain = entryOnly,
+            val diaryEntryId = elementKey.removePrefix("entry-")
+            if (entryOnly && orderedEntries.any { it.id == diaryEntryId }) {
+                // Das Tagebuch: aufgeschlagenes Lederbuch, Seiten blättern mit dem Finger.
+                DiaryBook(
+                    entryId = diaryEntryId,
+                    orderedEntries = orderedEntries,
+                    stops = stops,
+                    photos = photos,
+                    photoBitmap = photoBitmap,
+                    viewModel = viewModel,
+                    readOnly = readOnly,
+                    onOpenElement = onOpenElement,
+                    onAddPhotos = onAddPhotos,
+                    onClose = onClose,
+                    // Oben liegend und so hoch, dass es die zl nur zu etwa 30 % verdeckt.
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp)
+                        .fillMaxHeight(0.7f),
+                )
+            } else DetailSurface(
+                plain = false,
                 // Keine runden Ecken mehr – das Detailfenster ist eine flache Fläche.
                 shape = RectangleShape,
                 colors = CardDefaults.cardColors(
@@ -580,146 +480,6 @@ fun FullscreenElement(
                     .then(
                         when {
                             photoOnly -> Modifier.fillMaxSize()
-                            entryOnly -> Modifier
-                                .fillMaxWidth()
-                                // Oben liegend und so hoch, dass es die zl nur
-                                // zu etwa 30 % verdeckt.
-                                .padding(top = 12.dp)
-                                .fillMaxHeight(0.7f)
-                                .pointerInput(elementKey) {
-                                    var total = 0f
-                                    detectHorizontalDragGestures(
-                                        onDragStart = { total = 0f },
-                                        onHorizontalDrag = { change, amount ->
-                                            total += amount
-                                            change.consume()
-                                        },
-                                        onDragEnd = {
-                                            val target = when {
-                                                total < -90f -> nextEntryKey
-                                                total > 90f -> previousEntryKey
-                                                else -> null
-                                            }
-                                            if (target != null) {
-                                                val forward = total < 0f
-                                                flipScope.launch {
-                                                    haptic.performHapticFeedback(
-                                                        HapticFeedbackType.TextHandleMove,
-                                                    )
-                                                    pageFlip.animateTo(
-                                                        if (forward) -90f else 90f,
-                                                        tween(230, easing = FastOutLinearInEasing),
-                                                    )
-                                                    onOpenElement(target)
-                                                    pageFlip.snapTo(if (forward) 90f else -90f)
-                                                    pageFlip.animateTo(
-                                                        0f,
-                                                        tween(320, easing = LinearOutSlowInEasing),
-                                                    )
-                                                }
-                                            }
-                                        },
-                                    )
-                                }
-                                // Ledereinband hinter allen Seiten, Lesebändchen
-                                // oben rechts über der Seite.
-                                .drawWithContent {
-                                    drawRoundRect(
-                                        color = leather,
-                                        topLeft = Offset(-12.dp.toPx(), -8.dp.toPx()),
-                                        size = Size(
-                                            size.width + 10.dp.toPx(),
-                                            size.height + 14.dp.toPx(),
-                                        ),
-                                        cornerRadius = CornerRadius(12.dp.toPx()),
-                                    )
-                                    drawRoundRect(
-                                        color = leatherDark,
-                                        topLeft = Offset(-12.dp.toPx(), -8.dp.toPx()),
-                                        size = Size(
-                                            size.width + 10.dp.toPx(),
-                                            size.height + 14.dp.toPx(),
-                                        ),
-                                        cornerRadius = CornerRadius(12.dp.toPx()),
-                                        style = Stroke(width = 2.dp.toPx()),
-                                    )
-                                    drawContent()
-                                    val ribbonWidth = 14.dp.toPx()
-                                    val ribbonLeft = size.width - 20.dp.toPx() -
-                                        44.dp.toPx()
-                                    val ribbonBottom = 64.dp.toPx()
-                                    val notch = 6.dp.toPx()
-                                    val ribbon = Path().apply {
-                                        moveTo(ribbonLeft, -8.dp.toPx())
-                                        lineTo(ribbonLeft + ribbonWidth, -8.dp.toPx())
-                                        lineTo(ribbonLeft + ribbonWidth, ribbonBottom)
-                                        lineTo(ribbonLeft + ribbonWidth / 2f, ribbonBottom - notch)
-                                        lineTo(ribbonLeft, ribbonBottom)
-                                        close()
-                                    }
-                                    drawPath(ribbon, notebookTab)
-                                }
-                                // Rechts und unten bleibt Platz für die Seiten
-                                // dahinter – das Buch läuft nicht an den Rand.
-                                .padding(end = 26.dp, bottom = 18.dp)
-                                .drawBehind {
-                                    // Feststehender Teil des Notizbuchs: Seitenstapel,
-                                    // linke Lasche mit Bindungslöchern und Falz. Die
-                                    // weiße Seite darüber blättert für sich allein.
-                                    val strip = NOTEBOOK_STRIP.toPx()
-                                    val fold = NOTEBOOK_FOLD.toPx()
-                                    val step = 7.dp.toPx()
-                                    val pageWidth = size.width - strip - fold
-                                    // Drei weitere Seiten liegen versetzt darunter und
-                                    // schauen rechts und unten hervor.
-                                    for (layer in 3 downTo 1) {
-                                        val dx = layer * step
-                                        val dy = layer * step * 0.6f
-                                        val topLeft = Offset(strip + fold + dx * 0.4f, dy)
-                                        val pageSize = Size(pageWidth + dx * 0.6f, size.height)
-                                        drawRect(color = pageBack, topLeft = topLeft, size = pageSize)
-                                        drawRect(
-                                            color = ink.copy(alpha = 0.22f),
-                                            topLeft = topLeft,
-                                            size = pageSize,
-                                            style = Stroke(width = 1.dp.toPx()),
-                                        )
-                                    }
-                                    // Linke Lasche: sanft vom Papierton zum Falz hin abgedunkelt.
-                                    drawRect(
-                                        brush = Brush.horizontalGradient(
-                                            colors = listOf(leftPage, leftPage, paper),
-                                            startX = 0f,
-                                            endX = strip,
-                                        ),
-                                        topLeft = Offset.Zero,
-                                        size = Size(strip, size.height),
-                                    )
-                                    // Drei Bindungslöcher in der linken Lasche.
-                                    val holeRadius = 3.dp.toPx()
-                                    listOf(84.dp.toPx(), 168.dp.toPx(), 252.dp.toPx())
-                                        .forEach { holeY ->
-                                            if (holeY < size.height - 12.dp.toPx()) {
-                                                val center = Offset(strip / 2f, holeY)
-                                                drawCircle(
-                                                    color = pageEdge,
-                                                    radius = holeRadius,
-                                                    center = center,
-                                                )
-                                                drawCircle(
-                                                    color = leftPage,
-                                                    radius = holeRadius * 0.62f,
-                                                    center = center,
-                                                )
-                                            }
-                                        }
-                                    drawLine(
-                                        color = frame,
-                                        start = Offset(strip + fold / 2f, 0f),
-                                        end = Offset(strip + fold / 2f, size.height),
-                                        strokeWidth = fold,
-                                    )
-                                }
                             else -> Modifier.fillMaxWidth().heightIn(max = 620.dp)
                         },
                     )
@@ -733,29 +493,12 @@ fun FullscreenElement(
                             .then(
                                 when {
                                     photoOnly -> Modifier.fillMaxHeight()
-                                    // Nur die weiße Seite blättert um den Falz,
-                                    // Lasche, Einband und Bindung bleiben liegen.
-                                    entryOnly -> Modifier
-                                        .fillMaxHeight()
-                                        .padding(start = NOTEBOOK_STRIP + NOTEBOOK_FOLD)
-                                        .graphicsLayer {
-                                            rotationY = pageFlip.value
-                                            transformOrigin = TransformOrigin(0f, 0.5f)
-                                            cameraDistance = 14f * this.density
-                                        }
-                                        .background(paper)
-                                        .drawBehind { drawNotebookPage() }
                                     else -> Modifier.verticalScroll(rememberScrollState())
                                 },
                             )
                             .then(
                                 when {
                                     photoOnly -> Modifier
-                                    entryOnly -> Modifier.padding(
-                                        // Text beginnt rechts der Randlinie der Seite.
-                                        start = 22.dp, end = 14.dp,
-                                        top = 10.dp, bottom = 10.dp,
-                                    )
                                     else -> Modifier.padding(
                                         horizontal = 16.dp, vertical = 10.dp,
                                     )
@@ -1023,296 +766,6 @@ fun FullscreenElement(
                                 }
                             }
 
-                            elementKey.startsWith("entry-") -> {
-                                val id = elementKey.removePrefix("entry-")
-                                val entry = entries.firstOrNull { it.id == id }
-                                if (entry == null) {
-                                    MissingElement(onClose)
-                                } else {
-                                    var titleDraft by remember(entry.id) { mutableStateOf(entry.title) }
-                                    var bodyDraft by remember(entry.id) { mutableStateOf(entry.body) }
-                                    // Beim Schließen des tbe wird der Text sofort gespeichert.
-                                    DisposableEffect(entry.id) {
-                                        onDispose { viewModel.flushPendingTexts() }
-                                    }
-                                    var placePickerOpen by remember(entry.id) {
-                                        mutableStateOf(false)
-                                    }
-                                    val stopTitle = entry.stopId
-                                        ?.let { target -> stops.firstOrNull { it.id == target }?.title }
-                                    val timeIsAuto = entry.timeFromPhoto && entry.entryAt != null
-                                    val placeIsAuto = entry.placeFromPhoto && entry.stopId != null
-                                    // Tagebuch-Schrift auf linierter Seite;
-                                    // Bindung und Register kommen direkt darunter.
-                                    // Text in Nunito, Titel in Handschrift – wie überall.
-                                    val diaryStyle = MaterialTheme.typography.bodyLarge.copy(
-                                        color = ink,
-                                        fontFamily = BodyFont,
-                                        fontSize = 17.sp,
-                                        lineHeight = 28.sp,
-                                    )
-
-                                    fun pickDateTime() {
-                                        val start = Calendar.getInstance().apply {
-                                            timeInMillis = entry.entryAt ?: System.currentTimeMillis()
-                                        }
-                                        DatePickerDialog(
-                                            context,
-                                            { _, year, month, day ->
-                                                val withDate = Calendar.getInstance().apply {
-                                                    timeInMillis = entry.entryAt
-                                                        ?: System.currentTimeMillis()
-                                                    set(year, month, day)
-                                                }
-                                                TimePickerDialog(
-                                                    context,
-                                                    { _, hour, minute ->
-                                                        val chosen = Calendar.getInstance().apply {
-                                                            timeInMillis = withDate.timeInMillis
-                                                            set(Calendar.HOUR_OF_DAY, hour)
-                                                            set(Calendar.MINUTE, minute)
-                                                        }.timeInMillis
-                                                        viewModel.setEntryTime(entry.id, chosen)
-                                                    },
-                                                    withDate.get(Calendar.HOUR_OF_DAY),
-                                                    withDate.get(Calendar.MINUTE),
-                                                    true,
-                                                ).show()
-                                            },
-                                            start.get(Calendar.YEAR),
-                                            start.get(Calendar.MONTH),
-                                            start.get(Calendar.DAY_OF_MONTH),
-                                        ).show()
-                                    }
-
-                                    // Der Falz wird außen am Buch gezeichnet (siehe Card).
-                                    // Feste Seite: nur der Text scrollt, der Fotostapel bleibt liegen.
-                                    Column(modifier = Modifier.fillMaxSize()) {
-                                        // Kleines Register, damit die Seite wie ein
-                                        // echtes Notizbuch wirkt.
-                                        Box(
-                                            modifier = Modifier
-                                                .background(
-                                                    notebookTab,
-                                                    RoundedCornerShape(4.dp),
-                                                )
-                                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                                        ) {
-                                            Text(
-                                                text = "TAGEBUCH",
-                                                color = paper,
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontWeight = FontWeight.Bold,
-                                                ),
-                                            )
-                                        }
-                                        Spacer(Modifier.height(10.dp))
-                                        BasicTextField(
-                                            value = titleDraft,
-                                            onValueChange = {
-                                                titleDraft = it
-                                                viewModel.updateEntryText(entry.id, it, bodyDraft)
-                                            },
-                                            readOnly = readOnly,
-                                            singleLine = true,
-                                            textStyle = diaryStyle.copy(
-                                                fontFamily = comic,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 27.sp,
-                                                lineHeight = 31.sp,
-                                            ),
-                                            modifier = Modifier.fillMaxWidth(),
-                                            decorationBox = { innerTextField ->
-                                                if (titleDraft.isEmpty()) {
-                                                    Text(
-                                                        text = "Titel",
-                                                        color = ink.copy(alpha = 0.45f),
-                                                        fontStyle = FontStyle.Italic,
-                                                        style = diaryStyle.copy(
-                                                            fontFamily = comic,
-                                                            fontWeight = FontWeight.Bold,
-                                                            fontSize = 27.sp,
-                                                            lineHeight = 31.sp,
-                                                        ),
-                                                    )
-                                                }
-                                                innerTextField()
-                                            },
-                                        )
-                                        Spacer(Modifier.height(6.dp))
-                                        // Datum und Pin nebeneinander direkt unterm Titel:
-                                        // spart eine Zeile für den eigentlichen Text.
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                        Row(
-                                            modifier = Modifier.clickable(enabled = !readOnly) { pickDateTime() },
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_clock),
-                                                contentDescription = "Uhrzeit",
-                                                tint = ink,
-                                                modifier = Modifier.size(
-                                                    with(density) {
-                                                        MetaTextStyle.fontSize.toDp()
-                                                    },
-                                                ),
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                text = if (entry.entryAt == null) {
-                                                    "..."
-                                                } else {
-                                                    dateText(entry.entryAt)
-                                                },
-                                                color = if (entry.entryAt == null) {
-                                                    ink.copy(alpha = 0.45f)
-                                                } else {
-                                                    ink
-                                                },
-                                                style = MetaTextStyle,
-                                                fontStyle = if (entry.entryAt == null || timeIsAuto) {
-                                                    FontStyle.Italic
-                                                } else {
-                                                    FontStyle.Normal
-                                                },
-                                            )
-                                        }
-                                        Row(
-                                            modifier = Modifier.clickable(enabled = !readOnly) {
-                                                placePickerOpen = true
-                                            },
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            PlacePinIcon(
-                                                tint = ink,
-                                                size = with(density) {
-                                                    MetaTextStyle.fontSize.toDp()
-                                                },
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                text = if (stopTitle == null) "..." else stopTitle,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                color = if (stopTitle == null) {
-                                                    ink.copy(alpha = 0.45f)
-                                                } else {
-                                                    ink
-                                                },
-                                                style = MetaTextStyle,
-                                                fontStyle = if (stopTitle == null || placeIsAuto) {
-                                                    FontStyle.Italic
-                                                } else {
-                                                    FontStyle.Normal
-                                                },
-                                            )
-                                        }
-                                        }
-                                        Spacer(Modifier.height(8.dp))
-                                        BasicTextField(
-                                            value = bodyDraft,
-                                            onValueChange = {
-                                                bodyDraft = it
-                                                viewModel.updateEntryText(entry.id, titleDraft, it)
-                                            },
-                                            readOnly = readOnly,
-                                            minLines = 3,
-                                            textStyle = diaryStyle,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .weight(1f)
-                                                .verticalScroll(rememberScrollState()),
-                                            decorationBox = { innerTextField ->
-                                                if (bodyDraft.isEmpty()) {
-                                                    Text(
-                                                        text = "Tagebuch",
-                                                        color = ink.copy(alpha = 0.45f),
-                                                        fontStyle = FontStyle.Italic,
-                                                        style = diaryStyle,
-                                                    )
-                                                }
-                                                innerTextField()
-                                            },
-                                        )
-
-                                        // Angehängte Fotos direkt im Eintrag zeigen.
-                                        val entryPhotos = photos.filter {
-                                            it.entryId == entry.id
-                                        }
-                                        if (entryPhotos.isNotEmpty()) {
-                                            Spacer(Modifier.height(8.dp))
-                                            NotebookPhotoStack(
-                                                photos = entryPhotos,
-                                                photoBitmap = photoBitmap,
-                                                onOpen = { id -> onOpenElement("photo-$id") },
-                                            )
-                                        }
-
-                                        Spacer(Modifier.height(12.dp))
-                                        if (!readOnly) Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.End,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            // Keine IconButton-Kreismaske: sie schnitt
-                                            // das Polaroid und das Plus an den Ecken ab.
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(42.dp)
-                                                    .clickable { onAddPhotos(entry.id) },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                AddPhotoIcon()
-                                            }
-                                            IconButton(onClick = {
-                                                viewModel.deleteEntry(entry.id)
-                                                onClose()
-                                            }) {
-                                                Icon(
-                                                    Icons.Default.Delete,
-                                                    contentDescription = "Eintrag löschen",
-                                                    tint = ink,
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    if (placePickerOpen) {
-                                        PaperAlertDialog(
-                                            onDismissRequest = { placePickerOpen = false },
-                                            title = { Text("Pin auswählen") },
-                                            text = {
-                                                Column(Modifier.verticalScroll(rememberScrollState())) {
-                                                    stops.forEach { stop ->
-                                                        TextButton(onClick = {
-                                                            viewModel.assignEntryToStop(entry.id, stop.id)
-                                                            placePickerOpen = false
-                                                        }) {
-                                                            Text(stop.title.ifBlank { "Pin" })
-                                                        }
-                                                    }
-                                                    TextButton(onClick = {
-                                                        viewModel.beginEntryPlacement(entry.id)
-                                                        placePickerOpen = false
-                                                        onClose()
-                                                    }) {
-                                                        Text("Neuen Pin auf der Karte setzen")
-                                                    }
-                                                }
-                                            },
-                                            confirmButton = {
-                                                TextButton(onClick = { placePickerOpen = false }) {
-                                                    Text("Abbrechen")
-                                                }
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-
                             else -> MissingElement(onClose)
                         }
                     }
@@ -1355,122 +808,5 @@ private fun DetailSurface(
         Column(modifier = modifier, content = content)
     } else {
         Card(shape = shape, colors = colors, elevation = elevation, modifier = modifier, content = content)
-    }
-}
-
-/**
- * Fotos eines Eintrags als Stapel. Mit einem Finger nach rechts wischen
- * blättert durch, ohne abzusetzen: Das obere Foto gleitet nach rechts auf
- * einen Stapel, der halb über den Seitenrand ragt. Zurückwischen holt es
- * wieder. Tippen öffnet das Foto.
- */
-@Composable
-private fun NotebookPhotoStack(
-    photos: List<Photo>,
-    photoBitmap: (String) -> ImageBitmap?,
-    onOpen: (String) -> Unit,
-) {
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val ids = photos.map { it.id }
-    // 0 = alle links; 1 = das erste liegt rechts; Zwischenwerte = mitten in der Bewegung.
-    val position = remember(ids) { Animatable(0f) }
-    val last = (photos.size - 1).coerceAtLeast(0).toFloat()
-    val photoHeight = 196.dp
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(236.dp)
-            .pointerInput(ids) {
-                // So weit wischen, bis das nächste Foto drüben liegt.
-                val step = 150.dp.toPx()
-                detectHorizontalDragGestures(
-                    onDragEnd = {
-                        scope.launch {
-                            position.animateTo(
-                                position.value.roundToInt().toFloat().coerceIn(0f, last),
-                                spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
-                            )
-                        }
-                    },
-                    onDragCancel = {
-                        scope.launch {
-                            position.animateTo(position.value.roundToInt().toFloat().coerceIn(0f, last))
-                        }
-                    },
-                ) { change, amount ->
-                    change.consume()
-                    scope.launch {
-                        position.snapTo((position.value + amount / step).coerceIn(-0.12f, last + 0.12f))
-                    }
-                }
-            },
-    ) {
-        val areaWidth = maxWidth
-        val maxPhotoWidth = areaWidth * 0.72f
-        // Der rechte Stapel liegt etwa zur Hälfte jenseits des Seitenrands.
-        val pileShift = with(density) { (areaWidth * 0.62f).toPx() }
-        photos.forEachIndexed { index, photo ->
-            val bitmap = photoBitmap(photo.id)
-            val ratio = bitmap?.let { PolaroidFormat.aspect(it.width, it.height) }
-                ?: PolaroidFormat.DEFAULT_ASPECT
-            val imageWidth = minOf(photoHeight * ratio, maxPhotoWidth)
-            val imageHeight = imageWidth / ratio
-            val progress = (position.value - index).coerceIn(0f, 1f)
-            // Links leicht gefächert, rechts locker hingeworfen.
-            val restTilt = listOf(-3f, 2f, -1.5f, 3.5f, -2.5f)[index % 5]
-            val pileTilt = listOf(6f, 9f, 4f, 11f, 7f)[index % 5]
-            val lift = sin(PI.toFloat() * progress)
-            Box(
-                modifier = Modifier
-                    .zIndex(
-                        when {
-                            progress > 0f && progress < 1f -> 10_000f
-                            progress >= 1f -> index.toFloat()
-                            else -> 5_000f - index
-                        },
-                    )
-                    .padding(top = 8.dp, start = (index.coerceAtMost(3) * 3).dp)
-                    .graphicsLayer {
-                        translationX = pileShift * progress
-                        translationY = -10.dp.toPx() * lift
-                        rotationZ = restTilt + (pileTilt - restTilt) * progress
-                        val scale = 1f + 0.05f * lift - 0.08f * progress
-                        scaleX = scale
-                        scaleY = scale
-                        shadowElevation = (2f + 10f * lift) * this.density
-                    }
-                    .background(PolaroidWhite)
-                    .border(1.dp, pageEdge)
-                    .clickable { onOpen(photo.id) }
-                    .padding(start = 7.dp, end = 7.dp, top = 7.dp, bottom = 22.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(width = imageWidth, height = imageHeight)
-                        .background(frame),
-                ) {
-                    if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap,
-                            contentDescription = photo.caption.ifBlank { "Foto" },
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-            }
-        }
-        if (photos.size > 1) {
-            val current = position.value.roundToInt().coerceIn(0, photos.size - 1) + 1
-            Text(
-                text = "$current / ${photos.size}",
-                color = ink.copy(alpha = 0.6f),
-                fontSize = 12.sp,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .zIndex(20_000f),
-            )
-        }
     }
 }
