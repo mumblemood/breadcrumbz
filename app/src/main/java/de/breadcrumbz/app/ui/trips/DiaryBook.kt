@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,14 +30,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,17 +51,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -79,18 +74,20 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import de.breadcrumbz.app.R
 import de.breadcrumbz.app.domain.model.Entry
@@ -100,9 +97,8 @@ import de.breadcrumbz.app.state.TripMapViewModel
 import de.breadcrumbz.app.ui.map.PlacePinIcon
 import de.breadcrumbz.app.ui.map.PolaroidFormat
 import de.breadcrumbz.app.ui.theme.BodyFont
-import de.breadcrumbz.app.ui.theme.HandFont
 import de.breadcrumbz.app.ui.theme.PaperAlertDialog
-import de.breadcrumbz.app.ui.theme.PolaroidWhite
+import de.breadcrumbz.app.ui.theme.TitleScriptFont
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -114,35 +110,165 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 // ---------------------------------------------------------------------------
-// Das Tagebuch: aufgeschlagenes Lederbuch mit linierter Seite. Die Seite folgt
-// beim Blättern dem Finger und biegt sich dabei um (Eselsohr-Faltung).
-// Feste Farben – unabhängig vom hellen oder dunklen Systemthema.
+// Das Tagebuch nach Markus' Vorlage. Alle Bildteile (Einband mit linker
+// umgeblätterter Seite und Seitenschnitt, leere Seite, Lesebändchen, Etikett,
+// Symbole) sind aus der Vorlage geschnitten (res/drawable-nodpi/diary_*.png,
+// erzeugt mit tools/diary-sprite/build_sprites.py). Alle Maße unten sind
+// Pixel der Vorlage (800 × 1265) und werden auf die Bildschirmbreite skaliert.
+// Höhe: oberer und unterer Teil bleiben unverzerrt, die Mitte dehnt sich.
 // ---------------------------------------------------------------------------
 
-private val bookPaper = Color(0xFFF6EEDB)
-private val bookPaperBack = Color(0xFFEDE2C8)
-private val bookLeftPage = Color(0xFFEDE3CC)
-private val bookPageEdge = Color(0xFFD9C9A8)
-private val bookRule = Color(0xFFDCCDB0)
-private val bookInk = Color(0xFF3A2A1E)
-private val bookBrown = Color(0xFF6E5642)
-private val bookLeather = Color(0xFF5B3F2C)
-private val bookLeatherDark = Color(0xFF3B281B)
-private val bookLeatherLight = Color(0xFF75543C)
-private val bookGreen = Color(0xFF2F5E49)
-private val bookGreenDark = Color(0xFF1F4433)
-private val bookGreenLight = Color(0xFF3F7560)
-private val bookThread = Color(0xFFCDBB98)
+private const val SRC_W = 800f
+private const val SRC_H = 1265f
+/** Ab hier bzw. bis hier dehnt sich das Buch in der Höhe (Vorlagen-Pixel). */
+private const val STRETCH_TOP = 300f
+private const val STRETCH_BOTTOM = 1000f
+/** Lage der rechten (blätternden) Seite in der Vorlage. */
+private const val PAGE_X0 = 82f
+private const val PAGE_Y0 = 27f
+private const val PAGE_X1 = 749f
+private const val PAGE_Y1 = 1209f
+private const val PAGE_H = PAGE_Y1 - PAGE_Y0
 
-/** Breite der linken Buchseite, die neben dem Falz hervorschaut. */
-private val LEFT_PAGE = 30.dp
-/** Rand zwischen Seite und Ledereinband rechts und unten. */
-private val PAGE_END = 18.dp
-private val PAGE_BOTTOM = 16.dp
-private val PAGE_TOP = 6.dp
+// Seiteninhalt, gemessen in der Vorlage, relativ zur Seite (oben links).
+private const val TEXT_X = 38f            // linker Textrand
+private const val TEXT_RIGHT = 623f       // Ende der Linien
+private const val LABEL_X = 26f
+private const val LABEL_Y = 13f
+private const val TITLE_BASELINE = 133f
+private const val TITLE_SIZE = 56f
+private const val META_CENTER = 175f
+private const val META_SIZE = 24f
+private const val FIRST_RULE = 189.5f     // Linie unter der Zeitzeile
+private const val BODY_BASELINE = 240f    // Grundlinie der ersten Textzeile
+private const val BODY_SIZE = 33f
+private const val RULE_STEP = 54.55f      // Linienabstand = Zeilenhöhe
+private const val RULE_BELOW_BASELINE = 4f
+private const val LAST_RULE_FROM_BOTTOM = 66.4f
+private const val PHOTOS_BOTTOM_FROM_BOTTOM = 94f
+private const val PHOTOS_HEIGHT = 330f
+private const val PHOTOS_WIDTH = 470f
+private const val ADD_X = 471f
+private const val ADD_TOP_FROM_BOTTOM = 109f
+private const val TRASH_X = 572f
+private const val TRASH_TOP_FROM_BOTTOM = 95f
+private const val RIBBON_X = 660f         // im Buch, nicht auf der Seite
+private const val RIBBON_Y = 4f
+
+private val bookPaperBack = Color(0xFFEDE1C9)
+private val bookPageEdge = Color(0xFFD9C9A8)
+private val bookRule = Color(0xFFE0D1B8)
+private val bookInk = Color(0xFF2E241C)
+private val bookMeta = Color(0xFF5E5246)
+private val polaroidPaper = Color(0xFFF8F5EE)
 
 private fun diaryDate(time: Long): String =
     SimpleDateFormat("dd.MM.yyyy · HH:mm", Locale.GERMANY).format(Date(time))
+
+/** Die Bildteile des Tagebuchs, einmal geladen. */
+private class DiarySprites(
+    val cover: ImageBitmap,
+    val page: ImageBitmap,
+    val ribbon: ImageBitmap,
+    val label: ImageBitmap,
+    val addPhoto: ImageBitmap,
+    val trash: ImageBitmap,
+)
+
+@Composable
+private fun rememberDiarySprites(): DiarySprites {
+    val cover = ImageBitmap.imageResource(R.drawable.diary_cover)
+    val page = ImageBitmap.imageResource(R.drawable.diary_page)
+    val ribbon = ImageBitmap.imageResource(R.drawable.diary_ribbon)
+    val label = ImageBitmap.imageResource(R.drawable.diary_label)
+    val addPhoto = ImageBitmap.imageResource(R.drawable.diary_add_photo)
+    val trash = ImageBitmap.imageResource(R.drawable.diary_trash)
+    return remember(cover, page, ribbon, label, addPhoto, trash) {
+        DiarySprites(cover, page, ribbon, label, addPhoto, trash)
+    }
+}
+
+/**
+ * Zeichnet ein Bild in voller Breite und dehnt nur den mittleren Streifen
+ * ([cutTop] … [cutBottom], in Bildpixeln) auf die gewünschte Höhe.
+ */
+private fun DrawScope.drawStretched(
+    image: ImageBitmap,
+    cutTop: Float,
+    cutBottom: Float,
+    width: Float = size.width,
+    height: Float = size.height,
+    origin: Offset = Offset.Zero,
+) {
+    val s = width / image.width
+    val w = width.roundToInt()
+    val x = origin.x.roundToInt()
+    val y0 = origin.y.roundToInt()
+    val topH = (cutTop * s).roundToInt()
+    val bottomH = ((image.height - cutBottom) * s).roundToInt()
+    val y2 = (origin.y + height).roundToInt() - bottomH
+    val parts = listOf(
+        Triple(0f, cutTop, y0 to y0 + topH),
+        Triple(cutTop, cutBottom, y0 + topH to y2),
+        Triple(cutBottom, image.height.toFloat(), y2 to y2 + bottomH),
+    )
+    parts.forEach { (from, to, dst) ->
+        val dstH = dst.second - dst.first
+        if (dstH <= 0) return@forEach
+        drawImage(
+            image = image,
+            srcOffset = IntOffset(0, from.roundToInt()),
+            srcSize = IntSize(image.width, (to - from).roundToInt()),
+            dstOffset = IntOffset(x, dst.first),
+            dstSize = IntSize(w, dstH),
+            filterQuality = FilterQuality.High,
+        )
+    }
+}
+
+/** Kleines Bildteil an Vorlagen-Position, auf Wunsch mit weichem Schatten. */
+private fun DrawScope.drawSprite(image: ImageBitmap, x: Float, y: Float, s: Float, shadow: Boolean) {
+    val size = IntSize((image.width * s).roundToInt(), (image.height * s).roundToInt())
+    if (shadow) {
+        drawImage(
+            image = image,
+            dstOffset = IntOffset((x * s + 1.5f * s).roundToInt(), (y * s + 3f * s).roundToInt()),
+            dstSize = size,
+            colorFilter = ColorFilter.tint(Color.Black.copy(alpha = 0.22f)),
+            filterQuality = FilterQuality.High,
+        )
+    }
+    drawImage(
+        image = image,
+        dstOffset = IntOffset((x * s).roundToInt(), (y * s).roundToInt()),
+        dstSize = size,
+        filterQuality = FilterQuality.High,
+    )
+}
+
+private fun DrawScope.drawBookCover(sprites: DiarySprites) {
+    drawStretched(sprites.cover, STRETCH_TOP, STRETCH_BOTTOM)
+}
+
+/** Grünes Lesebändchen oben rechts, liegt über der Seite. */
+private fun DrawScope.drawTopRibbon(sprites: DiarySprites) {
+    drawSprite(sprites.ribbon, RIBBON_X, RIBBON_Y, size.width / SRC_W, shadow = true)
+}
+
+/** Legt den Inhalt genau auf die rechte Seite des Buchs. */
+private fun Modifier.diaryPageArea(): Modifier = layout { measurable, constraints ->
+    val w = constraints.maxWidth
+    val h = constraints.maxHeight
+    val s = w / SRC_W
+    val left = (PAGE_X0 * s).roundToInt()
+    val top = (PAGE_Y0 * s).roundToInt()
+    val right = (PAGE_X1 * s).roundToInt()
+    val bottom = h - ((SRC_H - PAGE_Y1) * s).roundToInt()
+    val placeable = measurable.measure(
+        Constraints.fixed((right - left).coerceAtLeast(1), (bottom - top).coerceAtLeast(1)),
+    )
+    layout(w, h) { placeable.place(left, top) }
+}
 
 /** Richtung, in die gerade geblättert wird. */
 private enum class FlipMode { Forward, Backward }
@@ -169,10 +295,12 @@ internal fun DiaryBook(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val sprites = rememberDiarySprites()
     val index = orderedEntries.indexOfFirst { it.id == entryId }
     val entry = orderedEntries.getOrNull(index)
     val next = if (index >= 0) orderedEntries.getOrNull(index + 1) else null
     val previous = if (index > 0) orderedEntries[index - 1] else null
+
 
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -214,10 +342,10 @@ internal fun DiaryBook(
 
     Box(
         modifier = modifier
-            .drawBehind { drawBookCover() }
+            .drawBehind { drawBookCover(sprites) }
             .drawWithContent {
                 drawContent()
-                drawTopRibbon()
+                drawTopRibbon(sprites)
             }
             // Tippen aufs Buch schließt es nicht (nur daneben).
             .pointerInput(Unit) { detectTapGestures { } }
@@ -227,8 +355,10 @@ internal fun DiaryBook(
                 var mode: FlipMode? = null
                 // Ohne Nachbarseite nur ein kleines Anheben, das zurückfedert.
                 var hasTarget = false
-                val pageWidth = { (size.width - (LEFT_PAGE + PAGE_END).toPx()).coerceAtLeast(1f) }
-                val pageHeight = { (size.height - (PAGE_TOP + PAGE_BOTTOM).toPx()).coerceAtLeast(1f) }
+                val pageWidth = { (PAGE_X1 - PAGE_X0) * size.width / SRC_W }
+                val pageHeight = {
+                    (size.height - (PAGE_Y0 + SRC_H - PAGE_Y1) * size.width / SRC_W).coerceAtLeast(1f)
+                }
                 // So weit wandert der Finger für eine ganze Seite.
                 val swipe = { pageWidth() * 1.25f }
 
@@ -296,7 +426,7 @@ internal fun DiaryBook(
                         }
                         flip = Flip(currentId, mode!!)
                     }
-                    val y = change.position.y - PAGE_TOP.toPx()
+                    val y = change.position.y - PAGE_Y0 * size.width / SRC_W
                     tilt = ((y / pageHeight()) * 2f - 1f).coerceIn(-1f, 1f)
                     val raw = when (mode!!) {
                         FlipMode.Forward -> -drag / swipe()
@@ -310,7 +440,7 @@ internal fun DiaryBook(
                     }
                 }
             }
-            .padding(start = LEFT_PAGE, end = PAGE_END, bottom = PAGE_BOTTOM, top = PAGE_TOP),
+            .diaryPageArea(),
     ) {
         // Untere Seite zuerst, die blätternde darüber. Mit key wandert die
         // Seite samt Zustand zwischen „unten“ und „oben“, ohne neu zu entstehen.
@@ -325,6 +455,7 @@ internal fun DiaryBook(
                     stops = stops,
                     photos = photos,
                     photoBitmap = photoBitmap,
+                    sprites = sprites,
                     viewModel = viewModel,
                     readOnly = readOnly,
                     interactive = isOver && activeFlip == null,
@@ -343,163 +474,6 @@ internal fun DiaryBook(
                 )
             }
         }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Einband, linke Seite, Seitenschnitt und Lesebändchen
-// ---------------------------------------------------------------------------
-
-private fun DrawScope.drawBookCover() {
-    val left = LEFT_PAGE.toPx()
-    val pageRight = size.width - PAGE_END.toPx()
-    val pageTop = PAGE_TOP.toPx()
-    val pageBottom = size.height - PAGE_BOTTOM.toPx()
-
-    // Unteres Ende des Lesebändchens schaut unten aus dem Buch heraus.
-    drawRibbon(
-        x = left + 64.dp.toPx(),
-        top = pageBottom - 10.dp.toPx(),
-        bottom = size.height + 16.dp.toPx(),
-    )
-
-    // Ledereinband: reicht links über den Bildschirmrand hinaus.
-    val coverTopLeft = Offset(-12.dp.toPx(), 0f)
-    val coverSize = Size(size.width - 4.dp.toPx() + 12.dp.toPx(), size.height - 2.dp.toPx())
-    val corner = CornerRadius(11.dp.toPx())
-    drawRoundRect(
-        color = Color.Black.copy(alpha = 0.28f),
-        topLeft = coverTopLeft + Offset(0f, 3.dp.toPx()),
-        size = coverSize,
-        cornerRadius = corner,
-    )
-    drawRoundRect(
-        brush = Brush.linearGradient(
-            colors = listOf(bookLeatherLight, bookLeather, bookLeatherDark),
-            start = Offset(0f, 0f),
-            end = Offset(size.width, size.height),
-        ),
-        topLeft = coverTopLeft,
-        size = coverSize,
-        cornerRadius = corner,
-    )
-    // Feine Ziernaht rundum im Leder.
-    val seamInset = 5.dp.toPx()
-    drawRoundRect(
-        color = Color(0xFFB79A78).copy(alpha = 0.45f),
-        topLeft = coverTopLeft + Offset(seamInset, seamInset),
-        size = Size(coverSize.width - 2 * seamInset, coverSize.height - 2 * seamInset),
-        cornerRadius = CornerRadius(8.dp.toPx()),
-        style = Stroke(
-            width = 1.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 3.dp.toPx())),
-        ),
-    )
-
-    // Seitenschnitt rechts und unten: drei Blätter unter der Seite.
-    for (layer in 3 downTo 1) {
-        val dx = layer * 2.6.dp.toPx()
-        val dy = layer * 2.2.dp.toPx()
-        val topLeft = Offset(left, pageTop + layer * 0.8.dp.toPx())
-        val pageSize = Size(pageRight - left + dx, pageBottom - pageTop + dy - layer * 0.8.dp.toPx())
-        drawRoundRect(
-            color = if (layer % 2 == 0) bookLeftPage else bookPageEdge,
-            topLeft = topLeft,
-            size = pageSize,
-            cornerRadius = CornerRadius(7.dp.toPx()),
-        )
-        drawRoundRect(
-            color = bookInk.copy(alpha = 0.16f),
-            topLeft = topLeft,
-            size = pageSize,
-            cornerRadius = CornerRadius(7.dp.toPx()),
-            style = Stroke(width = 0.8.dp.toPx()),
-        )
-    }
-
-    // Linke Seite: schmaler Streifen, zum Falz hin dunkler.
-    val leftStart = 6.dp.toPx()
-    drawRect(
-        brush = Brush.horizontalGradient(
-            colors = listOf(bookLeftPage, bookLeftPage, Color(0xFFD8C8A8)),
-            startX = leftStart,
-            endX = left,
-        ),
-        topLeft = Offset(leftStart, pageTop),
-        size = Size(left - leftStart, pageBottom - pageTop),
-    )
-    // Blattkanten der linken Seite.
-    for (i in 0..2) {
-        val x = leftStart + i * 1.6.dp.toPx()
-        drawLine(
-            color = bookInk.copy(alpha = 0.10f),
-            start = Offset(x, pageTop),
-            end = Offset(x, pageBottom),
-            strokeWidth = 0.8.dp.toPx(),
-        )
-    }
-    // Fadenheftung im Falz.
-    val threadX = left - 4.dp.toPx()
-    var y = pageTop + 22.dp.toPx()
-    while (y < pageBottom - 22.dp.toPx()) {
-        drawLine(
-            color = bookThread,
-            start = Offset(threadX, y),
-            end = Offset(threadX, y + 11.dp.toPx()),
-            strokeWidth = 1.6.dp.toPx(),
-            cap = StrokeCap.Round,
-        )
-        drawCircle(
-            color = bookInk.copy(alpha = 0.18f),
-            radius = 1.2.dp.toPx(),
-            center = Offset(threadX, y - 1.5.dp.toPx()),
-        )
-        y += 48.dp.toPx()
-    }
-}
-
-/** Grünes Lesebändchen oben rechts, liegt über der Seite. */
-private fun DrawScope.drawTopRibbon() {
-    val pageRight = size.width - PAGE_END.toPx()
-    drawRibbon(
-        x = pageRight - 46.dp.toPx(),
-        top = -6.dp.toPx(),
-        bottom = PAGE_TOP.toPx() + 78.dp.toPx(),
-    )
-}
-
-/** Stoffband mit Schwalbenschwanz-Ende und feiner Naht. */
-private fun DrawScope.drawRibbon(x: Float, top: Float, bottom: Float) {
-    val width = 15.dp.toPx()
-    val notch = 6.dp.toPx()
-    val path = Path().apply {
-        moveTo(x, top)
-        lineTo(x + width, top)
-        lineTo(x + width, bottom)
-        lineTo(x + width / 2f, bottom - notch)
-        lineTo(x, bottom)
-        close()
-    }
-    translate(left = 1.5.dp.toPx(), top = 2.dp.toPx()) {
-        drawPath(path, Color.Black.copy(alpha = 0.22f))
-    }
-    drawPath(
-        path,
-        Brush.horizontalGradient(
-            colors = listOf(bookGreenDark, bookGreenLight, bookGreen, bookGreenDark),
-            startX = x,
-            endX = x + width,
-        ),
-    )
-    val stitch = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))
-    listOf(x + 2.5.dp.toPx(), x + width - 2.5.dp.toPx()).forEach { sx ->
-        drawLine(
-            color = Color.White.copy(alpha = 0.35f),
-            start = Offset(sx, top),
-            end = Offset(sx, bottom - notch - 2.dp.toPx()),
-            strokeWidth = 0.8.dp.toPx(),
-            pathEffect = stitch,
-        )
     }
 }
 
@@ -648,9 +622,9 @@ private fun Modifier.pageCurl(progress: () -> Float, tilt: () -> Float): Modifie
 // ---------------------------------------------------------------------------
 
 /**
- * Eine Seite mit Etikett, Titel in Handschrift, Zeit und Ort, liniertem Text,
- * Fotostapel mit Büroklammer und den beiden Tasten unten rechts.
- * [entry] = null zeichnet ein leeres Blatt (hinter der letzten Seite).
+ * Eine Seite: Papier aus der Vorlage, Etikett, Titel in Handschrift, Zeit und
+ * Ort, liniertes Textfeld, Fotostapel mit Büroklammer und die beiden Symbole.
+ * [entry] = null zeichnet ein leeres, liniertes Blatt (hinter der letzten Seite).
  */
 @Composable
 private fun DiaryPage(
@@ -658,6 +632,7 @@ private fun DiaryPage(
     stops: List<Stop>,
     photos: List<Photo>,
     photoBitmap: (String) -> ImageBitmap?,
+    sprites: DiarySprites,
     viewModel: TripMapViewModel,
     readOnly: Boolean,
     interactive: Boolean,
@@ -666,105 +641,79 @@ private fun DiaryPage(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val density = LocalDensity.current
-    val bodyStyle = TextStyle(
-        color = bookInk,
-        fontFamily = BodyFont,
-        fontSize = 18.sp,
-        lineHeight = 29.sp,
-    )
     val bodyScroll = rememberScrollState()
-    var pageCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    var bodyTop by remember { mutableFloatStateOf(-1f) }
-    val lineHeightPx = with(density) { bodyStyle.lineHeight.toPx() }
-
-    Box(
-        modifier = modifier
-            .onGloballyPositioned { pageCoords = it }
-            .background(bookPaper, RoundedCornerShape(topEnd = 7.dp, bottomEnd = 7.dp))
-            .drawBehind { drawRuledPaper(bodyTop, lineHeightPx, bodyScroll) },
+    BoxWithConstraints(
+        modifier = modifier.drawBehind {
+            val s = size.width / sprites.page.width
+            drawStretched(sprites.page, STRETCH_TOP - PAGE_Y0, STRETCH_BOTTOM - PAGE_Y0)
+            drawRules(s, bodyScroll)
+            if (entry != null) drawSprite(sprites.label, LABEL_X, LABEL_Y, s, shadow = true)
+        },
     ) {
-        if (entry != null) CompositionLocalProvider(LocalContentColor provides bookInk) {
-            DiaryPageContent(
-                entry = entry,
-                stops = stops,
-                photos = photos,
-                photoBitmap = photoBitmap,
-                viewModel = viewModel,
-                readOnly = readOnly,
-                interactive = interactive,
-                bodyStyle = bodyStyle,
-                bodyScroll = bodyScroll,
-                onBodyPlaced = { coords ->
-                    val page = pageCoords
-                    if (page != null && page.isAttached && coords.isAttached) {
-                        bodyTop = page.localPositionOf(coords, Offset.Zero).y
-                    }
-                },
-                onOpenElement = onOpenElement,
-                onAddPhotos = onAddPhotos,
-                onClose = onClose,
-            )
+        if (entry != null) {
+            CompositionLocalProvider(LocalContentColor provides bookInk) {
+                DiaryPageContent(
+                    entry = entry,
+                    s = constraints.maxWidth / sprites.page.width.toFloat(),
+                    pageHeight = constraints.maxHeight.toFloat(),
+                    stops = stops,
+                    photos = photos,
+                    photoBitmap = photoBitmap,
+                    sprites = sprites,
+                    viewModel = viewModel,
+                    readOnly = readOnly,
+                    interactive = interactive,
+                    bodyScroll = bodyScroll,
+                    onOpenElement = onOpenElement,
+                    onAddPhotos = onAddPhotos,
+                    onClose = onClose,
+                )
+            }
         }
     }
 }
 
-/** Liniertes Papier: Schatten am Falz und Linien genau unter den Textzeilen. */
-private fun DrawScope.drawRuledPaper(bodyTop: Float, lineHeight: Float, scroll: ScrollState) {
-    // Schatten im Falz.
-    drawRect(
-        brush = Brush.horizontalGradient(
-            colors = listOf(bookInk.copy(alpha = 0.24f), bookInk.copy(alpha = 0.06f), Color.Transparent),
-            startX = 0f,
-            endX = 26.dp.toPx(),
-        ),
-        size = Size(26.dp.toPx(), size.height),
-    )
-    // Linien: bis knapp unter den Titel, dann bis zum unteren Rand.
-    val firstText = if (bodyTop > 0f) bodyTop else 96.dp.toPx()
-    val baseline = lineHeight * 0.82f
-    val upper = firstText - lineHeight * 0.25f
-    val shift = scroll.value % lineHeight
-    var y = firstText + baseline - lineHeight - shift
-    while (y < upper) y += lineHeight
-    val startX = 18.dp.toPx()
-    val endX = size.width - 16.dp.toPx()
-    while (y < size.height - 14.dp.toPx()) {
-        drawLine(
-            color = bookRule,
-            start = Offset(startX, y),
-            end = Offset(endX, y),
-            strokeWidth = 1.dp.toPx(),
-        )
-        y += lineHeight
+/** Linien wie in der Vorlage: eine unter der Zeitzeile, dann unter jeder Textzeile. */
+private fun DrawScope.drawRules(s: Float, scroll: ScrollState) {
+    val stroke = (2f * s).coerceAtLeast(1f)
+    val startX = TEXT_X * s
+    val endX = TEXT_RIGHT * s
+    fun rule(y: Float) = drawLine(bookRule, Offset(startX, y), Offset(endX, y), stroke)
+    val first = FIRST_RULE * s
+    rule(first)
+    val step = RULE_STEP * s
+    val last = size.height - LAST_RULE_FROM_BOTTOM * s + 1f
+    var y = (BODY_BASELINE + RULE_BELOW_BASELINE) * s - scroll.value
+    while (y < first + step * 0.5f) y += step
+    while (y <= last) {
+        rule(y)
+        y += step
     }
-    // Zarte Papierkante.
-    drawRoundRect(
-        color = bookInk.copy(alpha = 0.14f),
-        size = size,
-        cornerRadius = CornerRadius(7.dp.toPx()),
-        style = Stroke(width = 0.8.dp.toPx()),
-    )
 }
 
 @Composable
 private fun DiaryPageContent(
     entry: Entry,
+    s: Float,
+    pageHeight: Float,
     stops: List<Stop>,
     photos: List<Photo>,
     photoBitmap: (String) -> ImageBitmap?,
+    sprites: DiarySprites,
     viewModel: TripMapViewModel,
     readOnly: Boolean,
     interactive: Boolean,
-    bodyStyle: TextStyle,
     bodyScroll: ScrollState,
-    onBodyPlaced: (LayoutCoordinates) -> Unit,
     onOpenElement: (String) -> Unit,
     onAddPhotos: (String) -> Unit,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    fun dp(px: Float): Dp = with(density) { px.toDp() }
+    fun at(x: Float, y: Float) = Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }
     val editable = interactive && !readOnly
+
     var titleDraft by remember(entry.id) { mutableStateOf(entry.title) }
     var bodyDraft by remember(entry.id) { mutableStateOf(entry.body) }
     // Beim Schließen oder Weiterblättern wird der Text sofort gespeichert.
@@ -773,23 +722,34 @@ private fun DiaryPageContent(
     }
     var placePickerOpen by remember(entry.id) { mutableStateOf(false) }
     val stopTitle = entry.stopId?.let { target -> stops.firstOrNull { it.id == target }?.title }
-    val timeIsAuto = entry.timeFromPhoto && entry.entryAt != null
-    val placeIsAuto = entry.placeFromPhoto && entry.stopId != null
-    val titleStyle = TextStyle(
-        color = bookInk,
-        fontFamily = HandFont,
-        fontWeight = FontWeight.Medium,
-        fontSize = 34.sp,
-        lineHeight = 38.sp,
-    )
-    val metaStyle = TextStyle(
-        fontFamily = BodyFont,
-        fontSize = 13.sp,
-        lineHeight = 16.sp,
-        fontStyle = FontStyle.Italic,
-    )
-    val metaInk = bookInk.copy(alpha = 0.72f)
-    val faintInk = bookInk.copy(alpha = 0.42f)
+    val faintInk = bookInk.copy(alpha = 0.40f)
+
+    // Schriftgrößen aus der Vorlage, auf die Seitenbreite umgerechnet.
+    val titleStyle = with(density) {
+        TextStyle(
+            color = bookInk,
+            fontFamily = TitleScriptFont,
+            fontSize = (TITLE_SIZE * s).toSp(),
+        )
+    }
+    val bodyStyle = with(density) {
+        TextStyle(
+            color = bookInk,
+            fontFamily = BodyFont,
+            fontSize = (BODY_SIZE * s).toSp(),
+            lineHeight = (RULE_STEP * s).toSp(),
+        )
+    }
+    val metaStyle = with(density) {
+        TextStyle(
+            color = bookMeta,
+            fontFamily = BodyFont,
+            fontStyle = FontStyle.Italic,
+            fontSize = (META_SIZE * s).toSp(),
+        )
+    }
+    // Abstand Feldoberkante → erste Grundlinie; nach dem ersten Messen exakt.
+    var bodyFirstBaseline by remember { mutableFloatStateOf(38.1f * s) }
 
     fun pickDateTime() {
         val start = Calendar.getInstance().apply {
@@ -823,14 +783,15 @@ private fun DiaryPageContent(
         ).show()
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(start = 22.dp, end = 18.dp, top = 14.dp, bottom = 8.dp),
-    ) {
-        DiaryLabel()
-        Spacer(Modifier.height(8.dp))
-        // Rechts bleibt Platz für das Lesebändchen.
+    val entryPhotos = photos.filter { it.entryId == entry.id }
+    val photosTop = pageHeight - (PHOTOS_BOTTOM_FROM_BOTTOM + PHOTOS_HEIGHT) * s
+    val iconsTop = pageHeight - ADD_TOP_FROM_BOTTOM * s
+    val bodyTop = BODY_BASELINE * s - bodyFirstBaseline
+    val bodyBottom = if (entryPhotos.isNotEmpty()) photosTop else iconsTop - 6f * s
+
+    Box(Modifier.fillMaxSize()) {
+        // Titel in Handschrift; rechts bleibt das Lesebändchen frei.
+        val titleAscent = 0.894f * TITLE_SIZE * s
         BasicTextField(
             value = titleDraft,
             onValueChange = {
@@ -841,18 +802,19 @@ private fun DiaryPageContent(
             enabled = interactive,
             singleLine = true,
             textStyle = titleStyle,
-            modifier = Modifier.fillMaxWidth().padding(end = 44.dp),
+            modifier = at(TEXT_X * s, TITLE_BASELINE * s - titleAscent)
+                .width(dp((555f - TEXT_X) * s)),
             decorationBox = { inner ->
-                if (titleDraft.isEmpty()) {
-                    Text("Titel", style = titleStyle.copy(color = faintInk))
-                }
+                if (titleDraft.isEmpty()) Text("Titel", style = titleStyle.copy(color = faintInk))
                 inner()
             },
         )
-        Spacer(Modifier.height(2.dp))
-        // Uhrzeit und Ort in einer Zeile, klein und kursiv.
+
+        // Zeit (Uhr) und Ort (Pin), klein und kursiv.
+        val metaHeight = META_SIZE * 1.6f * s
         Row(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = at(TEXT_X * s, META_CENTER * s - metaHeight / 2f).height(dp(metaHeight)),
+            horizontalArrangement = Arrangement.spacedBy(dp(26f * s)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -862,36 +824,33 @@ private fun DiaryPageContent(
                 Icon(
                     painter = painterResource(R.drawable.ic_clock),
                     contentDescription = "Uhrzeit",
-                    tint = metaInk,
-                    modifier = Modifier.size(15.dp),
+                    tint = bookMeta,
+                    modifier = Modifier.size(dp(22f * s)),
                 )
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(dp(8f * s)))
                 Text(
                     text = entry.entryAt?.let { diaryDate(it) } ?: "...",
-                    color = if (entry.entryAt == null) faintInk else metaInk,
-                    style = metaStyle.copy(
-                        fontStyle = if (entry.entryAt == null || timeIsAuto) FontStyle.Italic else FontStyle.Normal,
-                    ),
+                    style = metaStyle,
+                    color = if (entry.entryAt == null) faintInk else bookMeta,
                 )
             }
             Row(
                 modifier = Modifier.clickable(enabled = editable) { placePickerOpen = true },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PlacePinIcon(tint = metaInk, size = 15.dp)
-                Spacer(Modifier.width(4.dp))
+                PlacePinIcon(tint = bookMeta, size = dp(22f * s))
+                Spacer(Modifier.width(dp(6f * s)))
                 Text(
                     text = stopTitle ?: "...",
+                    style = metaStyle,
+                    color = if (stopTitle == null) faintInk else bookMeta,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = if (stopTitle == null) faintInk else metaInk,
-                    style = metaStyle.copy(
-                        fontStyle = if (stopTitle == null || placeIsAuto) FontStyle.Italic else FontStyle.Normal,
-                    ),
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
+
+        // Der Text liegt genau auf den Linien (Zeilenhöhe = Linienabstand).
         BasicTextField(
             value = bodyDraft,
             onValueChange = {
@@ -901,10 +860,12 @@ private fun DiaryPageContent(
             readOnly = !editable,
             enabled = interactive,
             textStyle = bodyStyle,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .onGloballyPositioned(onBodyPlaced)
+            onTextLayout = { layout ->
+                if (layout.lineCount > 0) bodyFirstBaseline = layout.firstBaseline
+            },
+            modifier = at(TEXT_X * s, bodyTop)
+                .width(dp((TEXT_RIGHT - TEXT_X) * s))
+                .height(dp((bodyBottom - bodyTop).coerceAtLeast(RULE_STEP * s)))
                 .verticalScroll(bodyScroll),
             decorationBox = { inner ->
                 if (bodyDraft.isEmpty()) {
@@ -917,49 +878,52 @@ private fun DiaryPageContent(
             },
         )
 
-        // Fotos des Eintrags als Stapel mit Büroklammer – ohne Zähler.
-        val entryPhotos = photos.filter { it.entryId == entry.id }
+        // Fotos des Eintrags als Polaroid-Stapel mit Büroklammer – ohne Zähler.
         if (entryPhotos.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            DiaryPhotoStack(
-                photos = entryPhotos,
-                photoBitmap = photoBitmap,
-                interactive = interactive,
-                onOpen = { id -> onOpenElement("photo-$id") },
-            )
+            Box(
+                modifier = at(TEXT_X * s, photosTop)
+                    .width(dp((TEXT_RIGHT - TEXT_X) * s))
+                    .height(dp(PHOTOS_HEIGHT * s)),
+            ) {
+                DiaryPhotoStack(
+                    photos = entryPhotos,
+                    photoBitmap = photoBitmap,
+                    s = s,
+                    interactive = interactive,
+                    onOpen = { id -> onOpenElement("photo-$id") },
+                )
+            }
         }
 
         if (!readOnly) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
+            // Symbole aus der Vorlage; die Tippfläche ist etwas größer als das Bild.
+            val pad = 12f * s
+            Box(
+                modifier = at(ADD_X * s - pad, iconsTop - pad)
+                    .clickable(enabled = interactive) { onAddPhotos(entry.id) }
+                    .padding(dp(pad)),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clickable(enabled = interactive) { onAddPhotos(entry.id) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AddPhotoGlyph()
-                }
-                Spacer(Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clickable(enabled = interactive) {
-                            viewModel.deleteEntry(entry.id)
-                            onClose()
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Outlined.Delete,
-                        contentDescription = "Eintrag löschen",
-                        tint = bookBrown,
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
+                Image(
+                    bitmap = sprites.addPhoto,
+                    contentDescription = "Fotos hinzufügen",
+                    filterQuality = FilterQuality.High,
+                    modifier = Modifier.size(dp(sprites.addPhoto.width * s), dp(sprites.addPhoto.height * s)),
+                )
+            }
+            Box(
+                modifier = at(TRASH_X * s - pad, pageHeight - TRASH_TOP_FROM_BOTTOM * s - pad)
+                    .clickable(enabled = interactive) {
+                        viewModel.deleteEntry(entry.id)
+                        onClose()
+                    }
+                    .padding(dp(pad)),
+            ) {
+                Image(
+                    bitmap = sprites.trash,
+                    contentDescription = "Eintrag löschen",
+                    filterQuality = FilterQuality.High,
+                    modifier = Modifier.size(dp(sprites.trash.width * s), dp(sprites.trash.height * s)),
+                )
             }
         }
     }
@@ -994,105 +958,10 @@ private fun DiaryPageContent(
     }
 }
 
-/** Grünes Stoffetikett „TAGEBUCH“ mit Naht und eingekerbtem Ende. */
-@Composable
-private fun DiaryLabel() {
-    Box(
-        modifier = Modifier
-            .drawBehind {
-                val notch = 7.dp.toPx()
-                val shape = Path().apply {
-                    moveTo(0f, 0f)
-                    lineTo(size.width, 0f)
-                    lineTo(size.width - notch, size.height / 2f)
-                    lineTo(size.width, size.height)
-                    lineTo(0f, size.height)
-                    close()
-                }
-                translate(left = 1.dp.toPx(), top = 1.5.dp.toPx()) {
-                    drawPath(shape, Color.Black.copy(alpha = 0.20f))
-                }
-                drawPath(
-                    shape,
-                    Brush.verticalGradient(listOf(bookGreenLight, bookGreen, bookGreenDark)),
-                )
-                val inset = 2.5.dp.toPx()
-                val seam = Path().apply {
-                    moveTo(inset, inset)
-                    lineTo(size.width - inset * 1.4f, inset)
-                    lineTo(size.width - notch - inset * 0.6f, size.height / 2f)
-                    lineTo(size.width - inset * 1.4f, size.height - inset)
-                    lineTo(inset, size.height - inset)
-                    close()
-                }
-                drawPath(
-                    seam,
-                    Color(0xFFF2E8D2).copy(alpha = 0.6f),
-                    style = Stroke(
-                        width = 0.8.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.5.dp.toPx(), 2.dp.toPx())),
-                    ),
-                )
-            }
-            .padding(start = 10.dp, end = 18.dp, top = 5.dp, bottom = 5.dp),
-    ) {
-        Text(
-            text = "TAGEBUCH",
-            color = Color(0xFFF2E8D2),
-            style = TextStyle(
-                fontFamily = BodyFont,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 12.sp,
-                letterSpacing = 1.4.sp,
-            ),
-        )
-    }
-}
-
-/** Bildsymbol mit rundem Plus – „Foto hinzufügen“. */
-@Composable
-private fun AddPhotoGlyph() {
-    Canvas(modifier = Modifier.size(34.dp)) {
-        val u = size.width / 34f
-        val frameRect = Rect(3f * u, 9f * u, 25f * u, 30f * u)
-        // Leicht gedrehtes Foto wie im Vorbild.
-        withTransform({ rotate(-6f, frameRect.center) }) {
-            drawRoundRect(
-                color = bookPaper,
-                topLeft = frameRect.topLeft,
-                size = frameRect.size,
-                cornerRadius = CornerRadius(2.5f * u),
-            )
-            drawRoundRect(
-                color = bookBrown,
-                topLeft = frameRect.topLeft,
-                size = frameRect.size,
-                cornerRadius = CornerRadius(2.5f * u),
-                style = Stroke(width = 2f * u),
-            )
-            val hills = Path().apply {
-                moveTo(5.5f * u, 27.5f * u)
-                lineTo(11f * u, 19f * u)
-                lineTo(15f * u, 24f * u)
-                lineTo(18f * u, 21f * u)
-                lineTo(22.5f * u, 27.5f * u)
-                close()
-            }
-            drawPath(hills, bookBrown)
-            drawCircle(bookBrown, radius = 2f * u, center = Offset(19f * u, 14.5f * u))
-        }
-        drawCircle(bookBrown, radius = 7.5f * u, center = Offset(25f * u, 8.5f * u))
-        drawCircle(bookPaper, radius = 7.5f * u, center = Offset(25f * u, 8.5f * u), style = Stroke(1.2f * u))
-        val plus = 3.8f * u
-        drawLine(bookPaper, Offset(25f * u - plus, 8.5f * u), Offset(25f * u + plus, 8.5f * u), 2f * u, StrokeCap.Round)
-        drawLine(bookPaper, Offset(25f * u, 8.5f * u - plus), Offset(25f * u, 8.5f * u + plus), 2f * u, StrokeCap.Round)
-    }
-}
-
 /** Silberne Büroklammer, die oben über den Fotorand greift. */
 @Composable
 private fun Paperclip(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.size(width = 13.dp, height = 40.dp)) {
+    Canvas(modifier = modifier) {
         val u = size.width / 13f
         val clip = Path().apply {
             moveTo(4.6f * u, 27f * u)
@@ -1124,6 +993,7 @@ private fun Paperclip(modifier: Modifier = Modifier) {
 private fun DiaryPhotoStack(
     photos: List<Photo>,
     photoBitmap: (String) -> ImageBitmap?,
+    s: Float,
     interactive: Boolean,
     onOpen: (String) -> Unit,
 ) {
@@ -1133,11 +1003,15 @@ private fun DiaryPhotoStack(
     // 0 = alle links; 1 = das erste liegt rechts; Zwischenwerte = mitten in der Bewegung.
     val position = remember(ids) { Animatable(0f) }
     val last = (photos.size - 1).coerceAtLeast(0).toFloat()
-    val photoHeight = 168.dp
+    fun dp(px: Float): Dp = with(density) { px.toDp() }
+    // Maße der Polaroids aus der Vorlage.
+    val photoHeight = dp(260f * s)
+    val side = dp(15f * s)
+    val thick = dp(35f * s)
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(214.dp)
+            .height(dp(PHOTOS_HEIGHT * s))
             .then(
                 if (interactive && photos.size > 1) {
                     Modifier.pointerInput(ids) {
@@ -1169,7 +1043,7 @@ private fun DiaryPhotoStack(
             ),
     ) {
         val areaWidth = maxWidth
-        val maxPhotoWidth = areaWidth * 0.74f
+        val maxPhotoWidth = dp((PHOTOS_WIDTH - 30f) * s)
         val pileShift = with(density) { (areaWidth * 0.62f).toPx() }
         photos.forEachIndexed { index, photo ->
             val bitmap = photoBitmap(photo.id)
@@ -1185,6 +1059,29 @@ private fun DiaryPhotoStack(
             val lift = sin(PI.toFloat() * progress)
             // Die Klammer sitzt auf dem vorderen Foto und wandert weich weiter.
             val clipAlpha = (1f - abs(position.value - index)).coerceIn(0f, 1f)
+            if (photos.size == 1) {
+                // Wie in der Vorlage: ein zweites, leeres Polaroid schaut darunter hervor.
+                Box(
+                    modifier = Modifier
+                        .zIndex(-1f)
+                        .padding(top = dp(18f * s))
+                        .graphicsLayer {
+                            translationX = 6f * s
+                            translationY = 5f * s
+                            rotationZ = restTilt + 1.6f
+                            shadowElevation = 2f * this.density
+                        }
+                        .background(polaroidPaper)
+                        .border(0.8.dp, bookPageEdge)
+                        .padding(
+                            start = side,
+                            end = if (sideways) thick else side,
+                            top = side,
+                            bottom = if (sideways) side else thick,
+                        )
+                        .size(width = imageWidth, height = imageHeight),
+                )
+            }
             Box(
                 modifier = Modifier
                     .zIndex(
@@ -1194,7 +1091,7 @@ private fun DiaryPhotoStack(
                             else -> 5_000f - index
                         },
                     )
-                    .padding(top = 12.dp, start = (index.coerceAtMost(3) * 4).dp)
+                    .padding(top = dp(18f * s), start = dp(index.coerceAtMost(3) * 6f * s))
                     .graphicsLayer {
                         translationX = pileShift * progress
                         translationY = -10.dp.toPx() * lift
@@ -1204,17 +1101,17 @@ private fun DiaryPhotoStack(
                         scaleY = scale
                         shadowElevation = (3f + 10f * lift) * this.density
                     }
-                    .background(PolaroidWhite)
+                    .background(polaroidPaper)
                     .border(0.8.dp, bookPageEdge)
                     .clickable(enabled = interactive) { onOpen(photo.id) },
             ) {
                 Box(
                     modifier = Modifier
                         .padding(
-                            start = 8.dp,
-                            end = if (sideways) 26.dp else 8.dp,
-                            top = 8.dp,
-                            bottom = if (sideways) 8.dp else 26.dp,
+                            start = side,
+                            end = if (sideways) thick else side,
+                            top = side,
+                            bottom = if (sideways) side else thick,
                         )
                         .size(width = imageWidth, height = imageHeight)
                         .background(bookPageEdge),
@@ -1231,8 +1128,9 @@ private fun DiaryPhotoStack(
                 if (clipAlpha > 0.01f) {
                     Paperclip(
                         modifier = Modifier
+                            .size(dp(26f * s), dp(80f * s))
                             .align(Alignment.TopEnd)
-                            .offset(x = (-18).dp, y = (-14).dp)
+                            .offset(x = dp(-22f * s), y = dp(-18f * s))
                             .graphicsLayer { alpha = clipAlpha },
                     )
                 }

@@ -25,6 +25,12 @@ val HandFont = FontFamily(
     ),
 )
 
+/**
+ * Verbundene Schreibschrift für Tagebuch-Titel wie in Markus' Vorlage
+ * (Montez, Apache License 2.0).
+ */
+val TitleScriptFont = FontFamily(Font(R.font.montez, weight = FontWeight.Normal))
+
 /** Gut lesbare Schrift für alles Kleine (Nunito, SIL Open Font License). */
 @OptIn(ExperimentalTextApi::class)
 val BodyFont = FontFamily(
