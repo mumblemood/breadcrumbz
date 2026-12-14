@@ -3,6 +3,8 @@ name: Breadcrumbz bauen
 on:
   push:
     branches: [ main ]
+    # Änderungen nur an der Web-Ansicht bauen keine neue APK.
+    paths-ignore: [ 'web/**', '.github/workflows/pages.yml' ]
   workflow_dispatch:
 
 permissions:

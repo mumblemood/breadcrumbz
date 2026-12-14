@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Breadcrumbz – Reise ansehen</title>
+<meta name="description" content="Breadcrumbz-Reisen (Backup oder verschickte Reise) direkt im Browser ansehen. Die Datei bleibt auf deinem Gerät.">
+<meta name="theme-color" content="#3B2B20">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/caveat.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Start: Datei wählen -->
+<main id="start" class="screen">
+  <div class="start-card">
+    <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><path d="M10 50 C20 30 30 46 38 30 S52 18 54 12" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round"/><path d="M10 50 C20 30 30 46 38 30 S52 18 54 12" fill="none" stroke="#3B2B20" stroke-width="3.2" stroke-dasharray="6 5" stroke-linecap="round"/><path d="M54 12 v-0" /><circle cx="54" cy="10" r="6" fill="#9E3B2E" stroke="#3B2B20" stroke-width="1.5"/><path d="M54 16 v10" stroke="#3B2B20" stroke-width="2"/></svg>
+    <h1>Breadcrumbz</h1>
+    <p class="lead">Schau dir eine Reise direkt im Browser an: dein Backup oder eine Reise, die dir jemand geschickt hat.</p>
+    <label id="drop" class="drop" for="file">
+      <input id="file" type="file" accept=".zip,.breadcrumbz,application/zip,application/octet-stream">
+      <span class="btn primary">Reise öffnen</span>
+      <span class="hint">oder Datei hierher ziehen</span>
+    </label>
+    <div id="progress" class="progress" hidden><div class="bar"><div id="progress-fill"></div></div><span id="progress-text">Lese Datei …</span></div>
+    <p id="error" class="error" role="alert" hidden></p>
+    <ul class="facts">
+      <li><b>Bleibt bei dir:</b> Die Datei wird nicht hochgeladen. Alles passiert in diesem Browser-Tab.</li>
+      <li><b>Nur ansehen:</b> Bearbeiten geht nur in der App. Schließt du den Tab, ist nichts gespeichert.</li>
+      <li><b>Dateien:</b> Backup (<code>.zip</code>) und verschickte Reisen (<code>.breadcrumbz</code>, auch mit Passwort).</li>
+    </ul>
+  </div>
+  <p class="foot">Karte © <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap</a>-Mitwirkende · Kartenbild wird von OpenStreetMap geladen</p>
+</main>
+
+<!-- Reiseliste (Backup) -->
+<main id="list" class="screen" hidden>
+  <header class="topbar">
+    <button class="icon-btn" data-back aria-label="Andere Datei öffnen"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <div class="tb-title"><h2>Deine Reisen</h2><span id="list-sub"></span></div>
+  </header>
+  <div id="trips" class="trips"></div>
+</main>
+
+<!-- Eine Reise -->
+<main id="trip" class="screen" hidden>
+  <header class="topbar">
+    <button class="icon-btn" data-back aria-label="Zurück"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <div class="tb-title"><h2 id="trip-title"></h2><span id="trip-sub"></span></div>
+    <button class="icon-btn" id="fit" aria-label="Ganze Reise zeigen" title="Ganze Reise zeigen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 4l2.5 8L12 20l-2.5-8z" class="fillred"/></svg></button>
+  </header>
+  <div class="trip-body">
+    <div id="map" class="map" aria-label="Karte der Reise"></div>
+    <aside id="panel" class="panel"></aside>
+  </div>
+</main>
+
+<!-- Passwort -->
+<div id="pw" class="overlay" hidden>
+  <form id="pw-form" class="paper-note">
+    <h3>Diese Reise hat ein Passwort</h3>
+    <p>Gib das Passwort ein, das du vom Absender bekommen hast.</p>
+    <input id="pw-input" type="password" autocomplete="off" aria-label="Passwort">
+    <p id="pw-error" class="error" hidden></p>
+    <div class="row"><button type="button" class="btn" id="pw-cancel">Abbrechen</button><button class="btn primary" type="submit">Öffnen</button></div>
+  </form>
+</div>
+
+<!-- Foto groß -->
+<div id="viewer" class="overlay dark" hidden>
+  <button class="icon-btn close" data-close aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  <button class="icon-btn nav prev" id="v-prev" aria-label="Vorheriges Foto"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <figure class="polaroid big"><div class="ph"><img id="v-img" alt=""></div><figcaption id="v-cap"></figcaption></figure>
+  <button class="icon-btn nav next" id="v-next" aria-label="Nächstes Foto"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+</div>
+
+<!-- Tagebuch -->
+<div id="diary" class="overlay" hidden>
+  <div class="book">
+    <button class="icon-btn close" data-close aria-label="Schließen"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <article id="d-page" class="page"></article>
+    <div class="book-nav"><button class="btn" id="d-prev">‹ Vorher</button><span id="d-count"></span><button class="btn" id="d-next">Weiter ›</button></div>
+  </div>
+</div>
+
+<noscript><p class="error">Die Web-Ansicht braucht JavaScript.</p></noscript>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
