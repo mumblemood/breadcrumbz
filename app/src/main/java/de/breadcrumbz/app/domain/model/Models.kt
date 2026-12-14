@@ -65,6 +65,8 @@ data class SegmentMode(
     val mode: TransportMode,
     val createdAt: Long,
     val updatedAt: Long,
+    /** Eigene Routenführung; null = automatisch passend zum Verkehrsmittel. */
+    val routing: RouteChoice? = null,
 )
 
 /**

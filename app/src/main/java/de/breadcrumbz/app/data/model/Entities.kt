@@ -88,6 +88,8 @@ data class RouteSegmentModeEntity(
     val mode: String,
     val createdAt: Long,
     val updatedAt: Long,
+    /** ROADS / ALL_PATHS / DIRECT oder null (automatisch). Seit DB v15. */
+    val routing: String? = null,
 )
 
 /**

@@ -295,8 +295,8 @@ fun TripsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Online-Routing")
                             Text(
-                                "Linie für Auto und Campingbus (Straßen) sowie zu Fuß (alle Wege, " +
-                                    "auch Wanderpfade) aus dem Internet holen. " +
+                                "Linien für „Nur Straßen“ und „Alle Wege“ (inkl. Wanderpfade) aus dem " +
+                                    "Internet holen. Die Wahl steht im Pop-up jedes Abschnitts. " +
                                     "Ausgeschaltet bleibt die Linie komplett lokal gezeichnet.",
                                 style = MaterialTheme.typography.bodySmall,
                             )

@@ -24,7 +24,7 @@ import java.util.UUID
         RouteWaypointEntity::class,
         RouteSegmentModeEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = true,
 )
 abstract class BreadcrumbzDatabase : RoomDatabase() {
@@ -387,5 +387,15 @@ val MIGRATION_13_14 = object : Migration(13, 14) {
         db.execSQL("ALTER TABLE `trips` ADD COLUMN `isReceived` INTEGER NOT NULL DEFAULT 0")
         db.execSQL("ALTER TABLE `trips` ADD COLUMN `receivedFrom` TEXT")
         db.execSQL("ALTER TABLE `trips` ADD COLUMN `receivedAt` INTEGER")
+    }
+}
+
+/**
+ * v15: Routenführung pro Abschnitt (nur Straßen / alle Wege / Luftlinie).
+ * Neue Spalte ohne Wert = automatisch – vorhandene Abschnitte bleiben wie sie sind.
+ */
+val MIGRATION_14_15 = object : Migration(14, 15) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `route_segment_modes` ADD COLUMN `routing` TEXT")
     }
 }
