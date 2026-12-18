@@ -39,12 +39,37 @@ object PhotoSourceReader {
         val exif = metadataOf(bytes) ?: PhotoMetadata(null, null, null)
         val store = mediaMetadata(context, uri)
 
+        // Fehlt die Zeit, hilft oft noch die Spalte „datetaken“ der geteilten
+        // Adresse selbst oder der Dateiname (z. B. PXL_20260812_143012.jpg).
+        val capturedAt = exif.capturedAt ?: store?.capturedAt
+            ?: dateTakenOf(context, uri)
+            ?: FileNameTime.parse(displayName(context, uri))
+
         return SourcePhoto(
             bytes = bytes,
             latitude = exif.latitude ?: store?.latitude,
             longitude = exif.longitude ?: store?.longitude,
-            capturedAt = exif.capturedAt ?: store?.capturedAt,
+            capturedAt = capturedAt,
         )
+    }
+
+    /** Aufnahmezeit, wie die liefernde App sie angibt (Fotoauswahl, Google Fotos …). */
+    private fun dateTakenOf(context: Context, uri: Uri): Long? {
+        if (uri.scheme != "content") return null
+        val rows = try {
+            context.contentResolver.query(
+                uri, arrayOf(MediaStore.MediaColumns.DATE_TAKEN), null, null, null,
+            )
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        return rows.use { cursor ->
+            if (cursor.moveToFirst()) {
+                cursor.getLongOrNull(MediaStore.MediaColumns.DATE_TAKEN)?.takeIf { it > 0L }
+            } else {
+                null
+            }
+        }
     }
 
     private fun metadataOf(bytes: ByteArray): PhotoMetadata? = try {
@@ -96,6 +121,7 @@ object PhotoSourceReader {
     private fun candidates(context: Context, uri: Uri): List<Uri> = buildList {
         if (uri.scheme == "content" && uri.authority == "media") add(uri)
         embeddedMediaUri(uri)?.let { add(it) }
+        pickerMediaUri(uri)?.let { add(it) }
         // getMediaUri gibt es erst ab API 30 – ältere Geräte dürfen nicht abstürzen.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull()?.let { add(it) }
@@ -223,6 +249,22 @@ object PhotoSourceReader {
         // Nur echte Foto-Einträge mit Nummer am Ende.
         if (parsed.lastPathSegment?.toLongOrNull() == null) return null
         return parsed
+    }
+
+    /**
+     * Die Android-Fotoauswahl liefert Adressen wie
+     * content://media/picker/0/com.android.providers.media.photopicker/media/1234.
+     * Bei Fotos, die auf dem Handy liegen, ist die Zahl am Ende die normale
+     * Galerie-Nummer – darüber kommen wir ans Original mit GPS. Fotos aus der
+     * Cloud (anderer Anbieter im Pfad) lassen wir hier aus.
+     */
+    private fun pickerMediaUri(uri: Uri): Uri? {
+        if (uri.scheme != "content" || uri.authority != "media") return null
+        val segments = uri.pathSegments
+        if (segments.none { it.startsWith("picker") }) return null
+        if (segments.none { it == "com.android.providers.media.photopicker" }) return null
+        val id = uri.lastPathSegment?.toLongOrNull() ?: return null
+        return ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
     }
 
     private fun documentId(context: Context, uri: Uri): String? {

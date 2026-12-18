@@ -166,6 +166,9 @@ data class PhotoEntity(
     val caption: String,
     val sortIndex: Int,
     val createdAt: Long,
+    /** v17: Ort stammt nicht aus dem Foto, sondern wurde aus der Reise geschätzt. */
+    @ColumnInfo(defaultValue = "0")
+    val locationEstimated: Boolean = false,
 )
 
 /**
