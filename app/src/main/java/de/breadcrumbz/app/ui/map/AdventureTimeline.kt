@@ -310,6 +310,8 @@ fun AdventureTimeline(
     /** Loses Foto lang gedrückt und ohne Ziehen losgelassen. */
     onPhotoLongPress: (String) -> Unit = {},
     onDropEntry: (String, Float, Float) -> Unit = { _, _, _ -> },
+    /** Loses Foto auf die Karte gezogen (Bildschirmposition). true = erledigt. */
+    onDropPhoto: (String, Float, Float) -> Boolean = { _, _, _ -> false },
     onCenterKeyChange: (String?) -> Unit = {},
     /** Nur vom Nutzer gestartetes Wischen soll die Karte mitziehen. */
     onUserCenterKey: (String?) -> Unit = {},
@@ -1371,9 +1373,20 @@ fun AdventureTimeline(
                                         }
                                         // Lang gedrückt, aber kaum bewegt: kein
                                         // Drag & Drop, sondern neuer tbe mit dem Foto.
+                                        // Foto ohne Ziel-Eintrag losgelassen: liegt der
+                                        // Finger über der Karte, bekommt es dort seinen Ort.
+                                        val droppedPhotoId = current.photoId
+                                        val droppedOnMap = current.kind == 3 && !heldStill &&
+                                            target == null && droppedPhotoId != null &&
+                                            onDropPhoto(
+                                                droppedPhotoId,
+                                                timelineBounds.left + fingerX() - scrollState.value,
+                                                timelineBounds.top +
+                                                    with(density) { cardY.toPx() } + grabY + dragY,
+                                            )
                                         if (current.kind == 3 && heldStill) {
                                             current.photoId?.let(onPhotoLongPress)
-                                        } else if (source != null && !heldStill) {
+                                        } else if (source != null && !heldStill && !droppedOnMap) {
                                             onDropElement(source, target)
                                         }
                                     },
@@ -1452,6 +1465,22 @@ fun AdventureTimeline(
                                                     contentDescription = null,
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),
+                                                )
+                                            }
+                                            // Loses Foto ohne Ort: kleines Etikett „Ort?“.
+                                            if (point.kind == 3 && point.item?.hasLocation == false) {
+                                                Text(
+                                                    text = "Ort?",
+                                                    color = Color.White,
+                                                    fontSize = 9.sp,
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(3.dp)
+                                                        .background(
+                                                            Color(0xCC9E2B25),
+                                                            RoundedCornerShape(3.dp),
+                                                        )
+                                                        .padding(horizontal = 4.dp, vertical = 1.dp),
                                                 )
                                             }
                                         }

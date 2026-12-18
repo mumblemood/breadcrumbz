@@ -107,6 +107,7 @@ import de.breadcrumbz.app.domain.util.chronologicalStops
 import de.breadcrumbz.app.domain.util.haversineMeters
 import de.breadcrumbz.app.domain.util.segmentKey
 import de.breadcrumbz.app.domain.util.tripTimeRange
+import de.breadcrumbz.app.state.LooseImportResult
 import de.breadcrumbz.app.state.TripMapViewModel
 import de.breadcrumbz.app.ui.map.AdventureTimeline
 import de.breadcrumbz.app.ui.map.PinInteractionOverlay
@@ -610,12 +611,11 @@ fun TripMapScreen(
             return@LaunchedEffect
         }
         try {
-            val added = viewModel.addLoosePhotos(photos)
+            val result = viewModel.addLoosePhotos(photos)
             Toast.makeText(
                 context,
-                if (added == 1) "1 Foto in die Zeitleiste übernommen."
-                else "$added Fotos in die Zeitleiste übernommen.",
-                Toast.LENGTH_SHORT,
+                looseImportMessage(result),
+                Toast.LENGTH_LONG,
             ).show()
         } catch (_: Throwable) {
             Toast.makeText(
@@ -627,8 +627,9 @@ fun TripMapScreen(
         onIncomingPhotosHandled()
     }
 
+    // Android-Fotoauswahl mit Bitte um Ortsdaten (sonst Datei-Dialog).
     val dialogImageLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments(),
+        PickPhotosWithLocation(),
     ) { uris ->
         val targetId = photoTargetEntryId
         if (pickLoosePhotos) {
@@ -655,17 +656,12 @@ fun TripMapScreen(
                     }
                 }
                 val message = try {
-                    val added = viewModel.addLoosePhotos(imported)
-                    when (added) {
-                        0 -> "Kein lesbares Bild gefunden."
-                        1 -> "1 Foto in die Zeitleiste übernommen."
-                        else -> "$added Fotos in die Zeitleiste übernommen."
-                    }
+                    looseImportMessage(viewModel.addLoosePhotos(imported))
                 } catch (_: Throwable) {
                     "Fotos konnten nicht gespeichert werden."
                 }
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 }
             }
             return@rememberLauncherForActivityResult
@@ -729,7 +725,7 @@ fun TripMapScreen(
     val requestGalleryPermissions = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
-        dialogImageLauncher.launch(arrayOf("image/*"))
+        dialogImageLauncher.launch(Unit)
     }
 
     fun startGalleryPick() {
@@ -745,7 +741,7 @@ fun TripMapScreen(
             }
         }
         if (permissions.isEmpty()) {
-            dialogImageLauncher.launch(arrayOf("image/*"))
+            dialogImageLauncher.launch(Unit)
         } else {
             requestGalleryPermissions.launch(permissions.toTypedArray())
         }
@@ -2004,6 +2000,36 @@ fun TripMapScreen(
                             }
                         }
                     },
+                    onDropPhoto = { photoId, screenX, screenY ->
+                        val photo = photos.firstOrNull { it.id == photoId }
+                        val onMap = screenY >= mapBounds.top && screenY <= mapBounds.bottom &&
+                            screenX >= mapBounds.left && screenX <= mapBounds.right
+                        // Nur lose Fotos bekommen so einen Ort; Fotos in
+                        // Einträgen folgen dem Ort ihres Eintrags.
+                        if (readOnly || photo == null || photo.entryId != null || !onMap) {
+                            false
+                        } else {
+                            val pixelX = screenX - mapBounds.left
+                            val pixelY = screenY - mapBounds.top
+                            val targetStopId = markers.entries.firstOrNull { (_, marker) ->
+                                val pixels = mapView.projection.toPixels(marker.position, null)
+                                kotlin.math.hypot(
+                                    pixels.x.toDouble() - pixelX,
+                                    pixels.y.toDouble() - pixelY,
+                                ) < 40.0
+                            }?.key
+                            if (targetStopId != null) {
+                                viewModel.assignPhotoToStop(photoId, targetStopId)
+                            } else {
+                                val geo = mapView.projection.fromPixels(
+                                    pixelX.roundToInt(),
+                                    pixelY.roundToInt(),
+                                )
+                                viewModel.placePhotoAt(photoId, geo.latitude, geo.longitude)
+                            }
+                            true
+                        }
+                    },
                     onCenterKeyChange = { key -> centerKey = key },
                     modifier = Modifier.fillMaxHeight(),
                 )
@@ -2301,17 +2327,33 @@ fun TripMapScreen(
             onDismissRequest = { photoMenuId = null },
             title = { Text("Foto") },
             text = {
-                val inEntry = photos.firstOrNull { it.id == id }?.entryId != null
-                Text(
-                    if (inEntry) {
-                        "Neuen Tagebucheintrag mit diesem Foto anlegen? Das Foto " +
-                            "wandert dann aus seinem bisherigen Eintrag in den neuen. " +
-                            "Zum Verschieben in einen anderen Eintrag: lang drücken und ziehen."
-                    } else {
-                        "Dieses Foto hat noch keinen Tagebucheintrag. Zum Zuordnen " +
-                            "an einen bestehenden Eintrag: lang drücken und ziehen."
-                    },
-                )
+                val menuPhoto = photos.firstOrNull { it.id == id }
+                val inEntry = menuPhoto?.entryId != null
+                Column {
+                    Text(
+                        if (inEntry) {
+                            "Neuen Tagebucheintrag mit diesem Foto anlegen? Das Foto " +
+                                "wandert dann aus seinem bisherigen Eintrag in den neuen. " +
+                                "Zum Verschieben in einen anderen Eintrag: lang drücken und ziehen."
+                        } else {
+                            "Dieses Foto hat noch keinen Tagebucheintrag. Zum Zuordnen " +
+                                "an einen bestehenden Eintrag: lang drücken und ziehen."
+                        },
+                    )
+                    if (menuPhoto != null && !inEntry) {
+                        val placeHint = when {
+                            menuPhoto.latitude == null || menuPhoto.longitude == null ->
+                                "Ort fehlt. „Ort setzen“ tippen oder das Foto auf die Karte ziehen."
+                            menuPhoto.locationEstimated ->
+                                "Ort nur geschätzt (aus der Reise). Mit „Ort setzen“ genau festlegen."
+                            else -> null
+                        }
+                        if (placeHint != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(placeHint, fontStyle = FontStyle.Italic)
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -2323,7 +2365,19 @@ fun TripMapScreen(
                 }) { Text("Neuer Eintrag") }
             },
             dismissButton = {
-                TextButton(onClick = { photoMenuId = null }) { Text("Abbrechen") }
+                val menuPhoto = photos.firstOrNull { it.id == id }
+                val canPlace = menuPhoto != null && menuPhoto.entryId == null &&
+                    (menuPhoto.latitude == null || menuPhoto.longitude == null ||
+                        menuPhoto.locationEstimated)
+                Row {
+                    if (canPlace) {
+                        TextButton(onClick = {
+                            photoMenuId = null
+                            viewModel.beginPlacement(id)
+                        }) { Text("Ort setzen") }
+                    }
+                    TextButton(onClick = { photoMenuId = null }) { Text("Abbrechen") }
+                }
             },
         )
     }
@@ -2491,4 +2545,25 @@ private fun focusCurrentPosition(
             }
         }
     }
+}
+
+/** Kurze Rückmeldung nach dem Import: wie viele Fotos, wie viele Orte geschätzt/fehlen. */
+private fun looseImportMessage(result: LooseImportResult): String {
+    if (result.added == 0) return "Kein lesbares Bild gefunden."
+    val parts = mutableListOf(
+        if (result.added == 1) "1 Foto in die Zeitleiste übernommen."
+        else "${result.added} Fotos in die Zeitleiste übernommen.",
+    )
+    if (result.estimated > 0) {
+        parts += if (result.estimated == 1) "1 Ort aus der Reise geschätzt."
+        else "${result.estimated} Orte aus der Reise geschätzt."
+    }
+    if (result.withoutPlace > 0) {
+        parts += if (result.withoutPlace == 1) {
+            "1 Foto ohne Ort: in der Zeitleiste auf die Karte ziehen."
+        } else {
+            "${result.withoutPlace} Fotos ohne Ort: in der Zeitleiste auf die Karte ziehen."
+        }
+    }
+    return parts.joinToString(" ")
 }

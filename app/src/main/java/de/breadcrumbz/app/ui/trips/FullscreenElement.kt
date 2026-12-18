@@ -355,10 +355,12 @@ private fun PhotoPolaroidDetail(
                     Spacer(Modifier.width(12.dp))
                     PlacePinIcon(tint = metaInk, size = 13.dp)
                     Spacer(Modifier.width(4.dp))
+                    // Geschätzter Ort: kursiv mit „≈“, wie andere übernommene Angaben.
                     Text(
-                        text = resolvedPlace,
+                        text = if (photo.locationEstimated) "≈ $resolvedPlace (geschätzt)" else resolvedPlace,
                         color = metaInk,
                         style = MaterialTheme.typography.labelSmall,
+                        fontStyle = if (photo.locationEstimated) FontStyle.Italic else FontStyle.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

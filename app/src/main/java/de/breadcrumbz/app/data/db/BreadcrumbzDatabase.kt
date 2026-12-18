@@ -24,7 +24,7 @@ import java.util.UUID
         RouteWaypointEntity::class,
         RouteSegmentModeEntity::class,
     ],
-    version = 16,
+    version = 17,
     exportSchema = true,
 )
 abstract class BreadcrumbzDatabase : RoomDatabase() {
@@ -404,5 +404,17 @@ val MIGRATION_14_15 = object : Migration(14, 15) {
 val MIGRATION_15_16 = object : Migration(15, 16) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE `route_segment_modes` ADD COLUMN `routing` TEXT")
+    }
+}
+
+/**
+ * v17: Fotos merken sich, ob ihr Ort nur aus der Reise geschätzt wurde.
+ * Neue Spalte mit Standard „nein“ – alle vorhandenen Fotos bleiben unverändert.
+ */
+val MIGRATION_16_17 = object : Migration(16, 17) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE `photos` ADD COLUMN `locationEstimated` INTEGER NOT NULL DEFAULT 0",
+        )
     }
 }

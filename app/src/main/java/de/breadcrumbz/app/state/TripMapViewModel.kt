@@ -26,6 +26,8 @@ import de.breadcrumbz.app.domain.util.haversineMeters
 import de.breadcrumbz.app.domain.util.photoMatchesStop
 import de.breadcrumbz.app.domain.util.fittingTimeForNewStop
 import de.breadcrumbz.app.domain.util.segmentKey
+import de.breadcrumbz.app.domain.util.TimedPlace
+import de.breadcrumbz.app.domain.util.estimatePlace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,6 +56,15 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 private const val TEXT_SAVE_DELAY_MS = 400L
+
+/** Ergebnis eines Foto-Imports ohne Eintrag (Teilen oder „Bild einfügen“). */
+data class LooseImportResult(
+    val added: Int = 0,
+    /** Davon: Ort aus der Reise geschätzt. */
+    val estimated: Int = 0,
+    /** Davon: noch ganz ohne Ort. */
+    val withoutPlace: Int = 0,
+)
 
 /** Zustand für die Kartenansicht einer Reise. */
 class TripMapViewModel(
@@ -581,14 +592,15 @@ class TripMapViewModel(
      * Geteilte Fotos (z. B. aus Google Fotos) kommen ohne Tagebucheintrag in
      * die Reise: Jedes steht einzeln in der zl und lässt sich später per
      * Drag & Drop einem tbe zuordnen. Fotos mit Ort landen wie gewohnt an
-     * einem passenden Foto-Pin oder bekommen einen neuen.
+     * einem passenden Foto-Pin oder bekommen einen neuen. Fotos ohne Ort
+     * bekommen – wenn möglich – einen aus der Reise geschätzten Ort.
      */
-    suspend fun addLoosePhotos(images: List<ImportedPhoto>): Int =
+    suspend fun addLoosePhotos(images: List<ImportedPhoto>): LooseImportResult =
         withContext(Dispatchers.IO) {
-            if (images.isEmpty()) return@withContext 0
+            if (images.isEmpty()) return@withContext LooseImportResult()
             val now = System.currentTimeMillis()
             val startIndex = repository.observePhotos(tripId).first().size
-            var added = 0
+            val addedIds = mutableListOf<String>()
             images.forEachIndexed { index, item ->
                 // Ein einzelnes schlechtes Foto darf den ganzen Import nicht umbringen.
                 val metadata = try {
@@ -617,15 +629,74 @@ class TripMapViewModel(
                 )
                 try {
                     repository.insertPhoto(photo)
-                    added++
+                    addedIds.add(photo.id)
                 } catch (_: Throwable) {
                     // Dieses Bild überspringen, den Rest trotzdem übernehmen.
                 }
             }
+            if (addedIds.isEmpty()) return@withContext LooseImportResult()
             // Fotos mit Ort an Foto-Pins hängen (bestehende oder neue).
-            if (added > 0) runCatching { clusterUnassigned() }
-            added
+            runCatching { clusterUnassigned() }
+            // Danach erst schätzen: so zählen auch die neuen Fotos mit GPS mit.
+            val estimated = runCatching { estimateMissingPlaces(addedIds.toSet()) }
+                .getOrDefault(0)
+            val withoutPlace = repository.observePhotos(tripId).first().count {
+                it.id in addedIds && (it.latitude == null || it.longitude == null)
+            }
+            LooseImportResult(
+                added = addedIds.size,
+                estimated = estimated,
+                withoutPlace = withoutPlace,
+            )
         }
+
+    /**
+     * Fotos ohne GPS, aber mit Zeit: Ort vom zeitlich nächsten bekannten
+     * Punkt der Reise (Pin, Eintrag oder Foto mit GPS), höchstens 3 Stunden
+     * entfernt. Das Foto hängt dann an genau diesem Pin und ist als
+     * „geschätzt“ markiert. Gibt die Zahl der geschätzten Fotos zurück.
+     */
+    private suspend fun estimateMissingPlaces(photoIds: Set<String>): Int {
+        val allPhotos = repository.observePhotos(tripId).first()
+        val targets = allPhotos.filter {
+            it.id in photoIds && it.capturedAt != null &&
+                (it.latitude == null || it.longitude == null)
+        }
+        if (targets.isEmpty()) return 0
+        val allStops = repository.observeStops(tripId).first()
+        val stopsById = allStops.associateBy { it.id }
+        val known = buildList {
+            allStops.forEach { stop ->
+                val time = stop.visitedAt ?: return@forEach
+                add(TimedPlace(time, stop.latitude, stop.longitude, stop.id))
+            }
+            repository.observeEntriesForTrip(tripId).first().forEach { entry ->
+                val time = entry.entryAt ?: return@forEach
+                val stop = entry.stopId?.let { stopsById[it] } ?: return@forEach
+                add(TimedPlace(time, stop.latitude, stop.longitude, stop.id))
+            }
+            allPhotos.forEach { photo ->
+                if (photo.locationEstimated) return@forEach
+                val time = photo.capturedAt ?: return@forEach
+                val stop = photo.stopId?.let { stopsById[it] } ?: return@forEach
+                add(TimedPlace(time, stop.latitude, stop.longitude, stop.id))
+            }
+        }
+        var count = 0
+        targets.forEach { photo ->
+            val place = estimatePlace(photo.capturedAt, known) ?: return@forEach
+            repository.updatePhoto(
+                photo.copy(
+                    latitude = place.latitude,
+                    longitude = place.longitude,
+                    stopId = place.stopId,
+                    locationEstimated = true,
+                ),
+            )
+            count++
+        }
+        return count
+    }
 
     /** Fotos ohne offenen Eintrag landen in einem neuen Eintrag. */
     fun importPhotos(items: List<ImportedPhoto>) {
@@ -666,6 +737,7 @@ class TripMapViewModel(
                             stopId = targetStop?.id ?: photo.stopId,
                             latitude = targetStop?.latitude ?: photo.latitude,
                             longitude = targetStop?.longitude ?: photo.longitude,
+                            locationEstimated = photo.locationEstimated && targetStop == null,
                         ),
                     )
                 }
@@ -766,6 +838,7 @@ class TripMapViewModel(
                             stopId = stop.id,
                             latitude = latitude,
                             longitude = longitude,
+                            locationEstimated = false,
                         ),
                     )
                 }
@@ -973,23 +1046,59 @@ class TripMapViewModel(
     fun moveStopOnly(stopId: String, latitude: Double, longitude: Double) =
         moveStop(stopId, latitude, longitude, moveLinkedContent = false)
 
-    private fun placePhoto(photoId: String, latitude: Double, longitude: Double) {
+    private fun placePhoto(photoId: String, latitude: Double, longitude: Double) =
+        placePhotoAt(photoId, latitude, longitude)
+
+    /**
+     * Foto bekommt seinen Ort von Hand (lange auf die Karte drücken oder aus
+     * der zl auf die Karte ziehen). Ein geschätzter Ort gilt danach als echt.
+     */
+    fun placePhotoAt(photoId: String, latitude: Double, longitude: Double) {
         viewModelScope.launch(Dispatchers.IO) {
             val photo = repository.observePhotos(tripId).first().firstOrNull { it.id == photoId }
                 ?: return@launch
             val oldStopId = photo.stopId
             repository.updatePhoto(
-                photo.copy(latitude = latitude, longitude = longitude, stopId = null),
+                photo.copy(
+                    latitude = latitude,
+                    longitude = longitude,
+                    stopId = null,
+                    locationEstimated = false,
+                ),
             )
             _pendingPhotoId.value = null
 
             if (oldStopId != null) {
+                // Nur leere Foto-Pins verschwinden – eigene Pins und Pins von
+                // Einträgen bleiben immer stehen.
+                val oldStop = repository.observeStops(tripId).first()
+                    .firstOrNull { it.id == oldStopId }
                 val stillUsed = repository.observePhotos(tripId).first().any { it.stopId == oldStopId }
-                if (!stillUsed) {
+                if (!stillUsed && oldStop != null && oldStop.source == StopSource.PHOTO &&
+                    oldStop.entryId == null
+                ) {
                     repository.deleteStop(oldStopId)
                 }
             }
             clusterUnassigned()
+        }
+    }
+
+    /** Foto aus der zl auf einen vorhandenen Pin gezogen. */
+    fun assignPhotoToStop(photoId: String, stopId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val photo = repository.observePhotos(tripId).first().firstOrNull { it.id == photoId }
+                ?: return@launch
+            val stop = repository.observeStops(tripId).first().firstOrNull { it.id == stopId }
+                ?: return@launch
+            repository.updatePhoto(
+                photo.copy(
+                    latitude = stop.latitude,
+                    longitude = stop.longitude,
+                    stopId = stop.id,
+                    locationEstimated = false,
+                ),
+            )
         }
     }
 
@@ -1013,6 +1122,7 @@ class TripMapViewModel(
                             stopId = stop.id,
                             latitude = latitude,
                             longitude = longitude,
+                            locationEstimated = false,
                         ),
                     )
                 }
@@ -1038,6 +1148,7 @@ class TripMapViewModel(
                             stopId = stop.id,
                             latitude = stop.latitude,
                             longitude = stop.longitude,
+                            locationEstimated = false,
                         ),
                     )
                 }

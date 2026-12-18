@@ -143,6 +143,7 @@ internal fun PhotoEntity.toJson() = JSONObject().apply {
     put("caption", caption)
     put("sortIndex", sortIndex)
     put("createdAt", createdAt)
+    put("locationEstimated", locationEstimated)
 }
 
 internal fun JSONObject.toPhoto() = PhotoEntity(
@@ -158,6 +159,7 @@ internal fun JSONObject.toPhoto() = PhotoEntity(
     caption = optString("caption", ""),
     sortIndex = optInt("sortIndex", 0),
     createdAt = longOrNull("createdAt") ?: System.currentTimeMillis(),
+    locationEstimated = optBoolean("locationEstimated", false),
 )
 
 internal fun PlaceNameEntity.toJson() = JSONObject().apply {

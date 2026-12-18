@@ -107,4 +107,6 @@ data class Photo(
     val caption: String,
     val sortIndex: Int,
     val createdAt: Long,
+    /** Ort wurde aus Route/Einträgen geschätzt, nicht aus dem Foto gelesen. */
+    val locationEstimated: Boolean = false,
 )
