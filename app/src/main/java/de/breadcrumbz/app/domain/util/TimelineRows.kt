@@ -55,6 +55,30 @@ fun rowIndexFor(
     return rows.indexOfFirst { it.key == target }
 }
 
+/** Sichtbare Zeile der Liste: Nummer und Unterkante in Pixeln. */
+data class VisibleRow(val index: Int, val bottom: Int)
+
+/**
+ * Wo steht man in der Liste? Das oberste Element, das unter der klebenden
+ * Tagesüberschrift ([topPx]) noch zu sehen ist. Ganz unten zählt das letzte
+ * Element, weil es nie bis nach oben rutschen kann.
+ */
+fun currentListKey(
+    rows: List<TimelineRow>,
+    visible: List<VisibleRow>,
+    topPx: Int,
+    atEnd: Boolean,
+): String? {
+    val elements = visible.filter { rows.getOrNull(it.index) is TimelineRow.Element }
+        .sortedBy { it.index }
+    val row = if (atEnd) {
+        elements.lastOrNull()
+    } else {
+        elements.firstOrNull { it.bottom > topPx } ?: elements.lastOrNull()
+    }
+    return row?.let { rows[it.index].key }
+}
+
 /** Bilder zu zweit nebeneinander; ein übriges rückt mit in die letzte Reihe. */
 fun <T> pairRows(items: List<T>): List<List<T>> {
     val rows = items.chunked(2)

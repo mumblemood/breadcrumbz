@@ -860,7 +860,9 @@ fun AdventureTimeline(
     }
     LaunchedEffect(externalKey, externalSeq, externalOrigin, viewportPx) {
         if (externalKey == null || externalOrigin == "timeline") return@LaunchedEffect
-        if (externalOrigin != "focus" && userLeads()) return@LaunchedEffect
+        if (externalOrigin != "focus" && externalOrigin != "jump" && userLeads()) {
+            return@LaunchedEffect
+        }
         // Ein Foto im Eintrag hat keinen eigenen Punkt: wir scrollen zu seinem
         // Eintrag und markieren das einzelne Bild dort.
         val targetKey = if (externalKey.startsWith("entryphoto-")) {
@@ -876,7 +878,11 @@ fun AdventureTimeline(
             val maxScroll = (contentWidthPx - viewportPx).coerceAtLeast(0f).roundToInt()
             val target = (points[index].x - viewportPx / 2f)
                 .roundToInt().coerceAtLeast(0).coerceAtMost(maxScroll)
-            if (abs(scrollState.value - target) > 24) {
+            if (externalOrigin == "jump") {
+                // Rückkehr aus der Liste: die zl steht sofort dort.
+                programmaticScrollUntil = System.currentTimeMillis() + 150L
+                scrollState.scrollTo(target)
+            } else if (abs(scrollState.value - target) > 24) {
                 programmaticScrollUntil = System.currentTimeMillis() + 420L
                 scrollState.animateScrollTo(target)
             }
@@ -938,7 +944,8 @@ fun AdventureTimeline(
                     if (bounds.width > 0f && bounds.height > 0f) timelineBounds = bounds
                 },
         ) {
-            val viewportPx = with(density) { maxWidth.toPx() }
+            // Achtung: maxWidth ist hier im Scrollbereich unbegrenzt. Die
+            // sichtbare Breite (viewportPx) kommt deshalb von außen.
             val centerPixel = scrollState.value + viewportPx / 2f
             // Tagesköpfe haben keine Geo-Position und dürfen die Karte nicht ziehen.
             val centerPoint = points.filter { it.kind != 0 }

@@ -46,4 +46,17 @@ class TimelineRowsTest {
         assertEquals(listOf(listOf(1, 2, 3)), pairRows(listOf(1, 2, 3)))
         assertEquals(listOf(listOf(1, 2), listOf(3, 4, 5)), pairRows(listOf(1, 2, 3, 4, 5)))
     }
+
+    @Test
+    fun stelleInDerListeIstDasObersteSichtbareElement() {
+        // Zeilen: 0 Tag 1, 1 a, 2 b, 3 Tag 2, 4 c
+        val rows = timelineRows(
+            listOf(item("a", at(1, 8)), item("b", at(1, 9)), item("c", at(2, 8))),
+        )
+        val visible = listOf(VisibleRow(0, 48), VisibleRow(1, 40), VisibleRow(2, 200), VisibleRow(4, 400))
+        assertEquals("b", currentListKey(rows, visible, topPx = 56, atEnd = false))
+        assertEquals("c", currentListKey(rows, visible, topPx = 56, atEnd = true))
+        assertEquals("c", currentListKey(rows, listOf(VisibleRow(3, 48), VisibleRow(4, 400)), 56, false))
+        assertEquals(null, currentListKey(rows, emptyList(), 56, false))
+    }
 }

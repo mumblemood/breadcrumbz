@@ -132,7 +132,8 @@ fun VerticalTimeline(
     Box(modifier = modifier.background(MaterialTheme.colorScheme.surface)) {
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(bottom = 24.dp),
+            // Unten Platz, damit der „+“-Knopf nichts Wichtiges verdeckt.
+            contentPadding = PaddingValues(bottom = 96.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             rows.forEachIndexed { index, row ->
