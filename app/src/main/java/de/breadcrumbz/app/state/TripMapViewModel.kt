@@ -64,7 +64,13 @@ data class LooseImportResult(
     val estimated: Int = 0,
     /** Davon: noch ganz ohne Ort. */
     val withoutPlace: Int = 0,
-)
+) {
+    operator fun plus(other: LooseImportResult) = LooseImportResult(
+        added = added + other.added,
+        estimated = estimated + other.estimated,
+        withoutPlace = withoutPlace + other.withoutPlace,
+    )
+}
 
 /** Zustand für die Kartenansicht einer Reise. */
 class TripMapViewModel(
