@@ -1,5 +1,11 @@
 package de.breadcrumbz.app.ui.trips
 
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import android.net.Uri
+import androidx.compose.material3.LinearProgressIndicator
+import de.breadcrumbz.app.data.photo.BulkPhotoSource
 import android.Manifest
 import android.os.Build
 import android.widget.Toast
@@ -89,7 +95,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.breadcrumbz.app.R
 import de.breadcrumbz.app.data.photo.ImportedPhoto
 import de.breadcrumbz.app.data.photo.PhotoImporter
-import de.breadcrumbz.app.data.photo.PhotoSourceReader
+import de.breadcrumbz.app.data.photo.PhotoStaging
 import de.breadcrumbz.app.data.route.OnlineRoute
 import de.breadcrumbz.app.data.route.RoutingService
 import de.breadcrumbz.app.data.settings.SettingsStore
@@ -637,20 +643,18 @@ fun TripMapScreen(
             // und ihre Zeit kommen aus den Bilddaten.
             pickLoosePhotos = false
             if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            if (uris.size > 5) {
+                Toast.makeText(
+                    context,
+                    "${uris.size} Fotos werden übernommen …",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
             scope.launch(Dispatchers.IO) {
+                // Foto für Foto in den Cache – nie alle gleichzeitig im Speicher.
                 val imported = uris.mapNotNull { uri ->
                     try {
-                        val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
-                        if (!mimeType.startsWith("image/")) return@mapNotNull null
-                        val source = PhotoSourceReader.readWithMetadata(context, uri)
-                            ?: return@mapNotNull null
-                        ImportedPhoto(
-                            bytes = source.bytes,
-                            mimeType = mimeType,
-                            latitude = source.latitude,
-                            longitude = source.longitude,
-                            capturedAt = source.capturedAt,
-                        )
+                        PhotoStaging.stage(context, uri)
                     } catch (_: Throwable) {
                         null
                     }
@@ -671,19 +675,7 @@ fun TripMapScreen(
                 val imported = mutableListOf<ImportedPhoto>()
                 uris.forEach { uri ->
                     try {
-                        val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
-                        if (!mimeType.startsWith("image/")) return@forEach
-                        val source = PhotoSourceReader.readWithMetadata(context, uri)
-                            ?: return@forEach
-                        imported.add(
-                            ImportedPhoto(
-                                bytes = source.bytes,
-                                mimeType = mimeType,
-                                latitude = source.latitude,
-                                longitude = source.longitude,
-                                capturedAt = source.capturedAt,
-                            ),
-                        )
+                        PhotoStaging.stage(context, uri)?.let { imported.add(it) }
                     } catch (_: Throwable) {
                         // Dieses eine Foto überspringen – die App bleibt stabil.
                     }
@@ -722,14 +714,152 @@ fun TripMapScreen(
         }
     }
 
+    // Was nach der Galerie-Erlaubnis passieren soll (Standard: Fotoauswahl).
+    var afterGalleryPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
     val requestGalleryPermissions = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
-        dialogImageLauncher.launch(Unit)
+        val action = afterGalleryPermission
+        afterGalleryPermission = null
+        if (action != null) action() else dialogImageLauncher.launch(Unit)
+    }
+
+    // ---- Viele Fotos auf einmal: Reisezeitraum oder Ordner ----
+    var bulkConfirm by remember { mutableStateOf<BulkConfirm?>(null) }
+    var bulkProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var bulkJob by remember { mutableStateOf<Job?>(null) }
+
+    fun runBulkImport(uris: List<Uri>) {
+        if (readOnly || uris.isEmpty()) return
+        // Fotos mit derselben Aufnahmesekunde wie ein Foto der Reise gelten als
+        // schon vorhanden – so kann man den Import gefahrlos wiederholen.
+        val existing = photos.mapNotNull { it.capturedAt?.div(1_000L) }.toSet()
+        bulkProgress = 0 to uris.size
+        bulkJob = scope.launch(Dispatchers.IO) {
+            var total = LooseImportResult()
+            var duplicates = 0
+            var done = 0
+            try {
+                uris.chunked(20).forEach { chunk ->
+                    ensureActive()
+                    val staged = chunk.mapNotNull { uri ->
+                        try {
+                            PhotoStaging.stage(context, uri)
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    }
+                    val fresh = staged.filter { photo ->
+                        val second = photo.capturedAt?.div(1_000L)
+                        if (second != null && second in existing) {
+                            runCatching { photo.file.delete() }
+                            duplicates++
+                            false
+                        } else {
+                            true
+                        }
+                    }
+                    if (fresh.isNotEmpty()) total += viewModel.addLoosePhotos(fresh)
+                    done += chunk.size
+                    bulkProgress = done to uris.size
+                }
+            } catch (_: Throwable) {
+                // Abgebrochen oder Fehler: Bereits Übernommenes bleibt erhalten.
+            } finally {
+                withContext(NonCancellable + Dispatchers.Main) {
+                    bulkProgress = null
+                    bulkJob = null
+                    val message = buildString {
+                        append(
+                            if (total.added == 0 && duplicates > 0) "Keine neuen Fotos."
+                            else looseImportMessage(total),
+                        )
+                        if (duplicates > 0) {
+                            append(" $duplicates schon in der Reise, übersprungen.")
+                        }
+                    }
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    fun withGalleryPermissions(action: () -> Unit) {
+        val permissions = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.READ_MEDIA_IMAGES)
+            } else {
+                add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(Manifest.permission.ACCESS_MEDIA_LOCATION)
+            }
+        }
+        afterGalleryPermission = action
+        requestGalleryPermissions.launch(permissions.toTypedArray())
+    }
+
+    fun startPeriodImport() {
+        if (readOnly) return
+        val range = tripTimeRange(stops, allEntries, photos)
+        val from = trip?.startDate ?: range.first
+        val to = trip?.endDate ?: range.second
+        if (from == null || to == null) {
+            Toast.makeText(
+                context,
+                "Die Reise hat noch kein Datum. Setz zuerst einen Pin, einen " +
+                    "Eintrag oder ein Foto mit Zeit.",
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
+        withGalleryPermissions {
+            scope.launch(Dispatchers.IO) {
+                val start = BulkPhotoSource.startOfDay(minOf(from, to))
+                val end = BulkPhotoSource.endOfDay(maxOf(from, to))
+                val uris = BulkPhotoSource.photosBetween(context, start, end)
+                val format = SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY)
+                withContext(Dispatchers.Main) {
+                    bulkConfirm = BulkConfirm(
+                        title = "Fotos aus dem Reisezeitraum",
+                        text = "Vom ${format.format(Date(start))} bis " +
+                            "${format.format(Date(end))} liegen ${uris.size} Fotos auf " +
+                            "dem Handy. Fotos, die schon in der Reise sind, werden " +
+                            "übersprungen. Fotos nur in der Google-Fotos-Cloud fehlen hier.",
+                        uris = uris,
+                    )
+                }
+            }
+        }
+    }
+
+    val folderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri == null) return@rememberLauncherForActivityResult
+        scope.launch(Dispatchers.IO) {
+            val uris = BulkPhotoSource.imagesInFolder(context, treeUri)
+            withContext(Dispatchers.Main) {
+                bulkConfirm = BulkConfirm(
+                    title = "Fotos aus dem Ordner",
+                    text = "Im Ordner liegen ${uris.size} Bilder (mit Unterordnern). " +
+                        "Fotos, die schon in der Reise sind, werden übersprungen." +
+                        if (uris.size > 300) " Das sind viele – der Import dauert eine Weile." else "",
+                    uris = uris,
+                )
+            }
+        }
+    }
+
+    fun startFolderImport() {
+        if (readOnly) return
+        // Die Erlaubnis hilft, GPS aus den Originalen zu lesen.
+        withGalleryPermissions { folderLauncher.launch(null) }
     }
 
     fun startGalleryPick() {
         if (readOnly) return
+        afterGalleryPermission = null
         val permissions = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.READ_MEDIA_IMAGES)
@@ -1888,6 +2018,20 @@ fun TripMapScreen(
                             startGalleryPick()
                         },
                     )
+                    DropdownMenuItem(
+                        text = { Text("🗓  Fotos aus dem Reisezeitraum") },
+                        onClick = {
+                            addMenuOpen = false
+                            startPeriodImport()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("📁  Fotos aus einem Ordner") },
+                        onClick = {
+                            addMenuOpen = false
+                            startFolderImport()
+                        },
+                    )
                 }
                 }
             }
@@ -2322,6 +2466,48 @@ fun TripMapScreen(
         )
     }
 
+    bulkConfirm?.let { confirm ->
+        PaperAlertDialog(
+            onDismissRequest = { bulkConfirm = null },
+            title = { Text(confirm.title) },
+            text = { Text(confirm.text) },
+            confirmButton = {
+                if (confirm.uris.isNotEmpty()) {
+                    TextButton(onClick = {
+                        bulkConfirm = null
+                        runBulkImport(confirm.uris)
+                    }) { Text("${confirm.uris.size} Fotos holen") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { bulkConfirm = null }) {
+                    Text(if (confirm.uris.isEmpty()) "OK" else "Abbrechen")
+                }
+            },
+        )
+    }
+
+    bulkProgress?.let { (done, total) ->
+        PaperAlertDialog(
+            onDismissRequest = {},
+            title = { Text("Fotos werden übernommen …") },
+            text = {
+                Column {
+                    LinearProgressIndicator(
+                        progress = { if (total > 0) done.toFloat() / total else 0f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("$done von $total")
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { bulkJob?.cancel() }) { Text("Abbrechen") }
+            },
+        )
+    }
+
     photoMenuId?.let { id ->
         PaperAlertDialog(
             onDismissRequest = { photoMenuId = null },
@@ -2567,3 +2753,10 @@ private fun looseImportMessage(result: LooseImportResult): String {
     }
     return parts.joinToString(" ")
 }
+
+/** Rückfrage vor einem großen Import: was gefunden wurde und was passiert. */
+private data class BulkConfirm(
+    val title: String,
+    val text: String,
+    val uris: List<Uri>,
+)

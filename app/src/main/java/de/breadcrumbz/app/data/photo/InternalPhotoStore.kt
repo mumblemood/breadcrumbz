@@ -41,6 +41,20 @@ class InternalPhotoStore(context: Context) {
         fileName
     }
 
+    /** Kopiert eine vorläufige Datei (z. B. aus [PhotoStaging]) in den Foto-Ordner. */
+    suspend fun saveFrom(source: File, mimeType: String): String = withContext(Dispatchers.IO) {
+        val fileName = createFileName(mimeType)
+        val target = File(directory, fileName)
+        try {
+            source.copyTo(target, overwrite = false)
+        } catch (error: Exception) {
+            // Halbe Kopie nicht liegen lassen.
+            target.delete()
+            throw error
+        }
+        fileName
+    }
+
     fun fileFor(fileName: String): File = File(dirFor(fileName), fileName)
 
     /** Ist das ein Foto einer empfangenen Reise? Dann nie nach außen geben. */

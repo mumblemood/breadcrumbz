@@ -5,7 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.breadcrumbz.app.data.photo.ImportedPhoto
-import de.breadcrumbz.app.data.photo.PhotoSourceReader
+import de.breadcrumbz.app.data.photo.PhotoStaging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,8 +13,8 @@ import kotlinx.coroutines.launch
 
 /** Fotos, die eine andere App (z. B. Google Fotos) an Breadcrumbz geteilt hat. */
 sealed interface SharedPhotos {
-    /** Die Bilder werden gerade gelesen. */
-    data class Reading(val count: Int) : SharedPhotos
+    /** Die Bilder werden gerade gelesen: [done] von [count] fertig. */
+    data class Reading(val count: Int, val done: Int = 0) : SharedPhotos
 
     /** Fertig gelesen, wartet auf die Wahl der Reise. */
     data class Ready(val photos: List<ImportedPhoto>, val skipped: Int) : SharedPhotos
@@ -35,33 +35,25 @@ class SharedPhotosViewModel : ViewModel() {
     fun receive(context: Context, uris: List<Uri>) {
         if (uris.isEmpty()) return
         val appContext = context.applicationContext
-        _state.value = SharedPhotos.Reading(uris.size)
+        val distinct = uris.distinct()
+        _state.value = SharedPhotos.Reading(distinct.size)
         viewModelScope.launch(Dispatchers.IO) {
+            PhotoStaging.cleanUp(appContext)
             val photos = mutableListOf<ImportedPhoto>()
-            uris.distinct().forEach { uri ->
+            distinct.forEachIndexed { index, uri ->
                 try {
-                    val mimeType = appContext.contentResolver.getType(uri) ?: "image/jpeg"
-                    // Videos und andere Dateien lassen wir aus.
-                    if (!mimeType.startsWith("image/")) return@forEach
-                    val source = PhotoSourceReader.readWithMetadata(appContext, uri)
-                        ?: return@forEach
-                    photos.add(
-                        ImportedPhoto(
-                            bytes = source.bytes,
-                            mimeType = mimeType,
-                            latitude = source.latitude,
-                            longitude = source.longitude,
-                            capturedAt = source.capturedAt,
-                        ),
-                    )
+                    // Jedes Bild landet sofort als Datei im Cache – so bleibt der
+                    // Speicher auch bei hunderten Fotos frei.
+                    PhotoStaging.stage(appContext, uri)?.let { photos.add(it) }
                 } catch (_: Throwable) {
                     // Dieses eine Bild überspringen – der Rest kommt trotzdem.
                 }
+                _state.value = SharedPhotos.Reading(distinct.size, index + 1)
             }
             _state.value = if (photos.isEmpty()) {
                 SharedPhotos.Failed
             } else {
-                SharedPhotos.Ready(photos, skipped = uris.distinct().size - photos.size)
+                SharedPhotos.Ready(photos, skipped = distinct.size - photos.size)
             }
         }
     }
@@ -84,6 +76,8 @@ class SharedPhotosViewModel : ViewModel() {
     }
 
     fun clear() {
+        // Abgebrochen: vorläufige Kopien wieder löschen.
+        (_state.value as? SharedPhotos.Ready)?.let { PhotoStaging.discard(it.photos) }
         _state.value = null
     }
 }

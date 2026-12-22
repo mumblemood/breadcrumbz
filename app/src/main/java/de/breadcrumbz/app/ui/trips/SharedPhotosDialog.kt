@@ -51,7 +51,11 @@ fun SharedPhotosDialog(
         title = {
             Text(
                 when (state) {
-                    is SharedPhotos.Reading -> "Fotos werden gelesen …"
+                    is SharedPhotos.Reading -> if (state.count > 1) {
+                        "Fotos werden gelesen … ${state.done} von ${state.count}"
+                    } else {
+                        "Fotos werden gelesen …"
+                    }
                     is SharedPhotos.Ready -> if (state.photos.size == 1) {
                         "1 Foto – in welche Reise?"
                     } else {

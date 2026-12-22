@@ -64,7 +64,13 @@ data class LooseImportResult(
     val estimated: Int = 0,
     /** Davon: noch ganz ohne Ort. */
     val withoutPlace: Int = 0,
-)
+) {
+    operator fun plus(other: LooseImportResult) = LooseImportResult(
+        added = added + other.added,
+        estimated = estimated + other.estimated,
+        withoutPlace = withoutPlace + other.withoutPlace,
+    )
+}
 
 /** Zustand für die Kartenansicht einer Reise. */
 class TripMapViewModel(
@@ -481,7 +487,7 @@ class TripMapViewModel(
             images.forEachIndexed { index, item ->
                 // Ein einzelnes schlechtes Foto darf den ganzen Import nicht umbringen.
                 val metadata = try {
-                    PhotoImporter.read(item.bytes)
+                    PhotoImporter.read(item.file)
                 } catch (_: Throwable) {
                     null
                 }
@@ -490,7 +496,7 @@ class TripMapViewModel(
                 val latitude = item.latitude ?: metadata?.latitude
                 val longitude = item.longitude ?: metadata?.longitude
                 val fileName = try {
-                    photoStore.save(item.bytes, item.mimeType)
+                    photoStore.saveFrom(item.file, item.mimeType)
                 } catch (_: Throwable) {
                     return@forEachIndexed
                 }
@@ -515,6 +521,8 @@ class TripMapViewModel(
                     // Dieses Bild überspringen, den Rest trotzdem übernehmen.
                 }
             }
+            // Vorläufige Kopien sind jetzt im Foto-Ordner – aufräumen.
+            images.forEach { runCatching { it.file.delete() } }
             if (created.isEmpty()) return@withContext
 
             // Zeit und Ort dürfen aus verschiedenen Bildern kommen: hat das
@@ -604,12 +612,12 @@ class TripMapViewModel(
             images.forEachIndexed { index, item ->
                 // Ein einzelnes schlechtes Foto darf den ganzen Import nicht umbringen.
                 val metadata = try {
-                    PhotoImporter.read(item.bytes)
+                    PhotoImporter.read(item.file)
                 } catch (_: Throwable) {
                     null
                 }
                 val fileName = try {
-                    photoStore.save(item.bytes, item.mimeType)
+                    photoStore.saveFrom(item.file, item.mimeType)
                 } catch (_: Throwable) {
                     return@forEachIndexed
                 }
@@ -634,6 +642,8 @@ class TripMapViewModel(
                     // Dieses Bild überspringen, den Rest trotzdem übernehmen.
                 }
             }
+            // Vorläufige Kopien sind jetzt im Foto-Ordner – aufräumen.
+            images.forEach { runCatching { it.file.delete() } }
             if (addedIds.isEmpty()) return@withContext LooseImportResult()
             // Fotos mit Ort an Foto-Pins hängen (bestehende oder neue).
             runCatching { clusterUnassigned() }
