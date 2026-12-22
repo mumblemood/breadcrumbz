@@ -3,8 +3,8 @@ name: Breadcrumbz bauen
 on:
   push:
     branches: [ main ]
-    # Änderungen nur an der Web-Ansicht bauen keine neue APK.
-    paths-ignore: [ 'web/**', '.github/workflows/pages.yml' ]
+    # Änderungen nur an Web-Ansicht oder README bauen keine neue APK.
+    paths-ignore: [ 'web/**', '.github/workflows/pages.yml', 'README.md', '.github/workflows/readme.yml', 'scripts/update-readme-link.sh' ]
   workflow_dispatch:
 
 permissions:
@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Code holen
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
 
       - name: Java einrichten
         uses: actions/setup-java@v4
@@ -38,9 +40,10 @@ jobs:
 
       # Titel der letzten Änderung ohne „v0.46: “ und „(#28)“. Die App zeigt
       # diesen Text im Update-Fenster hinter „Neu:“.
+      # Die automatischen README-Commits werden dabei übersprungen.
       - name: Kurztext zur Version schreiben
         run: |
-          git log -1 --format=%s \
+          git log -1 --invert-grep --grep='^README: Download-Link' --format=%s \
             | sed -E 's/^v[0-9.]+: *//; s/ *\(#[0-9]+\)$//' > release-text.txt
           cat release-text.txt
 

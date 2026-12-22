@@ -5,7 +5,7 @@ name: Zweig prüfen
 on:
   push:
     branches-ignore: [ main ]
-    paths-ignore: [ 'web/**', '.github/workflows/pages.yml' ]
+    paths-ignore: [ 'web/**', '.github/workflows/pages.yml', 'README.md', '.github/workflows/readme.yml', 'scripts/update-readme-link.sh' ]
 
 jobs:
   apk:
