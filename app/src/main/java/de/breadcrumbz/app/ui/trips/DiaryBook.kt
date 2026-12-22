@@ -838,7 +838,21 @@ private fun DiaryPageContent(
                 )
             }
             Row(
-                modifier = Modifier.clickable(enabled = editable) { placePickerOpen = true },
+                // Tippen: direkt die Ortsauswahl (Vollbild-Karte mit Suche).
+                // Lange drücken: vorhandenen Pin aus der Liste wählen.
+                modifier = if (editable) {
+                    Modifier.pointerInput(entry.id) {
+                        detectTapGestures(
+                            onTap = {
+                                viewModel.beginEntryPlacement(entry.id)
+                                onClose()
+                            },
+                            onLongPress = { placePickerOpen = true },
+                        )
+                    }
+                } else {
+                    Modifier
+                },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 PlacePinIcon(tint = bookMeta, size = dp(22f * s))

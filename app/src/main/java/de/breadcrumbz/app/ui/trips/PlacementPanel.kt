@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.breadcrumbz.app.data.place.PlaceHit
@@ -82,16 +83,13 @@ fun CenterNeedle(modifier: Modifier = Modifier) {
 }
 
 /**
- * Notizzettel oben auf der Karte im Ort-Modus: Suche nach Adresse oder
- * Koordinaten, „Hier setzen“ und „Abbrechen“.
+ * Suchfeld ganz oben auf der Vollbild-Karte im Ort-Modus: Adresse oder
+ * Koordinaten. „Hier setzen“ liegt unten (siehe [PlacementConfirmBar]).
  */
 @Composable
-fun PlacementPanel(
-    label: String,
+fun PlacementSearchBar(
     onSearch: suspend (String) -> List<PlaceHit>,
     onGoTo: (Double, Double) -> Unit,
-    onConfirm: () -> Unit,
-    onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var query by remember { mutableStateOf("") }
@@ -136,13 +134,6 @@ fun PlacementPanel(
             .border(2.dp, PanelInk, RoundedCornerShape(12.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        Text(label, color = PanelInk, style = MaterialTheme.typography.bodyMedium)
-        Text(
-            "Karte unter der Nadel verschieben – oder Adresse bzw. Koordinaten suchen.",
-            color = PanelInk.copy(alpha = 0.75f),
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             BasicTextField(
                 value = query,
@@ -160,7 +151,7 @@ fun PlacementPanel(
                 decorationBox = { inner ->
                     if (query.isEmpty()) {
                         Text(
-                            "z. B. Marienplatz München oder 48.137, 11.575",
+                            "Adresse oder Koordinaten suchen",
                             color = PanelInk.copy(alpha = 0.45f),
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
@@ -178,7 +169,7 @@ fun PlacementPanel(
                     modifier = Modifier.size(22.dp),
                 )
             } else {
-                TextButton(onClick = { runSearch() }) { Text("🔍 Suchen", color = PanelInk) }
+                TextButton(onClick = { runSearch() }) { Text("🔍", color = PanelInk) }
             }
         }
         note?.let {
@@ -208,12 +199,45 @@ fun PlacementPanel(
                 }
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-        ) {
-            TextButton(onClick = onCancel) { Text("Abbrechen", color = PanelInk) }
-            TextButton(onClick = onConfirm) { Text("📍 Hier setzen", color = NeedleRed) }
-        }
+    }
+}
+
+/** Unterer Rand im Ort-Modus: großer Knopf „Hier setzen“, daneben „Abbrechen“. */
+@Composable
+fun PlacementConfirmBar(
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .widthIn(max = 420.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Abbrechen",
+            color = PanelInk,
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier
+                .background(PanelPaper, RoundedCornerShape(24.dp))
+                .border(2.dp, PanelInk, RoundedCornerShape(24.dp))
+                .clickable(onClick = onCancel)
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+        )
+        Text(
+            "📍  Hier setzen",
+            color = Color.White,
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .weight(1f)
+                .background(NeedleRed, RoundedCornerShape(24.dp))
+                .border(2.dp, PanelInk, RoundedCornerShape(24.dp))
+                .clickable(onClick = onConfirm)
+                .padding(vertical = 14.dp),
+        )
     }
 }
