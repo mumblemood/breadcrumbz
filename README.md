@@ -41,9 +41,9 @@ veröffentlicht.
   Koordinaten, kein Konto). In den Einstellungen lässt sich das ausschalten.
   Punkte auf der Linie kannst du ziehen: langes Halten und Ziehen setzt einen
   eigenen Zwischenpunkt für die Routenführung.
+  Darunter liegt eine Anzeige der Luftlinie in Kilometern.
 - **Parkplatz merken:** Ist ein Pin als Parkplatz markiert, führt die Route
   nach einer Wanderung von selbst zu Fuß dorthin zurück und von dort weiter.
-  Darunter liegt eine Anzeige der Luftlinie in Kilometern.
 - **Tagebuch schreiben:** Zu einem Pin oder direkt über das „+" in der Karte
   legst du Einträge mit Titel und Text an. Mehrere Einträge pro Tag sind möglich.
   Datum und Ort kommen auf Wunsch aus dem ersten Foto; was du selbst einträgst,
