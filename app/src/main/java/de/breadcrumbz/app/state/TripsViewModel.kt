@@ -12,8 +12,6 @@ import de.breadcrumbz.app.domain.model.Trip
 import de.breadcrumbz.app.domain.repository.BreadcrumbzRepository
 import de.breadcrumbz.app.domain.util.chronologicalStops
 import de.breadcrumbz.app.domain.util.haversineMeters
-import de.breadcrumbz.app.domain.util.legModes
-import de.breadcrumbz.app.domain.util.routeLegs
 import de.breadcrumbz.app.domain.util.routeVisits
 import de.breadcrumbz.app.domain.util.tripTimeRange
 import kotlinx.coroutines.flow.SharingStarted
@@ -38,8 +36,6 @@ data class TripOverview(
     val distanceKm: Double = 0.0,
     /** Alle Pins in Reisereihenfolge (mit An-/Abreise) – für die echte Mini-Karte. */
     val routeStops: List<Stop> = emptyList(),
-    /** Verkehrsmittel je Abschnitt von [routeStops]. */
-    val routeModes: Map<String, TransportMode> = emptyMap(),
 )
 
 class TripsViewModel(
@@ -94,7 +90,6 @@ class TripsViewModel(
                 routePoints = ordered.map { it.latitude to it.longitude },
                 distanceKm = meters / 1_000.0,
                 routeStops = visits,
-                routeModes = legModes(routeLegs(visits), stored, trip.defaultTransportMode),
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
