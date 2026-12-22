@@ -1132,7 +1132,9 @@ fun TripMapScreen(
                     stackAtZoom = mapView.zoomLevelDouble
                     stackByTap = true
                     stackPhotoIds = ids
-                    highlightedPhotoId = ids.first()
+                    // Noch kein Foto gewählt: keins markieren. Sonst hob die Karte
+                    // das erste Foto hervor, die zl aber das in ihrer Mitte.
+                    highlightedPhotoId = null
                     mapView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 }
             },
