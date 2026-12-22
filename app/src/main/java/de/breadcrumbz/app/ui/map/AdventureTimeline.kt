@@ -828,7 +828,12 @@ fun AdventureTimeline(
                     }
                 }
                 .horizontalScroll(scrollState)
-                .onGloballyPositioned { timelineBounds = it.boundsInRoot() },
+                .onGloballyPositioned {
+                    // Eingeklappt ist nichts sichtbar: letzte Maße behalten,
+                    // sonst ordnet sich alles neu an und die Position springt.
+                    val bounds = it.boundsInRoot()
+                    if (bounds.width > 0f && bounds.height > 0f) timelineBounds = bounds
+                },
         ) {
             val viewportPx = with(density) { maxWidth.toPx() }
             val centerPixel = scrollState.value + viewportPx / 2f
