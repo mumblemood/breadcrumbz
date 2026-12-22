@@ -109,4 +109,8 @@ data class Photo(
     val createdAt: Long,
     /** Ort wurde aus Route/Einträgen geschätzt, nicht aus dem Foto gelesen. */
     val locationEstimated: Boolean = false,
+    /** Zeit und Ort beim Import – bleiben stehen, damit man zurücksetzen kann. */
+    val originalCapturedAt: Long? = null,
+    val originalLatitude: Double? = null,
+    val originalLongitude: Double? = null,
 )

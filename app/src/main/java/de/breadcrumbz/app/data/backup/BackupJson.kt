@@ -144,6 +144,9 @@ internal fun PhotoEntity.toJson() = JSONObject().apply {
     put("sortIndex", sortIndex)
     put("createdAt", createdAt)
     put("locationEstimated", locationEstimated)
+    putNullable("originalCapturedAt", originalCapturedAt)
+    putNullable("originalLatitude", originalLatitude)
+    putNullable("originalLongitude", originalLongitude)
 }
 
 internal fun JSONObject.toPhoto() = PhotoEntity(
@@ -160,6 +163,12 @@ internal fun JSONObject.toPhoto() = PhotoEntity(
     sortIndex = optInt("sortIndex", 0),
     createdAt = longOrNull("createdAt") ?: System.currentTimeMillis(),
     locationEstimated = optBoolean("locationEstimated", false),
+    // Alte Backups ohne Feld: Die Zeit war damals noch nicht änderbar.
+    originalCapturedAt = longOrNull(
+        if (has("originalCapturedAt")) "originalCapturedAt" else "capturedAt",
+    ),
+    originalLatitude = doubleOrNull("originalLatitude"),
+    originalLongitude = doubleOrNull("originalLongitude"),
 )
 
 internal fun PlaceNameEntity.toJson() = JSONObject().apply {

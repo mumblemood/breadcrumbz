@@ -176,6 +176,10 @@ class TripShareManager(
                     photo.copy(
                         fileName = name,
                         mimeType = if (reduced != null) "image/jpeg" else photo.mimeType,
+                        // Geänderte Orte/Zeiten nicht samt Ursprung weitergeben.
+                        originalCapturedAt = null,
+                        originalLatitude = null,
+                        originalLongitude = null,
                     ).toJson(),
                 )
             }
