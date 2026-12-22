@@ -2898,13 +2898,9 @@ fun TripMapScreen(
                             // Detail schließen, dann lange auf die Karte drücken.
                             diaryUnderKey = null
                             fullscreenKey = null
-                            // Foto im tbe: der Ort gehört zum Eintrag.
-                            val entryId = photos.firstOrNull { it.id == id }?.entryId
-                            if (entryId != null) {
-                                viewModel.beginEntryPlacement(entryId)
-                            } else {
-                                viewModel.beginPlacement(id)
-                            }
+                            // Jedes Foto hat seinen eigenen Ort – auch im tbe.
+                            // Der Ort des Eintrags bleibt davon unberührt.
+                            viewModel.beginPlacement(id)
                         }
                         PhotoAction.COVER -> {
                             viewModel.setCoverPhoto(id)
