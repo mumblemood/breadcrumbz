@@ -5,7 +5,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,6 +58,7 @@ import de.breadcrumbz.app.R
 import de.breadcrumbz.app.data.backup.BackupManager
 import de.breadcrumbz.app.data.settings.SettingsStore
 import de.breadcrumbz.app.data.share.TripShareManager
+import de.breadcrumbz.app.data.update.AppUpdater
 import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.model.Trip
 import de.breadcrumbz.app.state.TripsViewModel
@@ -83,10 +86,13 @@ fun TripsScreen(
     onOpenTrip: (String) -> Unit,
     onRefreshPlaces: () -> Unit,
     settingsStore: SettingsStore,
+    updater: AppUpdater,
+    showUpdates: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val overviews by viewModel.overviews.collectAsStateWithLifecycle()
     val onlineRouting by settingsStore.onlineRouting.collectAsStateWithLifecycle()
+    val autoUpdateCheck by settingsStore.autoUpdateCheck.collectAsStateWithLifecycle()
     val sortedTrips = remember(overviews) {
         overviews.sortedByDescending { it.trip.createdAt }
     }
@@ -96,6 +102,7 @@ fun TripsScreen(
 
     var menuExpanded by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var backupRunning by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
     var showEditor by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -111,9 +118,13 @@ fun TripsScreen(
         ActivityResultContracts.CreateDocument("application/zip"),
     ) { uri ->
         if (uri != null) {
-            scope.launch(Dispatchers.IO) {
-                val message = backupManager.exportTo(uri)
-                withContext(Dispatchers.Main) { toast(message) }
+            backupRunning = true
+            scope.launch {
+                try {
+                    toast(withContext(Dispatchers.IO) { backupManager.exportTo(uri) })
+                } finally {
+                    backupRunning = false
+                }
             }
         }
     }
@@ -215,6 +226,13 @@ fun TripsScreen(
                                 },
                             )
                             DropdownMenuItem(
+                                text = { Text("Nach Updates suchen") },
+                                onClick = {
+                                    menuExpanded = false
+                                    updater.checkNow()
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Info") },
                                 onClick = {
                                     menuExpanded = false
@@ -271,6 +289,14 @@ fun TripsScreen(
         }
     }
 
+    if (showUpdates) {
+        UpdateDialog(
+            updater = updater,
+            backupRunning = backupRunning,
+            onBackup = { exportLauncher.launch("breadcrumbz-backup.zip") },
+        )
+    }
+
     if (showInfo) {
         InfoDialog(onDismiss = { showInfo = false })
     }
@@ -280,7 +306,7 @@ fun TripsScreen(
             onDismissRequest = { showSettings = false },
             title = { Text("Einstellungen") },
             text = {
-                Column {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(
                         "Alle Daten bleiben lokal auf diesem Gerät. Es gibt kein Konto " +
                             "und keinen Cloud-Zwang. Karten werden lokal zwischengespeichert.",
@@ -304,6 +330,21 @@ fun TripsScreen(
                         Switch(
                             checked = onlineRouting,
                             onCheckedChange = { settingsStore.setOnlineRouting(it) },
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Automatisch nach Updates suchen")
+                            Text(
+                                "Sieht höchstens einmal am Tag beim Start auf GitHub nach. " +
+                                    "Reisedaten werden dabei nicht gesendet.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Switch(
+                            checked = autoUpdateCheck,
+                            onCheckedChange = { settingsStore.setAutoUpdateCheck(it) },
                         )
                     }
                     Spacer(Modifier.height(12.dp))

@@ -28,8 +28,37 @@ class SettingsStore(context: Context) {
             prefs.edit().putString(KEY_SENDER_NAME, value.trim()).apply()
         }
 
+    private val _autoUpdateCheck = MutableStateFlow(
+        prefs.getBoolean(KEY_AUTO_UPDATE_CHECK, true),
+    )
+    /** Einmal am Tag beim Start nach einer neuen Version sehen. */
+    val autoUpdateCheck: StateFlow<Boolean> = _autoUpdateCheck.asStateFlow()
+
+    fun setAutoUpdateCheck(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_UPDATE_CHECK, enabled).apply()
+        _autoUpdateCheck.value = enabled
+    }
+
+    /** Zeitpunkt der letzten erfolgreichen Suche nach Updates. */
+    var lastUpdateCheck: Long
+        get() = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_LAST_UPDATE_CHECK, value).apply()
+        }
+
+    /** Merkt sich, dass gerade die Installations-Erlaubnis geholt wird. */
+    var updateInstallPending: Boolean
+        get() = prefs.getBoolean(KEY_UPDATE_INSTALL_PENDING, false)
+        set(value) {
+            // commit: Android kann die App direkt danach beenden.
+            prefs.edit().putBoolean(KEY_UPDATE_INSTALL_PENDING, value).commit()
+        }
+
     private companion object {
         const val KEY_ONLINE_ROUTING = "online_routing"
         const val KEY_SENDER_NAME = "sender_name"
+        const val KEY_AUTO_UPDATE_CHECK = "auto_update_check"
+        const val KEY_LAST_UPDATE_CHECK = "last_update_check"
+        const val KEY_UPDATE_INSTALL_PENDING = "update_install_pending"
     }
 }

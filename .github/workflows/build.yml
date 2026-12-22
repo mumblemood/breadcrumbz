@@ -36,6 +36,14 @@ jobs:
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "APK heißt jetzt $NAME"
 
+      # Titel der letzten Änderung ohne „v0.46: “ und „(#28)“. Die App zeigt
+      # diesen Text im Update-Fenster hinter „Neu:“.
+      - name: Kurztext zur Version schreiben
+        run: |
+          git log -1 --format=%s \
+            | sed -E 's/^v[0-9.]+: *//; s/ *\(#[0-9]+\)$//' > release-text.txt
+          cat release-text.txt
+
       - name: Alte APK-Dateien entfernen
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -54,5 +62,5 @@ jobs:
           name: Breadcrumbz - neueste Testversion
           prerelease: true
           overwrite_files: true
-          body: Automatisch aus dem Hauptzweig gebaut. APK herunterladen und auf dem Handy installieren.
+          body_path: release-text.txt
           files: ${{ steps.apk_name.outputs.name }}

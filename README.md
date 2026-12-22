@@ -58,6 +58,12 @@ veröffentlicht.
   löscht nichts: Neues kommt dazu, Vorhandenes wird nur ersetzt, wenn das
   Backup neuer ist.
 
+- **Aktuell bleiben:** Einmal am Tag sieht die App beim Start auf GitHub nach,
+  ob es eine neue Version gibt, lädt sie auf Wunsch herunter und übergibt sie
+  dem Android-Installer. Alle Daten bleiben dabei erhalten. Von Hand geht es über
+  **Menü → Nach Updates suchen**; die automatische Suche lässt sich in den
+  Einstellungen ausschalten. Reisedaten werden dabei nicht gesendet.
+
 ## So kommst du los
 
 1. Öffne Breadcrumbz und tippe auf das „+" in der Reisenliste.
