@@ -1,5 +1,6 @@
 package de.breadcrumbz.app.ui.map
 
+import android.graphics.Canvas
 import android.graphics.DashPathEffect
 import de.breadcrumbz.app.data.route.OnlineRoute
 import de.breadcrumbz.app.domain.model.RouteChoice
@@ -10,6 +11,7 @@ import de.breadcrumbz.app.domain.util.haversineMeters
 import de.breadcrumbz.app.domain.util.segmentKey
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
+import org.osmdroid.views.Projection
 import org.osmdroid.views.overlay.Polyline
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -180,12 +182,18 @@ object RouteStyling {
                     } else {
                         trackPaths.add(TrackPath(points, track, subtle))
                     }
-                    // Unsichtbare Linien behalten Tippen und Routenverlauf bei.
-                    add(underLine(mapView, points, subtle).apply { color = 0 })
-                    add(topLine(mapView, points, subtle) { _, _, point ->
-                        onLineClick(point ?: GeoPoint(to.latitude, to.longitude))
-                        true
-                    }.apply { color = 0 })
+                    // Nur zum Antippen, die Spur selbst zeichnet TrackOverlay.
+                    add(
+                        TapLine(mapView).apply {
+                            setPoints(points)
+                            width = if (subtle) SUBTLE_LINE_WIDTH else LINE_WIDTH
+                            infoWindow = null
+                            setOnClickListener { _, _, point ->
+                                onLineClick(point ?: GeoPoint(to.latitude, to.longitude))
+                                true
+                            }
+                        },
+                    )
                     continue
                 }
                 add(underLine(mapView, points, subtle))
@@ -195,6 +203,11 @@ object RouteStyling {
                 })
             }
         }
+    }
+
+    /** Reagiert auf Tippen, zeichnet aber nichts – das spart bei jedem Bild Arbeit. */
+    private class TapLine(mapView: MapView) : Polyline(mapView) {
+        override fun draw(canvas: Canvas, projection: Projection) = Unit
     }
 
     /** Blasse, dünne Variante für An- und Abreise. */

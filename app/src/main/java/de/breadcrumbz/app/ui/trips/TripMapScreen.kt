@@ -68,6 +68,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,6 +104,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -135,6 +138,8 @@ import de.breadcrumbz.app.domain.util.realStopId
 import de.breadcrumbz.app.domain.util.routeLegs
 import de.breadcrumbz.app.domain.util.routeVisits
 import de.breadcrumbz.app.domain.util.VisibleRow
+import de.breadcrumbz.app.domain.util.RoutePath
+import de.breadcrumbz.app.domain.util.RouteSpot
 import de.breadcrumbz.app.domain.util.currentListKey
 import de.breadcrumbz.app.domain.util.rowIndexFor
 import de.breadcrumbz.app.domain.util.segmentKey
@@ -146,6 +151,8 @@ import de.breadcrumbz.app.state.DuplicateCleanup
 import de.breadcrumbz.app.state.LooseImportResult
 import de.breadcrumbz.app.state.TripMapViewModel
 import de.breadcrumbz.app.ui.map.AdventureTimeline
+import de.breadcrumbz.app.ui.map.MapCamera
+import de.breadcrumbz.app.ui.map.ScrollSync
 import de.breadcrumbz.app.ui.map.PinInteractionOverlay
 import de.breadcrumbz.app.ui.map.ModeStampOverlay
 import de.breadcrumbz.app.ui.map.StampPath
@@ -170,6 +177,7 @@ import de.breadcrumbz.app.ui.theme.TransportIcon
 import de.breadcrumbz.app.ui.theme.iconRes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.osmdroid.events.MapListener
@@ -189,6 +197,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -244,13 +253,6 @@ internal fun paperTileFilter() = ColorMatrixColorFilter(
 /** Ein gemeinsames Ziel für beide Richtungen der Karten-/Zeitleisten-Synchronisation. */
 private data class SyncTarget(
     val key: String?,
-    val origin: String,
-    val seq: Long,
-)
-
-/** Fortlaufende Reiseposition für Karte, Zeitleiste und Schieberegler. */
-private data class ScrollSync(
-    val fraction: Float,
     val origin: String,
     val seq: Long,
 )
@@ -323,12 +325,14 @@ private sealed interface SegmentDialog {
  */
 @Composable
 private fun RouteScrollbar(
-    fraction: Float,
+    /** Als Funktion: Beim Wischen wird nur neu gezeichnet, nicht neu aufgebaut. */
+    fraction: () -> Float,
     mode: TransportMode,
     onFraction: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
+    val moveTo by rememberUpdatedState(onFraction)
     var width by remember { mutableStateOf(0f) }
     val thumbPx = with(density) { 36.dp.toPx() }
     val padPx = with(density) { 12.dp.toPx() }
@@ -345,7 +349,7 @@ private fun RouteScrollbar(
             // Für die Vorlesefunktion ein normaler Schieberegler.
             .semantics {
                 contentDescription = "Position in der Reise"
-                progressBarRangeInfo = ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f)
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction().coerceIn(0f, 1f), 0f..1f)
                 setProgress { target ->
                     onFraction(target.coerceIn(0f, 1f))
                     true
@@ -353,11 +357,11 @@ private fun RouteScrollbar(
             }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures { change, _ ->
-                    onFraction(fractionAt(change.position.x))
+                    moveTo(fractionAt(change.position.x))
                 }
             }
             .pointerInput(Unit) {
-                detectTapGestures { offset -> onFraction(fractionAt(offset.x)) }
+                detectTapGestures { offset -> moveTo(fractionAt(offset.x)) }
             },
     ) {
         val usable = (width - thumbPx - padPx * 2f).coerceAtLeast(1f)
@@ -382,7 +386,7 @@ private fun RouteScrollbar(
             val y = size.height / 2f
             val startX = padPx + thumbPx / 2f - 6.dp.toPx()
             val endX = size.width - padPx - thumbPx / 2f + 6.dp.toPx()
-            val thumbX = padPx + thumbPx / 2f - 6.dp.toPx() + fraction * usable
+            val thumbX = padPx + thumbPx / 2f - 6.dp.toPx() + fraction() * usable
             val dash = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 5.dp.toPx()))
             drawLine(
                 color = Sepia.copy(alpha = 0.45f),
@@ -417,7 +421,7 @@ private fun RouteScrollbar(
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .offset(x = with(density) { (padPx - 6.dp.toPx() + fraction * usable).toDp() })
+                .offset { IntOffset((padPx - 6.dp.toPx() + fraction() * usable).roundToInt(), 0) }
                 .size(36.dp)
                 .shadow(3.dp, CircleShape)
                 .background(PaperCard, CircleShape)
@@ -429,7 +433,10 @@ private fun RouteScrollbar(
     }
 }
 
-/** So viele Vorschaubilder kommen beim Laden auf einmal dazu. */
+/**
+ * So viele Vorschaubilder kommen beim Laden zuerst dazu, danach jeweils doppelt
+ * so viele: Nach jedem Schub ordnet sich die ganze zl neu an.
+ */
 private const val THUMBNAIL_BATCH = 24
 
 /**
@@ -446,7 +453,13 @@ private fun rememberThumbnails(
     LaunchedEffect(files) {
         // Gelöschte Fotos freigeben.
         if (loaded.keys.any { it !in files }) loaded = loaded.filterKeys { it in files }
-        files.filterKeys { it !in loaded }.entries.chunked(THUMBNAIL_BATCH).forEach { batch ->
+        val missing = files.filterKeys { it !in loaded }.entries.toList()
+        var start = 0
+        var size = THUMBNAIL_BATCH
+        while (start < missing.size) {
+            val batch = missing.subList(start, minOf(start + size, missing.size))
+            start += size
+            size *= 2
             val fresh = withContext(Dispatchers.IO) {
                 batch.mapNotNull { (id, fileName) ->
                     ensureActive()
@@ -477,6 +490,9 @@ private fun formatDate(time: Long?, withYear: Boolean = false): String {
     val pattern = if (withYear) "dd.MM.yyyy HH:mm" else "dd.MM.yyyy"
     return SimpleDateFormat(pattern, Locale.GERMANY).format(Date(time))
 }
+
+/** Route und die Stelle jedes zl-Elements darauf (-1 = nicht an der Linie). */
+private class AlignedRoute(val path: RoutePath, val indexOf: Map<String, Int>)
 
 /** Mitte und Zoomstufe, mit der ein zl-Element „gut sichtbar“ ist. */
 private data class ItemView(val center: GeoPoint, val zoom: Double)
@@ -535,16 +551,13 @@ fun TripMapScreen(
     val listHeaderPx = with(LocalDensity.current) { 48.dp.roundToPx() }
 
     var didCenter by remember { mutableStateOf(false) }
-    var mapZoom by remember { mutableStateOf(14f) }
     /** Rohwert der Karte; wird erst nach kurzer Ruhe weitergegeben. */
     var rawMapCenter by remember { mutableStateOf<GeoPoint?>(null) }
-    var mapCenter by remember { mutableStateOf<GeoPoint?>(null) }
     /** Kurz nach einer programmgesteuerten Bewegung kein Echo zurückschicken. */
     var syncLockUntil by remember { mutableStateOf(0L) }
     var syncSeq by remember { mutableStateOf(0L) }
     var syncTarget by remember { mutableStateOf<SyncTarget?>(null) }
     var scrollSync by remember { mutableStateOf(ScrollSync(0f, "start", 0L)) }
-    var lastTimelineMoveAt by remember { mutableStateOf(0L) }
     var fullscreenKey by remember { mutableStateOf<String?>(null) }
     /** Tagebuch, das unter einem daraus geöffneten Polaroid offen bleibt. */
     var diaryUnderKey by remember { mutableStateOf<String?>(null) }
@@ -572,7 +585,7 @@ fun TripMapScreen(
     var zoomOutToCurrent by remember { mutableStateOf(false) }
     var didRequestEmptyLocation by remember { mutableStateOf(false) }
     var mapBounds by remember { mutableStateOf(Rect.Zero) }
-    /** Foto, das auf Karte und Zeitleiste sanft leuchtet. */
+    /** Zuletzt geöffnetes Foto: roter Rahmen auf Karte und Zeitleiste, bis man weiterwischt. */
     var highlightedPhotoId by remember { mutableStateOf<String?>(null) }
     /** Springt die Zeitleiste gezielt zu einem Foto, statt nach Kartennähe zu raten. */
     var focusKey by remember { mutableStateOf<String?>(null) }
@@ -595,6 +608,7 @@ fun TripMapScreen(
             .groupBy { it.entryId.orEmpty() }
             .mapValues { entry -> entry.value.map { it.id } }
     }
+    val entryBodies = remember(allEntries) { allEntries.associate { it.id to it.body } }
     val photoTimes = remember(photos) {
         photos.associate { it.id to (it.capturedAt ?: it.createdAt) }
     }
@@ -1004,6 +1018,15 @@ fun TripMapScreen(
         }
     }
 
+    /** Weiche Kartenfahrt beim Wischen und Einrasten der zl. */
+    val camera = remember {
+        MapCamera(mapView, scope) {
+            // Von der zl gezogen: Die Karte meldet das nicht als Wischen zurück.
+            syncLockUntil = maxOf(syncLockUntil, System.currentTimeMillis() + 300L)
+            rawMapCenter = null
+        }
+    }
+
     val locationOverlay = remember {
         MyLocationNewOverlay(GpsMyLocationProvider(context), mapView)
     }
@@ -1026,7 +1049,6 @@ fun TripMapScreen(
             override fun onZoom(event: ZoomEvent?): Boolean {
                 val now = System.currentTimeMillis()
                 if (focusKey != null && now - lastFocusAt > 600L) focusKey = null
-                mapZoom = mapView.zoomLevelDouble.toFloat()
                 if (now >= syncLockUntil) {
                     rawMapCenter = GeoPoint(
                         mapView.mapCenter.latitude,
@@ -1061,10 +1083,10 @@ fun TripMapScreen(
             if (point != null) {
                 // Programmbewegung darf nicht als Nutzer-Wisch zurückkommen.
                 rawMapCenter = null
-                mapCenter = point
                 fractionForGeo(point)?.let { fraction ->
                     scrollSync = ScrollSync(fraction, "focus", syncSeq)
                 }
+                camera.stop()
                 mapView.controller.animateTo(
                     point,
                     mapView.zoomLevelDouble,
@@ -1176,6 +1198,7 @@ fun TripMapScreen(
                 GeoPoint(pin.startLatitude, pin.startLongitude)
             else -> null
         } ?: return@LaunchedEffect
+        camera.stop()
         mapView.controller.animateTo(point, maxOf(mapView.zoomLevelDouble, 15.0), 600L)
     }
 
@@ -1397,6 +1420,39 @@ fun TripMapScreen(
         )
     }
 
+    // Pins nur neu bauen, wenn sich an ihnen etwas ändert – nicht jedes Mal,
+    // wenn ein anderes Foto in die Mitte der zl kommt.
+    remember(stops, activeStopId) {
+        markers.clear()
+        stops.forEach { stop ->
+            val marker = Marker(mapView)
+            marker.position = GeoPoint(stop.latitude, stop.longitude)
+            marker.title = stop.title
+            marker.snippet = ""
+            marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+
+            val icon = ContextCompat.getDrawable(
+                context,
+                if (stop.isParking) R.drawable.ic_parking_marker else R.drawable.ic_stop_marker,
+            )?.mutate()
+            icon?.let {
+                // Ausgewählter Pin: 1,5× größer, Spitze bleibt auf dem Ort.
+                val factor = if (stop.id == activeStopId) 1.5f else 1f
+                val width = (it.intrinsicWidth * factor).roundToInt()
+                val height = (it.intrinsicHeight * factor).roundToInt()
+                // osmdroid setzt den Anker selbst (unten mittig).
+                // Doppelte Offsets würden den Pin verschieben.
+                it.setBounds(0, 0, width, height)
+                marker.icon = it
+            }
+            marker.isDraggable = false
+            // Nicht als eigenes Overlay: die Polaroid-Ebene zeichnet jeden
+            // Pin zusammen mit seinen Fotos.
+            markers[stop.id] = marker
+        }
+        markers.size
+    }
+
     // Griffe auf der Linie: ziehen verschiebt, langes Halten setzt einen neuen Punkt.
     val routeEditOverlay = remember(mapView, waypoints, routeEditSegments) {
         RouteEditOverlay(
@@ -1456,6 +1512,7 @@ fun TripMapScreen(
             locationOverlay.enableMyLocation()
             val zoom = if (zoomOutToCurrent) fillZoom(mapView) else 15.0
             zoomOutToCurrent = false
+            camera.stop()
             focusCurrentPosition(mapView, locationOverlay, zoom)
         }
     }
@@ -1492,7 +1549,16 @@ fun TripMapScreen(
     DisposableEffect(mapView) {
         mapView.onResume()
         mapView.addMapListener(mapListener)
+        // Finger auf der Karte: Die Fahrt endet sofort, der Finger führt.
+        mapView.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                camera.stop()
+                syncLockUntil = 0L
+            }
+            false
+        }
         onDispose {
+            camera.stop()
             mapView.removeMapListener(mapListener)
             mapView.onPause()
             mapView.onDetach()
@@ -1512,10 +1578,10 @@ fun TripMapScreen(
                     syncLockUntil = System.currentTimeMillis() + 700L
                     val point = GeoPoint(stop.latitude, stop.longitude)
                     rawMapCenter = null
-                    mapCenter = point
                     fractionForGeo(point)?.let { fraction ->
                         scrollSync = ScrollSync(fraction, "focus", syncSeq)
                     }
+                    camera.stop()
                     focusStop(mapView, stop.latitude, stop.longitude)
                     fullscreenKey = "stop-${stop.id}"
                     viewModel.selectStop(stop.id)
@@ -1529,10 +1595,10 @@ fun TripMapScreen(
                     if (point != null) {
                         syncLockUntil = System.currentTimeMillis() + 700L
                         rawMapCenter = null
-                        mapCenter = point
                         fractionForGeo(point)?.let { fraction ->
                             scrollSync = ScrollSync(fraction, "focus", syncSeq)
                         }
+                        camera.stop()
                         mapView.controller.animateTo(
                             point,
                             mapView.zoomLevelDouble,
@@ -1591,55 +1657,45 @@ fun TripMapScreen(
         ItemView(box.centerWithDateLine, boxZoom(box).coerceIn(10.0, 17.0))
     }
 
-    // Die gezeichnete Route als eine durchgehende Punktfolge mit Längen.
-    val routeFollow = remember(routeLines) {
-        val path = routeLines.filterIndexed { index, _ -> index % 2 == 1 }
-            .flatMap { it.actualPoints }
-        val lengths = DoubleArray(path.size)
-        for (index in 1 until path.size) {
-            lengths[index] = lengths[index - 1] + path[index - 1].distanceToAsDouble(path[index])
+    // Die gezeichnete Route als eine durchgehende Punktfolge. Die Zuordnung der
+    // Elemente rechnet im Hintergrund; bis dahin fährt die Karte geradeaus.
+    val alignedRoute by produceState<AlignedRoute?>(null, routeLines, timeline, geoPath) {
+        val lines = legs.map { leg -> legPaths[leg.key].orEmpty() }
+        val stationIndex = HashMap<String, Int>()
+        routeStations.forEachIndexed { index, stop -> stationIndex.putIfAbsent(stop.id, index) }
+        val spots = timeline.map { item ->
+            geoFor(item)?.let { RouteSpot(it.latitude, it.longitude, stationIndex[item.stopId]) }
         }
-        path to lengths
-    }
-    val routeIndexCache = remember(routeFollow) { mutableMapOf<String, Int>() }
-
-    fun nearestRouteIndex(point: GeoPoint, from: Int): Int {
-        val path = routeFollow.first
-        var best = from
-        var bestDistance = Double.MAX_VALUE
-        for (index in from until path.size) {
-            val distance = path[index].distanceToAsDouble(point)
-            if (distance < bestDistance) {
-                bestDistance = distance
-                best = index
+        val ids = timeline.map { it.id }
+        value = withContext(Dispatchers.Default) {
+            val count = lines.sumOf { it.size }
+            val latitudes = DoubleArray(count)
+            val longitudes = DoubleArray(count)
+            val starts = IntArray(lines.size + 1)
+            var at = 0
+            lines.forEachIndexed { index, line ->
+                starts[index] = at.coerceAtMost((count - 1).coerceAtLeast(0))
+                line.forEach { point ->
+                    latitudes[at] = point.latitude
+                    longitudes[at] = point.longitude
+                    at++
+                }
             }
+            starts[lines.size] = (count - 1).coerceAtLeast(0)
+            val path = RoutePath(latitudes, longitudes, starts)
+            val aligned = path.align(spots)
+            AlignedRoute(path, ids.indices.associate { ids[it] to aligned[it] })
         }
-        // Liegt der Punkt weit weg von der Linie, folgen wir ihr dort nicht.
-        return if (bestDistance < 3_000.0) best else -1
     }
 
     fun routePointBetween(a: GeoPoint, b: GeoPoint, keyA: String, keyB: String, part: Float): GeoPoint {
-        val straight = GeoPoint(
+        val route = alignedRoute
+        val onRoute = route?.path?.between(
+            route.indexOf[keyA] ?: -1, route.indexOf[keyB] ?: -1, part,
+        )
+        return onRoute?.let { GeoPoint(it.latitude, it.longitude) } ?: GeoPoint(
             a.latitude + (b.latitude - a.latitude) * part,
             a.longitude + (b.longitude - a.longitude) * part,
-        )
-        val (path, lengths) = routeFollow
-        if (path.size < 2 || keyA == keyB) return straight
-        val ia = routeIndexCache.getOrPut(keyA) { nearestRouteIndex(a, 0) }
-        if (ia < 0) return straight
-        val ib = routeIndexCache.getOrPut("$keyA>$keyB") { nearestRouteIndex(b, ia) }
-        if (ib <= ia) return straight
-        val target = lengths[ia] + (lengths[ib] - lengths[ia]) * part
-        var index = ia
-        while (index < ib && lengths[index + 1] < target) index++
-        if (index >= ib) return path[ib]
-        val span = (lengths[index + 1] - lengths[index]).coerceAtLeast(0.001)
-        val t = ((target - lengths[index]) / span).coerceIn(0.0, 1.0)
-        val p = path[index]
-        val q = path[index + 1]
-        return GeoPoint(
-            p.latitude + (q.latitude - p.latitude) * t,
-            p.longitude + (q.longitude - p.longitude) * t,
         )
     }
 
@@ -1665,11 +1721,7 @@ fun TripMapScreen(
         viewModel.beginNewStop(time, start?.latitude, start?.longitude)
     }
 
-    var itemZoomUntil by remember { mutableStateOf(0L) }
-    var lastFollowAt by remember { mutableStateOf(0L) }
-
     fun followRoute(previousKey: String, nextKey: String, part: Float) {
-        val now = System.currentTimeMillis()
         // Verlässt man den Bereich des eingerasteten Elements, schließen sich die Stapel.
         val stay = (previousKey == autoStackKey && part < 0.3f) ||
             (nextKey == autoStackKey && part > 0.7f)
@@ -1677,9 +1729,8 @@ fun TripMapScreen(
             autoStackKey = null
             stackPhotoIds = emptyList()
         }
-        if (now < itemZoomUntil) return
-        if (now - lastFollowAt < 16L) return
-        lastFollowAt = now
+        // Wer weiterwischt, will weiterfahren: Das zuletzt geöffnete Foto ist erledigt.
+        highlightedPhotoId = null
         val itemA = timeline.firstOrNull { it.id == previousKey } ?: return
         val itemB = timeline.firstOrNull { it.id == nextKey } ?: return
         val geoA = geoFor(itemA) ?: geoFor(itemB) ?: return
@@ -1688,19 +1739,26 @@ fun TripMapScreen(
         // nie die aktuelle (vielleicht weit herausgezoomte) Stufe übernehmen.
         val viewA = itemView(previousKey) ?: ItemView(geoA, 14.5)
         val viewB = itemView(nextKey) ?: ItemView(geoB, viewA.zoom)
-        // Rund um jedes Element bleibt die Karte eine Weile stehen (Ausschnitt
-        // und Zoom rasten ein) und gleitet erst dazwischen weich weiter.
-        val hold = 0.3f
+        // Direkt am Element steht die Karte kurz, dazwischen fährt sie die
+        // Route entlang. Mit 0.3 stand sie auf über der Hälfte des Wegs still,
+        // das Wischen fühlte sich dann nicht mehr nach Fahren an.
+        val hold = 0.12f
         val part = ((part - hold) / (1f - 2f * hold)).coerceIn(0f, 1f).let { t ->
             t * t * (3f - 2f * t)
         }
         val onRoute = routePointBetween(geoA, geoB, previousKey, nextKey, part)
-        // Versatz zur Bildmitte gleitet mit, damit nichts springt.
+        // An den Elementen genau dort, wo die Karte auch einrastet, unterwegs
+        // auf der Linie: Der Unterschied blendet auf dem ersten und letzten
+        // Stück weich aus. So springt nichts, auch wenn ein Foto abseits liegt.
+        val startA = routePointBetween(geoA, geoB, previousKey, nextKey, 0f)
+        val endB = routePointBetween(geoA, geoB, previousKey, nextKey, 1f)
+        val nearA = (1f - part) * (1f - part) * (1f - part)
+        val nearB = part * part * part
         val center = GeoPoint(
-            onRoute.latitude + (viewA.center.latitude - geoA.latitude) * (1 - part) +
-                (viewB.center.latitude - geoB.latitude) * part,
-            onRoute.longitude + (viewA.center.longitude - geoA.longitude) * (1 - part) +
-                (viewB.center.longitude - geoB.longitude) * part,
+            onRoute.latitude + (viewA.center.latitude - startA.latitude) * nearA +
+                (viewB.center.latitude - endB.latitude) * nearB,
+            onRoute.longitude + (viewA.center.longitude - startA.longitude) * nearA +
+                (viewB.center.longitude - endB.longitude) * nearB,
         )
         // Zoom: von Element zu Element gleiten; auf langen Wegen dazwischen
         // weich herauszoomen, sodass der Abschnitt sichtbar wird.
@@ -1712,21 +1770,7 @@ fun TripMapScreen(
             val dip = (base - legZoom).coerceIn(0.0, 2.5)
             zoom = base - dip * sin(Math.PI * part)
         }
-        // Solange die zl die Karte zieht, meldet die Karte ihre Position
-        // nicht zurück – sonst ziehen beide gegeneinander und es springt.
-        syncLockUntil = now + 600L
-        rawMapCenter = null
-        mapCenter = center
-        val target = zoom.coerceIn(mapView.minZoomLevel, 17.0)
-        if (abs(mapView.zoomLevelDouble - target) > 1.5) {
-            // Großer Sprung (z. B. aus der Gesamtansicht): einmal weich hinzoomen.
-            itemZoomUntil = now + 450L
-            syncLockUntil = now + 650L
-            mapView.controller.animateTo(center, target, 450L)
-            return
-        }
-        mapView.controller.setZoom(target)
-        mapView.controller.setCenter(center)
+        camera.glideTo(center, zoom.coerceIn(mapView.minZoomLevel, 17.0), MapCamera.FOLLOW_MS)
     }
 
     /** Die zl ist eingerastet: sanft auf alles zoomen, was dazugehört. */
@@ -1744,27 +1788,25 @@ fun TripMapScreen(
             stackPhotoIds = emptyList()
             autoStackKey = null
         }
-        val now = System.currentTimeMillis()
-        itemZoomUntil = now + 700L
-        syncLockUntil = now + 900L
-        rawMapCenter = null
-        mapCenter = view.center
-        mapView.controller.animateTo(view.center, view.zoom, 650L)
+        camera.glideTo(view.center, view.zoom, MapCamera.SETTLE_MS)
     }
 
     // Die Karte meldet viele Scroll-Ereignisse. Die Position wird kurz
     // geglättet und fortlaufend an Zeitleiste und Schieberegler gegeben.
-    LaunchedEffect(rawMapCenter) {
-        val center = rawMapCenter ?: return@LaunchedEffect
-        delay(90L)
-        if (System.currentTimeMillis() < syncLockUntil) return@LaunchedEffect
-        mapCenter = center
-        val fraction = fractionForGeo(center) ?: return@LaunchedEffect
-        syncTarget = null
-        focusKey = null
-        if (scrollSync.origin != "map" || abs(fraction - scrollSync.fraction) > 0.004f) {
-            syncSeq += 1
-            scrollSync = ScrollSync(fraction, "map", syncSeq)
+    // Nicht im Aufbau gelesen: sonst baut jede Kartenbewegung alles neu auf.
+    val liveFractionForGeo = rememberUpdatedState<(GeoPoint) -> Float?>({ fractionForGeo(it) })
+    LaunchedEffect(Unit) {
+        snapshotFlow { rawMapCenter }.collectLatest { center ->
+            if (center == null) return@collectLatest
+            delay(90L)
+            if (System.currentTimeMillis() < syncLockUntil) return@collectLatest
+            val fraction = liveFractionForGeo.value(center) ?: return@collectLatest
+            syncTarget = null
+            focusKey = null
+            if (scrollSync.origin != "map" || abs(fraction - scrollSync.fraction) > 0.004f) {
+                syncSeq += 1
+                scrollSync = ScrollSync(fraction, "map", syncSeq)
+            }
         }
     }
 
@@ -2165,37 +2207,6 @@ fun TripMapScreen(
                         // Sie werden nur kleiner, niemals durch Clustering ersetzt.
                         view.overlays.add(polaroidOverlay)
 
-                        markers.clear()
-                        stops.forEach { stop ->
-                            val marker = Marker(view)
-                            marker.position = GeoPoint(stop.latitude, stop.longitude)
-                            marker.title = stop.title
-                            marker.snippet = ""
-                            marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-
-                            val icon = ContextCompat.getDrawable(
-                                context,
-                                if (stop.isParking) {
-                                    R.drawable.ic_parking_marker
-                                } else {
-                                    R.drawable.ic_stop_marker
-                                },
-                            )?.mutate()
-                            icon?.let {
-                                // Ausgewählter Pin: 1,5× größer, Spitze bleibt auf dem Ort.
-                                val factor = if (stop.id == activeStopId) 1.5f else 1f
-                                val width = (it.intrinsicWidth * factor).roundToInt()
-                                val height = (it.intrinsicHeight * factor).roundToInt()
-                                // osmdroid setzt den Anker selbst (unten mittig).
-                                // Doppelte Offsets würden den Pin verschieben.
-                                it.setBounds(0, 0, width, height)
-                                marker.icon = it
-                            }
-                            marker.isDraggable = false
-                            // Nicht als eigenes Overlay: die Polaroid-Ebene
-                            // zeichnet jeden Pin zusammen mit seinen Fotos.
-                            markers[stop.id] = marker
-                        }
                         view.overlays.add(pinOverlay)
                         // Empfangene Reise: keine Griffe zum Verbiegen der Linie.
                         if (!readOnly) view.overlays.add(routeEditOverlay)
@@ -2267,6 +2278,7 @@ fun TripMapScreen(
                                     (box.latSouth - latMargin).coerceAtLeast(-85.0),
                                     (box.lonWest - lonMargin).coerceAtLeast(-180.0),
                                 )
+                                camera.stop()
                                 mapView.zoomToBoundingBox(padded, true, 140)
                             }
                         },
@@ -2356,7 +2368,7 @@ fun TripMapScreen(
                     .background(MaterialTheme.colorScheme.surface),
             ) {
                 RouteScrollbar(
-                    fraction = scrollSync.fraction,
+                    fraction = { scrollSync.fraction },
                     mode = trip?.defaultTransportMode ?: TransportMode.CAR,
                     onFraction = { fraction ->
                         syncSeq += 1
@@ -2368,7 +2380,7 @@ fun TripMapScreen(
                         pointAtFraction(fraction)?.let { point ->
                             syncLockUntil = System.currentTimeMillis() + 250L
                             rawMapCenter = null
-                            mapCenter = point
+                            camera.stop()
                             mapView.controller.setCenter(point)
                         }
                     },
@@ -2418,7 +2430,7 @@ fun TripMapScreen(
                     items = timeline,
                     stops = routeStations,
                     photosByEntry = photosByEntry,
-                    entryBodies = allEntries.associate { it.id to it.body },
+                    entryBodies = entryBodies,
                     onItemClick = { item -> handleTimelineClick(item) },
                     onPhotoClick = { id -> focusPhoto(id, moveMap = true) },
                     onPhotoLongPress = { id -> if (!readOnly) photoMenuId = id },
@@ -2432,13 +2444,10 @@ fun TripMapScreen(
                     },
                     photoBitmap = bitmapForPhoto,
                     photoTimes = photoTimes,
-                    mapZoom = mapZoom,
                     externalKey = syncTarget?.key ?: focusKey,
                     externalSeq = syncTarget?.seq ?: 0L,
                     externalOrigin = syncTarget?.origin,
-                    externalFraction = scrollSync.fraction,
-                    externalFractionSeq = scrollSync.seq,
-                    externalFractionOrigin = scrollSync.origin,
+                    externalScroll = { scrollSync },
                     onPinClick = { stopId ->
                         viewModel.selectStop(stopId)
                         fullscreenKey = "stop-$stopId"
@@ -2449,9 +2458,6 @@ fun TripMapScreen(
                     onScrollFraction = { fraction, fromUser ->
                         timelineFraction[0] = fraction
                         if (!fromUser) return@AdventureTimeline
-                        val now = System.currentTimeMillis()
-                        if (now - lastTimelineMoveAt < 70L) return@AdventureTimeline
-                        lastTimelineMoveAt = now
                         syncSeq += 1
                         scrollSync = ScrollSync(fraction, "timeline", syncSeq)
                         syncTarget = null
@@ -2538,7 +2544,7 @@ fun TripMapScreen(
                 rows = listRows,
                 listState = listState,
                 photosByEntry = photosByEntry,
-                entryBodies = allEntries.associate { it.id to it.body },
+                entryBodies = entryBodies,
                 stopTitles = stops.associate { it.id to it.title },
                 photoBitmap = bitmapForPhoto,
                 photoPath = { id ->

@@ -12,7 +12,9 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 
 /** Ein Abschnitt, auf dem das Symbol seines Verkehrsmittels sitzt. */
-data class StampPath(val points: List<GeoPoint>, val mode: TransportMode)
+class StampPath(points: List<GeoPoint>, val mode: TransportMode) {
+    internal val screenPath = screenPathOf(points)
+}
 
 /**
  * Verkehrsmittel-Stempel auf der Linie, gleich groß wie in zl und Liste
@@ -24,6 +26,10 @@ class ModeStampOverlay(
     private val paths: List<StampPath>,
     private val iconOf: (TransportMode) -> Drawable?,
 ) : Overlay() {
+
+    private val samples = 240
+    private val xs = FloatArray(samples + 1)
+    private val ys = FloatArray(samples + 1)
 
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#FBF4E4")
@@ -46,43 +52,17 @@ class ModeStampOverlay(
         val screen = projection.intrinsicScreenRect
         val margin = stampSize
 
+        val frame = MapFrame(mapView, margin = 0f)
         val drawn = mutableListOf<Pair<Float, Float>>()
         paths.forEach { stamp ->
-            val path = stamp.points
-            if (path.size < 2) return@forEach
+            val path = stamp.screenPath
+            if (path.size < 2 || !frame.isVisible(path)) return@forEach
             val icon = iconOf(stamp.mode) ?: return@forEach
-            val pixels = path.map { projection.toPixels(it, null) }
-            val lengths = FloatArray(pixels.size - 1) { index ->
-                hypot(
-                    (pixels[index + 1].x - pixels[index].x).toFloat(),
-                    (pixels[index + 1].y - pixels[index].y).toFloat(),
-                )
-            }
-            val total = lengths.sum()
+            val total = (path.length * frame.world).toFloat()
             if (total < 1f) return@forEach
 
             // Die Linie gleichmäßig abtasten und das längste sichtbare Stück suchen.
-            val samples = 240
-            val xs = FloatArray(samples + 1)
-            val ys = FloatArray(samples + 1)
-            var segment = 0
-            var walked = 0f
-            for (index in 0..samples) {
-                val target = total * index / samples
-                while (segment < lengths.size - 1 && walked + lengths[segment] < target) {
-                    walked += lengths[segment]
-                    segment++
-                }
-                val part = if (lengths[segment] > 0f) {
-                    ((target - walked) / lengths[segment]).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                val start = pixels[segment]
-                val end = pixels[segment + 1]
-                xs[index] = start.x + (end.x - start.x) * part
-                ys[index] = start.y + (end.y - start.y) * part
-            }
+            frame.sample(path, xs, ys)
             var bestStart = -1
             var bestLength = 0
             var runStart = -1

@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Point
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -13,8 +15,10 @@ import android.os.SystemClock
 import android.util.LruCache
 import android.view.MotionEvent
 import android.view.ViewConfiguration
+import androidx.compose.ui.graphics.toArgb
 import de.breadcrumbz.app.data.photo.PhotoImporter
 import de.breadcrumbz.app.domain.model.Photo
+import de.breadcrumbz.app.ui.theme.SealRed
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Overlay
@@ -156,7 +160,7 @@ class PolaroidOverlay(
     private val expandedPhotoIds: Set<String> = emptySet(),
     /** Langes Halten auf einem Polaroid löscht dieses Foto (mit Rückfrage). */
     private val onPhotoLongClick: (String) -> Unit = {},
-    /** Markiertes Foto: leichtes Leuchten hinter dem Polaroid. */
+    /** Zuletzt geöffnetes Foto: roter Rahmen in der Farbe des Siegels. */
     private val highlightPhotoId: String? = null,
     /** Zoomstufe beim Auffächern: zoomt man deutlich heraus, schließt sich der Fächer wieder. */
     private val expandedAtZoom: Double = 0.0,
@@ -173,6 +177,17 @@ class PolaroidOverlay(
     /** Der Fächer soll sich schließen (Tipp daneben, Zettel, Rauszoomen). */
     private val onCollapse: () -> Unit = {},
 ) : Overlay() {
+
+    /** Fotos mit Ort, nach Aufnahmezeit – einmal vorbereitet statt bei jedem Bild. */
+    private val placedPhotos = photos.filter { it.latitude != null && it.longitude != null }
+        .sortedBy { it.capturedAt ?: Long.MAX_VALUE }
+    private val places = placedPhotos.map { GeoPoint(it.latitude!!, it.longitude!!) }
+    private val stopIds = HashMap<String, String?>().also { map ->
+        placedPhotos.forEach { map[it.id] = stopIdOf(it) }
+    }
+    private val pixel = Point()
+    /** Sichtbarer Kartenausschnitt in Pixeln. */
+    private var screen = Rect()
 
     /** Ein Pin auf der Karte: Ort und fertig skaliertes Symbol. */
     class MapPin(val stopId: String, val position: GeoPoint, val icon: Drawable?)
@@ -218,8 +233,9 @@ class PolaroidOverlay(
         return hitAreas.drop(drawnBefore).any { it.first.contains(x, y) }
     }
 
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#55FFE08A")
+    private val markPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = SealRed.toArgb()
     }
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#FBF4E4")
@@ -291,6 +307,7 @@ class PolaroidOverlay(
         needleLength = 18f * zoomFactor
         val density = mapView.resources.displayMetrics.density
         borderPaint.strokeWidth = 2f * scale
+        markPaint.strokeWidth = 4f * scale
         pinPaint.strokeWidth = 1.6f * density
         dotRadius = 3.5f * density
         badgeTextPaint.textSize = 34f * zoomFactor
@@ -298,11 +315,12 @@ class PolaroidOverlay(
         noteTextPaint.textSize = 17f * density
 
         val projection = mapView.projection
-        val placed = photos.filter { it.latitude != null && it.longitude != null }
-        val own = HashMap<String, Pair<Float, Float>>(placed.size)
-        placed.forEach { photo ->
-            val p = projection.toPixels(GeoPoint(photo.latitude!!, photo.longitude!!), null)
-            own[photo.id] = p.x.toFloat() to p.y.toFloat()
+        screen = projection.intrinsicScreenRect
+        val placed = placedPhotos
+        val own = HashMap<String, Pair<Float, Float>>(placed.size * 2)
+        placed.forEachIndexed { index, photo ->
+            projection.toPixels(places[index], pixel)
+            own[photo.id] = pixel.x.toFloat() to pixel.y.toFloat()
         }
 
         val layout = layout(mapView, placed, own)
@@ -327,7 +345,7 @@ class PolaroidOverlay(
                 (own[front.id]?.second ?: 0f) + (pose?.oy ?: 0f)
             }
         }
-        units.values.sortedBy { anchorY(it) }.forEach { unit ->
+        units.values.map { it to anchorY(it) }.sortedBy { it.second }.forEach { (unit, _) ->
             unit.stacks.forEach { stack -> drawStack(canvas, stack, own) }
             unit.pin?.let { pin ->
                 val icon = pin.icon ?: return@let
@@ -356,7 +374,7 @@ class PolaroidOverlay(
         layout.fan.forEach { photo ->
             val pose = motion.cards[photo.id]?.current ?: return@forEach
             val (px, py) = own[photo.id] ?: return@forEach
-            drawCard(canvas, photo, px, py, pose, count = 1, badgeAlpha = 0f, glow = photo.id == highlightPhotoId)
+            drawCard(canvas, photo, px, py, pose, count = 1, badgeAlpha = 0f, marked = photo.id == highlightPhotoId)
         }
         // Klarer Weg zurück: kleiner Zettel „zusammenlegen“ unter dem Fächer.
         if (openedByTap && layout.fan.isNotEmpty() && veil > 0.01f) {
@@ -382,7 +400,7 @@ class PolaroidOverlay(
                 canvas, photo, px, py, pose,
                 count = if (isFront) stack.cards.size else 1,
                 badgeAlpha = if (isFront && settled) 1f else 0f,
-                glow = isFront && stack.cards.any { it.id == highlightPhotoId },
+                marked = isFront && stack.cards.any { it.id == highlightPhotoId },
                 hitIds = if (isFront) stack.cards.map { it.id } else null,
             )
         }
@@ -415,27 +433,44 @@ class PolaroidOverlay(
             handler.post { onCollapse() }
         }
 
-        val sorted = placed.sortedBy { it.capturedAt ?: Long.MAX_VALUE }
+        // Jedes Foto wird mit allen davor verglichen. Deshalb nur einfache
+        // Zahlenfelder: Bei hunderten Fotos bremste das Nachschlagen jedes Bild.
         val previous = motion.bucketOf
+        val count = placed.size
+        val xs = FloatArray(count)
+        val ys = FloatArray(count)
+        val before = arrayOfNulls<String>(count)
+        val bucketAt = IntArray(count)
         val buckets = mutableListOf<MutableList<Photo>>()
-        sorted.forEach { photo ->
+        for (index in 0 until count) {
+            val photo = placed[index]
             val (x, y) = own.getValue(photo.id)
-            val before = previous[photo.id]
-            val neighbour = buckets.firstOrNull { bucket ->
-                bucket.any { other ->
-                    val (ox, oy) = own.getValue(other.id)
-                    val together = before != null && previous[other.id] == before
-                    val reach = if (together) 0.95f else 0.8f
-                    abs(x - ox) < cardWidth * reach && abs(y - oy) < cardHeight * reach
+            xs[index] = x
+            ys[index] = y
+            before[index] = previous[photo.id]
+            var bucket = Int.MAX_VALUE
+            for (other in 0 until index) {
+                if (bucketAt[other] >= bucket) continue
+                val dx = abs(x - xs[other])
+                val dy = abs(y - ys[other])
+                if (dx >= cardWidth * 0.95f || dy >= cardHeight * 0.95f) continue
+                val together = before[index] != null && before[index] == before[other]
+                if (together || (dx < cardWidth * 0.8f && dy < cardHeight * 0.8f)) {
+                    bucket = bucketAt[other]
                 }
             }
-            if (neighbour != null) neighbour.add(photo) else buckets.add(mutableListOf(photo))
+            if (bucket == Int.MAX_VALUE) {
+                bucket = buckets.size
+                buckets.add(mutableListOf())
+            }
+            bucketAt[index] = bucket
+            buckets[bucket].add(photo)
         }
         val nextBucketOf = HashMap<String, String>()
         buckets.forEach { bucket -> bucket.forEach { nextBucketOf[it.id] = bucket.first().id } }
         motion.bucketOf = nextBucketOf
 
-        fun stopOf(items: List<Photo>) = items.mapNotNull(stopIdOf)
+        fun stopOf(items: List<Photo>) = items.mapNotNull { stopIds[it.id] }
             .groupingBy { it }.eachCount()
             .maxByOrNull { it.value }?.key
 
@@ -653,10 +688,19 @@ class PolaroidOverlay(
         pose: CardPose,
         count: Int,
         badgeAlpha: Float,
-        glow: Boolean,
+        marked: Boolean,
         hitIds: List<String>? = listOf(photo.id),
     ) {
+        // Weit außerhalb: nichts zeichnen und nichts laden. Knapp außerhalb nur
+        // das Bild vorladen, damit beim Verschieben kein leerer Rahmen kommt.
+        val reach = 140f * scale + needleLength + 24f * zoomFactor
+        val outside = maxOf(
+            screen.left - (ownX + pose.x), ownX + pose.x - screen.right,
+            screen.top - (ownY + pose.y), ownY + pose.y - screen.bottom,
+        )
+        if (outside > reach + maxOf(screen.width(), screen.height()) / 2f) return
         val bitmap = motion.bitmap(photo.fileName) { filePath(photo.fileName) }
+        if (outside > reach) return
         // Gleiches Format wie in zl, Notizbuch und Detail (PolaroidFormat).
         val ratio = bitmap?.let { PolaroidFormat.aspect(it.width, it.height) }
             ?: PolaroidFormat.DEFAULT_ASPECT
@@ -678,20 +722,6 @@ class PolaroidOverlay(
         val faded = alpha < 0.99f
         if (faded) canvas.saveLayerAlpha(null, (alpha * 255).toInt())
 
-        // Markiertes Foto leuchtet sanft, ohne das Polaroid zu verdecken.
-        if (glow) {
-            val glowSize = 12f * zoomFactor
-            canvas.save()
-            canvas.translate(pinX, pinY)
-            canvas.rotate(pose.rotation)
-            canvas.drawRect(
-                rect.left - glowSize, rect.top - glowSize,
-                rect.right + glowSize, rect.bottom + glowSize,
-                glowPaint,
-            )
-            canvas.restore()
-        }
-
         canvas.save()
         canvas.translate(pinX, pinY)
         canvas.rotate(pose.rotation)
@@ -712,14 +742,14 @@ class PolaroidOverlay(
             val crop = PolaroidFormat.cropRect(bitmap.width, bitmap.height)
             canvas.drawBitmap(
                 bitmap,
-                android.graphics.Rect(crop[0], crop[1], crop[2], crop[3]),
+                Rect(crop[0], crop[1], crop[2], crop[3]),
                 imageRect,
                 bitmapPaint,
             )
         } else {
             canvas.drawRect(imageRect, emptyImagePaint)
         }
-        canvas.drawRect(rect, borderPaint)
+        canvas.drawRect(rect, if (marked) markPaint else borderPaint)
         val title = photo.caption.take(12)
         if (title.isNotBlank()) {
             if (sideways) {

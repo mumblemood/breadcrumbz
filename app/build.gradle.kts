@@ -17,8 +17,8 @@ android {
         targetSdk = 35
         // versionCode zählt still mit (nötig fürs Update über die bestehende
         // Installation). Sichtbar ist nur versionName: jeder Build +0.01.
-        versionCode = 77
-        versionName = "0.60"
+        versionCode = 78
+        versionName = "0.61"
     }
 
     // Fester Test-Schlüssel: jeder Build bekommt dadurch dieselbe Signatur.
@@ -33,6 +33,9 @@ android {
 
     buildTypes {
         debug {
+            // Diese APK geht so ans Handy. Als „debuggable“ dürfte Android sie
+            // nicht vorübersetzen, und Compose liefe spürbar langsamer.
+            isDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
         }
         release {

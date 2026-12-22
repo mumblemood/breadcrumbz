@@ -8,6 +8,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.hypot
 
 /**
@@ -50,7 +51,11 @@ class LegPainter {
     private val dashUnder = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val dashTop = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
-    /** [visible]: Fußabdrücke außerhalb werden übersprungen (null = alles zeichnen). */
+    /**
+     * [visible]: Fußabdrücke außerhalb werden übersprungen (null = alles zeichnen).
+     * [startLength]: Länge der Linie vor dem ersten Punkt, wenn nur ein Stück
+     * gezeichnet wird – Striche und Abdrücke bleiben so an ihrem Platz.
+     */
     fun draw(
         canvas: Canvas,
         xs: FloatArray,
@@ -59,14 +64,15 @@ class LegPainter {
         subtle: Boolean,
         density: Float,
         visible: Rect? = null,
+        startLength: Double = 0.0,
     ) {
         if (xs.size < 2) return
         ink.alpha = if (subtle) 120 else 230
         halo.alpha = if (subtle) 90 else 170
         when (style) {
             TrackStyle.ROAD -> drawRoad(canvas, xs, ys, subtle, density)
-            TrackStyle.DASHED -> drawDashed(canvas, xs, ys, subtle, density)
-            TrackStyle.FOOTPRINTS -> drawFootprints(canvas, xs, ys, density, visible)
+            TrackStyle.DASHED -> drawDashed(canvas, xs, ys, subtle, density, startLength)
+            TrackStyle.FOOTPRINTS -> drawFootprints(canvas, xs, ys, density, visible, startLength)
         }
     }
 
@@ -76,11 +82,14 @@ class LegPainter {
         ys: FloatArray,
         density: Float,
         visible: Rect?,
+        startLength: Double,
     ) {
         val margin = 40f * density
         val step = 11f * density
-        var carry = step / 2f
-        var count = 0
+        // Der erste Abdruck, der auf oder hinter dem Anfang des Stücks liegt.
+        val first = ceil((startLength - step / 2.0) / step).coerceAtLeast(0.0)
+        var carry = (step / 2.0 + first * step - startLength).toFloat()
+        var count = (first % 2.0).toInt()
         for (index in 1 until xs.size) {
             val x0 = xs[index - 1]
             val y0 = ys[index - 1]
@@ -125,7 +134,14 @@ class LegPainter {
     }
 
     /** Gestrichelt – dieselben Werte wie die Linien der Karte ([RouteStyling]). */
-    private fun drawDashed(canvas: Canvas, xs: FloatArray, ys: FloatArray, subtle: Boolean, density: Float) {
+    private fun drawDashed(
+        canvas: Canvas,
+        xs: FloatArray,
+        ys: FloatArray,
+        subtle: Boolean,
+        density: Float,
+        startLength: Double,
+    ) {
         tracePath(xs, ys)
         dashUnder.color = if (subtle) RouteStyling.SUBTLE_UNDER_COLOR else RouteStyling.UNDER_COLOR
         dashUnder.strokeWidth = if (subtle) RouteStyling.SUBTLE_UNDER_WIDTH else RouteStyling.UNDER_WIDTH
@@ -135,7 +151,7 @@ class LegPainter {
         dashTop.strokeWidth = if (subtle) RouteStyling.SUBTLE_LINE_WIDTH else RouteStyling.LINE_WIDTH
         dashTop.pathEffect = DashPathEffect(
             floatArrayOf(RouteStyling.DASH_DP * scale, RouteStyling.GAP_DP * scale),
-            0f,
+            (startLength % ((RouteStyling.DASH_DP + RouteStyling.GAP_DP) * scale)).toFloat(),
         )
         canvas.drawPath(roadPath, dashTop)
     }
