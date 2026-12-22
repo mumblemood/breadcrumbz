@@ -1274,13 +1274,26 @@ class TripMapViewModel(
         }
     }
 
-    /** Verkehrsmittel nur für den Abschnitt zwischen zwei Pins ändern. */
-    fun setSegmentMode(fromStopId: String, toStopId: String, mode: TransportMode) {
+    /**
+     * Verkehrsmittel nur für den Abschnitt zwischen zwei Pins wählen.
+     * [automatic] gilt dort ohne eigene Wahl: wer es wählt, folgt wieder dem
+     * Standard der Reise und braucht keinen eigenen Eintrag.
+     */
+    fun chooseSegmentMode(
+        fromStopId: String,
+        toStopId: String,
+        mode: TransportMode,
+        automatic: TransportMode,
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
             segmentLock.withLock {
                 val id = segmentKey(fromStopId, toStopId)
                 val existing = repository.observeSegmentModes(tripId).first()
                     .firstOrNull { it.id == id }
+                if (mode == automatic && existing?.routing == null) {
+                    repository.deleteSegmentMode(id)
+                    return@withLock
+                }
                 val now = System.currentTimeMillis()
                 repository.upsertSegmentMode(
                     SegmentMode(
@@ -1359,13 +1372,6 @@ class TripMapViewModel(
                 .map { it.copy(isArrivalDeparture = it.id in marked) }
             changes.filterNot { it.isArrivalDeparture }.forEach { repository.updateStop(it) }
             changes.filter { it.isArrivalDeparture }.forEach { repository.updateStop(it) }
-        }
-    }
-
-    /** Wieder den Standard der Reise für diesen Abschnitt benutzen. */
-    fun clearSegmentMode(fromStopId: String, toStopId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.deleteSegmentMode(segmentKey(fromStopId, toStopId))
         }
     }
 

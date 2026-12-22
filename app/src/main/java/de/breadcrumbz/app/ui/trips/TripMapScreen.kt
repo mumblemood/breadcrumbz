@@ -311,11 +311,10 @@ private fun distanceToPolylineMeters(point: GeoPoint, points: List<GeoPoint>): D
     return best
 }
 
-/** Zwei exklusive Stufen: Abschnittsdetails und die Verkehrsmittel-Auswahl. */
+/** Das Pop-up zu einem Abschnitt der Route. */
 private sealed interface SegmentDialog {
     val segment: RouteSegment
     data class Detail(override val segment: RouteSegment) : SegmentDialog
-    data class Modes(override val segment: RouteSegment) : SegmentDialog
 }
 
 /**
@@ -704,8 +703,6 @@ fun TripMapScreen(
             photoTargetEntryId != null -> photoTargetEntryId = null
             coverPickerOpen -> coverPickerOpen = false
             defaultModePickerOpen -> defaultModePickerOpen = false
-            dialog is SegmentDialog.Modes ->
-                segmentDialog = SegmentDialog.Detail(dialog.segment)
             dialog is SegmentDialog.Detail -> segmentDialog = null
             listView -> listView = false
             stackPhotoIds.isNotEmpty() -> stackPhotoIds = emptyList()
@@ -2579,25 +2576,25 @@ fun TripMapScreen(
 
     // Standardverkehrsmittel: genau ein Menüeintrag öffnet dieses Pop-up.
     if (defaultModePickerOpen) {
+        var pickedDefault by remember { mutableStateOf(tripDefaultMode) }
         PaperAlertDialog(
             onDismissRequest = { defaultModePickerOpen = false },
             title = { Text("Standardverkehrsmittel") },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    TransportMode.entries.forEach { mode ->
-                        TextButton(onClick = {
-                            viewModel.setDefaultTransportMode(mode)
-                            defaultModePickerOpen = false
-                        }) {
-                            TransportIcon(mode)
-                            Spacer(Modifier.width(12.dp))
-                            Text(mode.label)
-                        }
-                    }
-                }
+                TransportModeWheel(
+                    initial = tripDefaultMode,
+                    tripDefault = tripDefaultMode,
+                    onCentered = { pickedDefault = it },
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { defaultModePickerOpen = false }) { Text("Abbrechen") }
             },
             confirmButton = {
-                TextButton(onClick = { defaultModePickerOpen = false }) { Text("Abbrechen") }
+                TextButton(onClick = {
+                    viewModel.setDefaultTransportMode(pickedDefault)
+                    defaultModePickerOpen = false
+                }) { Text("Übernehmen") }
             },
         )
     }
@@ -2659,29 +2656,45 @@ fun TripMapScreen(
                     }
                 }
             }
+            // Gewählt, aber noch nicht gespeichert: das Rad dreht sich noch.
+            var pickedMode by remember(segment.key) { mutableStateOf<TransportMode?>(null) }
+            fun savePickedMode() {
+                val mode = pickedMode ?: return
+                pickedMode = null
+                viewModel.chooseSegmentMode(
+                    segment.storedFromId,
+                    segment.storedToId,
+                    mode,
+                    // Der Rückweg zum Parkplatz ist ohne eigene Wahl zu Fuß.
+                    automatic = if (segment.arrivalStopId != segment.storedToId) {
+                        TransportMode.WALK
+                    } else {
+                        tripDefaultMode
+                    },
+                )
+                // Direktmodus ignoriert Verkehrsmittel – einmal umstellen.
+                if (trip?.routeMode == RouteMode.DIRECT) viewModel.setRouteMode(RouteMode.AUTO)
+            }
+            fun closeSegmentDialog() {
+                savePickedMode()
+                segmentDialog = null
+            }
             PaperAlertDialog(
-                onDismissRequest = { segmentDialog = null },
+                onDismissRequest = ::closeSegmentDialog,
                 title = { Text(segmentTitle(segment)) },
                 text = {
-                    Column {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
                         Text(
                             "Verkehrsmittel in diesem Abschnitt",
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        // Genau ein Symbol; ein Tippen öffnet die Auswahl.
-                        Box(
-                            modifier = Modifier
-                                .padding(top = 4.dp)
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(17.dp))
-                                .background(Color(0xFFE7DAC2))
-                                .clickable {
-                                    segmentDialog = SegmentDialog.Modes(segment)
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            TransportIcon(effectiveMode, size = 24.dp)
-                        }
+                        TransportModeWheel(
+                            initial = effectiveMode,
+                            tripDefault = tripDefaultMode,
+                            onCentered = { pickedMode = it },
+                            onSettled = ::savePickedMode,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
                         // Routenführung per Häkchen. Flüge bleiben Bögen.
                         if (effectiveMode != TransportMode.PLANE) {
                             val ownChoice = storedSegmentModes
@@ -2699,12 +2712,14 @@ fun TripMapScreen(
                                     Checkbox(
                                         checked = shownChoice == choice,
                                         onCheckedChange = { checked ->
+                                            val mode = pickedMode ?: effectiveMode
+                                            savePickedMode()
                                             // Häkchen weg = wieder automatisch.
                                             viewModel.setSegmentRouting(
                                                 segment.storedFromId,
                                                 segment.storedToId,
                                                 if (checked) choice else null,
-                                                effectiveMode,
+                                                mode,
                                             )
                                             if (trip?.routeMode == RouteMode.DIRECT) {
                                                 viewModel.setRouteMode(RouteMode.AUTO)
@@ -2756,51 +2771,7 @@ fun TripMapScreen(
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { segmentDialog = null }) { Text("Fertig") }
-                },
-            )
-        }
-        is SegmentDialog.Modes -> {
-            val segment = routeSegments.firstOrNull { it.key == dialog.segment.key }
-                ?: dialog.segment
-            PaperAlertDialog(
-                onDismissRequest = {
-                    segmentDialog = SegmentDialog.Detail(segment)
-                },
-                title = { Text(segmentTitle(segment)) },
-                text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        TransportMode.entries.forEach { mode ->
-                            TextButton(onClick = {
-                                viewModel.setSegmentMode(
-                                    segment.storedFromId, segment.storedToId, mode,
-                                )
-                                // Direktmodus ignoriert Verkehrsmittel – einmal umstellen.
-                                if (trip?.routeMode == RouteMode.DIRECT) {
-                                    viewModel.setRouteMode(RouteMode.AUTO)
-                                }
-                                segmentDialog = SegmentDialog.Detail(segment)
-                            }) {
-                                TransportIcon(mode)
-                                Spacer(Modifier.width(12.dp))
-                                Text(mode.label)
-                            }
-                        }
-                        TextButton(onClick = {
-                            viewModel.clearSegmentMode(segment.storedFromId, segment.storedToId)
-                            if (trip?.routeMode == RouteMode.DIRECT) {
-                                viewModel.setRouteMode(RouteMode.AUTO)
-                            }
-                            segmentDialog = SegmentDialog.Detail(segment)
-                        }) {
-                            Text("Standard der Reise")
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        segmentDialog = SegmentDialog.Detail(segment)
-                    }) { Text("Zurück") }
+                    TextButton(onClick = ::closeSegmentDialog) { Text("Fertig") }
                 },
             )
         }
