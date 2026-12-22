@@ -26,22 +26,26 @@ import java.util.Locale
  * zur Straße als Luftlinie angehängt. Gibt es zwischen zwei Punkten gar keine
  * Verbindung, wird dieses Stück zur Luftlinie (Straße – Luftlinie – Straße).
  *
+ * Geladene Routen bleiben im [RouteStore] auf dem Handy und werden nicht noch
+ * einmal angefragt.
+ *
  * Fällt der Dienst ganz aus, gibt es null: die lokale Linie bleibt sichtbar.
  */
-class RoutingService {
+class RoutingService(private val store: RouteStore) {
     enum class Profile { DRIVING, WALKING }
 
     private sealed interface Outcome {
-        data class Found(val line: List<GeoPoint>) : Outcome
+        /** [substitute] = nur vom Ersatzdienst, nicht vom eigentlichen Wanderweg-Router. */
+        data class Found(val line: List<GeoPoint>, val substitute: Boolean = false) : Outcome
         /** Dienst antwortet, findet aber keine Verbindung. */
-        data object NoRoute : Outcome
+        data class NoRoute(val substitute: Boolean = false) : Outcome
         /** Offline, Zeitüberschreitung, Serverfehler. */
         data object Failed : Outcome
     }
 
-    private val cache = object : LinkedHashMap<String, OnlineRoute>(64, 0.75f, true) {
+    private val cache = object : LinkedHashMap<String, StoredRoute>(64, 0.75f, true) {
         override fun removeEldestEntry(
-            eldest: MutableMap.MutableEntry<String, OnlineRoute>?,
+            eldest: MutableMap.MutableEntry<String, StoredRoute>?,
         ): Boolean = size > 64
     }
 
@@ -54,43 +58,78 @@ class RoutingService {
         profile: Profile = Profile.DRIVING,
     ): OnlineRoute? = withContext(Dispatchers.IO) {
         if (points.size < 2) return@withContext null
-        val key = profile.name + ":" + points.joinToString(";") { coordinate(it) }
-        synchronized(cache) { cache[key] }?.let { return@withContext it }
+        val key = keyFor(points, profile)
+        // Was in dieser Sitzung schon geladen wurde, wird nicht noch einmal geholt.
+        synchronized(cache) { cache[key] }?.let { return@withContext it.route }
+        store.load(key)?.takeIf { it.complete }?.let { saved ->
+            synchronized(cache) { cache[key] = saved }
+            return@withContext saved.route
+        }
 
         val fetch: (List<GeoPoint>) -> Outcome = when (profile) {
             Profile.DRIVING -> { legPoints -> osrm(OSRM_DRIVING, legPoints) }
             Profile.WALKING -> { legPoints ->
                 brouterHiking(legPoints).takeIf { it is Outcome.Found }
-                    ?: osrm(OSRM_FOOT, legPoints)
+                    ?: when (val other = osrm(OSRM_FOOT, legPoints)) {
+                        is Outcome.Found -> other.copy(substitute = true)
+                        is Outcome.NoRoute -> other.copy(substitute = true)
+                        Outcome.Failed -> other
+                    }
             }
         }
         val result = assemble(points, fetch) ?: return@withContext null
         synchronized(cache) { cache[key] = result }
-        result
+        store.save(key, result)
+        result.route
     }
+
+    /** Schon geladene Route, ohne ins Internet zu gehen. */
+    suspend fun stored(points: List<GeoPoint>, profile: Profile): StoredRoute? =
+        withContext(Dispatchers.IO) {
+            val key = keyFor(points, profile)
+            // Aus dieser Sitzung: gilt als fertig, auch wenn der Ersatzdienst half.
+            synchronized(cache) { cache[key] }?.let { return@withContext it.copy(complete = true) }
+            store.load(key)?.also { saved ->
+                if (saved.complete) synchronized(cache) { cache[key] = saved }
+            }
+        }
+
+    private fun keyFor(points: List<GeoPoint>, profile: Profile): String =
+        profile.name + ":" + points.joinToString(";") { coordinate(it) }
 
     private fun assemble(
         points: List<GeoPoint>,
         fetch: (List<GeoPoint>) -> Outcome,
-    ): OnlineRoute? {
-        when (val whole = fetch(points)) {
-            is Outcome.Found -> return OnlineRoute(withConnectors(points, whole.line))
+    ): StoredRoute? {
+        var complete = true
+        val whole = fetch(points)
+        when (whole) {
+            is Outcome.Found -> return StoredRoute(
+                OnlineRoute(withConnectors(points, whole.line)),
+                complete = !whole.substitute,
+            )
             Outcome.Failed -> return null
-            Outcome.NoRoute -> Unit
+            is Outcome.NoRoute -> if (whole.substitute) complete = false
         }
         // Keine durchgehende Verbindung: jedes Teilstück einzeln versuchen.
         // Wo es keinen Weg gibt, wird genau dieses Stück zur Luftlinie.
         val pieces = mutableListOf<RoutePiece>()
         for (index in 1 until points.size) {
             val leg = listOf(points[index - 1], points[index])
-            val outcome = if (points.size == 2) Outcome.NoRoute else fetch(leg)
+            val outcome = if (points.size == 2) whole else fetch(leg)
             when (outcome) {
-                is Outcome.Found -> pieces += withConnectors(leg, outcome.line)
-                Outcome.NoRoute -> pieces += RoutePiece(leg, offroad = true)
+                is Outcome.Found -> {
+                    pieces += withConnectors(leg, outcome.line)
+                    if (outcome.substitute) complete = false
+                }
+                is Outcome.NoRoute -> {
+                    pieces += RoutePiece(leg, offroad = true)
+                    if (outcome.substitute) complete = false
+                }
                 Outcome.Failed -> return null
             }
         }
-        return OnlineRoute(pieces)
+        return StoredRoute(OnlineRoute(pieces), complete)
     }
 
     /** Pin abseits der Straße: Luftlinie bis zum ersten bzw. ab dem letzten Straßenpunkt. */
@@ -112,7 +151,7 @@ class RoutingService {
         val address = base +
             URLEncoder.encode(points.joinToString(";") { coordinate(it) }, "UTF-8") +
             "?overview=full&geometries=geojson&alternatives=false&steps=false"
-        val (status, body) = fetch(address) ?: return Outcome.Failed
+        val (_, body) = fetch(address) ?: return Outcome.Failed
         return try {
             val json = JSONObject(body)
             when (json.optString("code")) {
@@ -121,13 +160,15 @@ class RoutingService {
                         ?.optJSONObject(0)
                         ?.optJSONObject("geometry")
                         ?.optJSONArray("coordinates")
-                    toPoints(coordinates)?.let { Outcome.Found(it) } ?: Outcome.NoRoute
+                    toPoints(coordinates)?.let { Outcome.Found(it) } ?: Outcome.NoRoute()
                 }
-                "NoRoute", "NoSegment" -> Outcome.NoRoute
+                "NoRoute", "NoSegment" -> Outcome.NoRoute()
                 else -> Outcome.Failed
             }
         } catch (_: Exception) {
-            if (status in 200..299) Outcome.NoRoute else Outcome.Failed
+            // Keine Antwort des Routers, z. B. die Anmeldeseite eines Hotel-WLANs.
+            // Das darf nicht als „kein Weg“ gespeichert werden.
+            Outcome.Failed
         }
     }
 

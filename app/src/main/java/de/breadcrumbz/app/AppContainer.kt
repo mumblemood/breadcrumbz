@@ -25,6 +25,7 @@ import de.breadcrumbz.app.data.db.MIGRATION_17_18
 import de.breadcrumbz.app.data.db.MIGRATION_18_19
 import de.breadcrumbz.app.data.photo.InternalPhotoStore
 import de.breadcrumbz.app.data.share.TripShareManager
+import de.breadcrumbz.app.data.route.RouteStore
 import de.breadcrumbz.app.data.route.RoutingService
 import de.breadcrumbz.app.data.settings.SettingsStore
 import de.breadcrumbz.app.data.update.AppUpdater
@@ -139,7 +140,10 @@ class AppContainer(context: Context) {
     val updater = AppUpdater(appContext, settingsStore)
 
     /** Holt Straßenlinien – nur Koordinaten, kein Konto. */
-    val routingService = RoutingService()
+    val routingService = RoutingService(
+        // Bleibt nach einem Neustart erhalten, landet aber in keinem Backup.
+        RouteStore(File(appContext.noBackupFilesDir, "routes")),
+    )
 
     private val placeRefresher = PlaceNameRefresher(stopDao, tripDao, placeNameResolver)
     private val settings: SharedPreferences =

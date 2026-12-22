@@ -42,6 +42,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -52,6 +53,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -115,22 +118,46 @@ class TripMapViewModel(
     private val pendingEntryTexts = ConcurrentHashMap<String, Pair<String, String>>()
     private val pendingCaptions = ConcurrentHashMap<String, String>()
 
+    /** Teile der Reise, aus denen die Route entsteht. */
+    private enum class RoutePart { TRIP, STOPS, PHOTOS, ENTRIES, WAYPOINTS, MODES }
+
+    private val loadedParts = MutableStateFlow<Set<RoutePart>>(emptySet())
+
+    /** Erst den Wert weitergeben, dann melden – nie umgekehrt. */
+    private fun <T> Flow<T>.markLoaded(part: RoutePart): Flow<T> = transform { value ->
+        emit(value)
+        loadedParts.update { it + part }
+    }
+
+    /**
+     * Ist alles da, was Reihenfolge und Verlauf der Route bestimmt? Vorher wäre
+     * die Reihenfolge der Pins falsch und die Linie spränge beim Öffnen.
+     */
+    val routeReady: StateFlow<Boolean> = loadedParts
+        .map { it.size == RoutePart.entries.size }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     val trip = repository.observeTrips()
         .map { trips -> trips.firstOrNull { it.id == tripId } }
+        .markLoaded(RoutePart.TRIP)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val stops = repository.observeStops(tripId)
+        .markLoaded(RoutePart.STOPS)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val photos = repository.observePhotos(tripId)
+        .markLoaded(RoutePart.PHOTOS)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Selbst gesetzte Punkte auf der Reiselinie. */
     val waypoints = repository.observeWaypoints(tripId)
+        .markLoaded(RoutePart.WAYPOINTS)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Verkehrsmittel pro Abschnitt – getrennt von den Pins gespeichert. */
     val segmentModes: StateFlow<List<SegmentMode>> = repository.observeSegmentModes(tripId)
+        .markLoaded(RoutePart.MODES)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Online-Routing ist Standard, lässt sich aber in den Einstellungen ausstellen. */
@@ -147,6 +174,7 @@ class TripMapViewModel(
 
     /** Alle Einträge der Reise – für die Zettel auf der Karte. */
     val allEntries = repository.observeEntriesForTrip(tripId)
+        .markLoaded(RoutePart.ENTRIES)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Stationen, Einträge und Fotos gemeinsam nach Zeit sortiert. */

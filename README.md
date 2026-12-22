@@ -39,6 +39,8 @@ veröffentlicht.
   Die Pins werden dabei chronologisch nach dem Datum ihrer Fotos abgefahren.
   Für Auto und Campingbus holt Breadcrumbz die Straßenführung online (nur
   Koordinaten, kein Konto). In den Einstellungen lässt sich das ausschalten.
+  Geladene Routen bleiben auf dem Handy gespeichert. Neu geladen wird nur ein
+  Abschnitt, der sich geändert hat.
   Punkte auf der Linie kannst du ziehen: langes Halten und Ziehen setzt einen
   eigenen Zwischenpunkt für die Routenführung.
   Darunter liegt eine Anzeige der Luftlinie in Kilometern.
