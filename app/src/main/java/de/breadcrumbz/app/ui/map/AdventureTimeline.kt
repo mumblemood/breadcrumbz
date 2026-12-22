@@ -88,7 +88,6 @@ import de.breadcrumbz.app.domain.model.TimelineItem
 import de.breadcrumbz.app.domain.model.TimelineKind
 import de.breadcrumbz.app.domain.util.haversineMeters
 import de.breadcrumbz.app.domain.util.ScreenPath
-import de.breadcrumbz.app.ui.theme.SealRed
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -1587,9 +1586,8 @@ fun AdventureTimeline(
                                         (photoHeightPx - photoCaptionHeightPx).toDp()
                                     }
                                 }
-                                // Mitte: Tintenrand. Zuletzt geöffnet: roter Rand.
-                                val opened = point.photoId == highlightPhotoId
-                                val marked = highlighted || opened
+                                // Mitte: Tintenrand. Kein roter Rand mehr (Markus, 2026-12-22).
+                                val marked = highlighted
                                 PolaroidCard(
                                     sideways = sideways,
                                     captionSize = captionSize,
@@ -1599,11 +1597,7 @@ fun AdventureTimeline(
                                         .background(paper)
                                         .border(
                                             if (marked) 2.dp else 1.dp,
-                                            when {
-                                                opened -> SealRed
-                                                highlighted -> ink
-                                                else -> Color(0xFFDCCDB4)
-                                            },
+                                            if (highlighted) ink else Color(0xFFDCCDB4),
                                             RoundedCornerShape(4.dp),
                                         ),
                                     border = 4.dp,
@@ -1762,7 +1756,6 @@ fun AdventureTimeline(
                                                 val bitmap = photoBitmap(photoId)
                                                 val widthPx = orderedWidths[index]
                                                 // Zuletzt geöffnet: roter Rand.
-                                                val photoMarked = photoId == highlightPhotoId
                                                 var photoDragOffset by remember(photoId) {
                                                     mutableStateOf(Offset.Zero)
                                                 }
@@ -1892,9 +1885,8 @@ fun AdventureTimeline(
                                                         .clip(RoundedCornerShape(4.dp))
                                                         .background(paper)
                                                         .border(
-                                                            if (photoMarked) 2.dp else 1.dp,
-                                                            if (photoMarked) SealRed
-                                                            else Color(0xFFDCCDB4),
+                                                            1.dp,
+                                                            Color(0xFFDCCDB4),
                                                             RoundedCornerShape(4.dp),
                                                         )
                                                         .clickable { onPhotoClick(photoId) },

@@ -75,12 +75,17 @@ class PinInteractionOverlay(
         }
     }
 
+    private val tap = TapGuard()
+
     override fun onTouchEvent(event: MotionEvent, mapView: MapView): Boolean {
         val action = event.actionMasked
         if (action == MotionEvent.ACTION_DOWN) {
             lastDownX = event.x
             lastDownY = event.y
+            tap.down(event, mapView)
         }
+        if (action == MotionEvent.ACTION_MOVE) tap.move(event)
+        if (action == MotionEvent.ACTION_POINTER_DOWN) tap.pointerDown()
 
         when (action) {
             MotionEvent.ACTION_DOWN -> {
@@ -145,8 +150,8 @@ class PinInteractionOverlay(
                     }
                     return true
                 }
-                val moved = abs(event.x - lastDownX) > 12f ||
-                    abs(event.y - lastDownY) > 12f
+                // System-Toleranz statt fester 12 Pixel (auf scharfen Displays winzig).
+                val moved = tap.moved
                 if (moved) gestureMoved = true
                 if (pendingStopId != null && moved) cancel(restoreMarker = false)
                 if (pendingCreate && moved) {
@@ -196,6 +201,13 @@ class PinInteractionOverlay(
                     return true
                 }
                 val tapped = pendingStopId ?: candidateStopId
+                // Wer auf einem Pin zu wischen beginnt, verschiebt nur die Karte.
+                if (tapped != null && !tap.isTap(event)) {
+                    pendingStopId = null
+                    candidateStopId = null
+                    pendingCreate = false
+                    return false
+                }
                 if (tapped != null) {
                     mapView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     onTap(tapped)
@@ -205,7 +217,7 @@ class PinInteractionOverlay(
                 }
                 pendingCreate = false
                 candidateStopId = null
-                if (!gestureMoved) onEmptyTap()
+                if (tap.isTap(event)) onEmptyTap()
                 return false
             }
 
