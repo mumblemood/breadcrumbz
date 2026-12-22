@@ -6,7 +6,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -35,19 +34,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -86,12 +87,14 @@ import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.TimelineItem
 import de.breadcrumbz.app.domain.model.TimelineKind
 import de.breadcrumbz.app.domain.util.haversineMeters
+import de.breadcrumbz.app.domain.util.ScreenPath
+import de.breadcrumbz.app.ui.theme.SealRed
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.cos
 
@@ -145,8 +148,7 @@ private data class TimelinePoint(
 
 /** Fertig berechnetes Stück der Linie in einer Linienart. */
 private class TimelineRun(
-    val xs: FloatArray,
-    val ys: FloatArray,
+    val path: ScreenPath,
     val style: TrackStyle,
     /** An-/Abreise: blasser. */
     val subtle: Boolean,
@@ -183,8 +185,25 @@ private val notebookPaper = Color(0xFFF6EFE1)
 // zl A: Lesezeichen in Pergament statt Mint – passt zur alten Karte.
 private val dayMarker = Color(0xFFEFE4CF)
 
-private fun dayKey(time: Long): String =
-    SimpleDateFormat("yyyy-MM-dd", Locale.GERMANY).format(Date(time))
+/** Fortlaufende Reiseposition für Karte, Zeitleiste und Schieberegler. */
+data class ScrollSync(
+    /** 0 = Anfang, 1 = Ende der Reise. */
+    val fraction: Float,
+    /** "timeline" bedeutet: Die Zeitleiste führt gerade selbst. */
+    val origin: String,
+    val seq: Long,
+)
+
+/** Das Element, das [x] am nächsten liegt (Liste nach x sortiert). */
+private fun <T> List<T>.nearestTo(x: Float, xOf: (T) -> Float): T? {
+    if (isEmpty()) return null
+    val found = binarySearchBy(x) { xOf(it) }
+    if (found >= 0) return this[found]
+    val next = -found - 1
+    val before = getOrNull(next - 1) ?: return this[next]
+    val after = getOrNull(next) ?: return before
+    return if (x - xOf(before) <= xOf(after) - x) before else after
+}
 
 /** Rahmen hinter den Kindern: ein Rechteck pro Tag bzw. pro Eintrag. */
 @Composable
@@ -302,18 +321,17 @@ fun AdventureTimeline(
     photoBitmap: (String) -> ImageBitmap?,
     photoTimes: Map<String, Long> = emptyMap(),
     entryBodies: Map<String, String> = emptyMap(),
-    mapZoom: Float = 14f,
     externalKey: String? = null,
     /** Neuer Wert erzwingt das Scrollen, auch wenn der Schlüssel gleich bleibt. */
     externalSeq: Long = 0L,
     /** "timeline" bedeutet: Ziel kam aus dem Wischen – nicht zurückscrollen. */
     externalOrigin: String? = null,
-    /** Fortlaufende Position für Karte und Schieberegler (0..1). */
-    externalFraction: Float? = null,
-    externalFractionSeq: Long = 0L,
-    /** "timeline" bedeutet: Die Zeitleiste führt gerade selbst. */
-    externalFractionOrigin: String? = null,
-    /** Foto, das von Karte oder Zeitleiste markiert wurde (sanftes Leuchten). */
+    /**
+     * Fortlaufende Position für Karte und Schieberegler. Als Funktion, damit
+     * ihre vielen Änderungen beim Wischen nicht die ganze zl neu aufbauen.
+     */
+    externalScroll: () -> ScrollSync? = { null },
+    /** Foto, das von Karte oder Zeitleiste markiert wurde (roter Rahmen). */
     highlightPhotoId: String? = null,
     onScrollFraction: (Float, Boolean) -> Unit = { _, _ -> },
     onDropElement: (String, String?) -> Unit = { _, _ -> },
@@ -352,18 +370,12 @@ fun AdventureTimeline(
     // Karte und Regler folgen, aber nichts zieht die zl zurück.
     var userTouching by remember { mutableStateOf(false) }
     var lastUserScrollAt by remember { mutableStateOf(0L) }
+    // Dieses Scrollen hat ein Finger begonnen (auch das Ausrollen danach).
+    var fingerScroll by remember { mutableStateOf(false) }
+    // Seit dem letzten Einrasten gewischt?
+    var hadUserScroll by remember { mutableStateOf(false) }
     fun userLeads(): Boolean =
         userTouching || System.currentTimeMillis() - lastUserScrollAt < USER_LEAD_MS
-    // Die Bildgröße folgt dem Kartenzoom – aber erst, wenn die zl ruht.
-    // Sonst ändern sich beim Wischen alle Breiten und alles springt.
-    var layoutZoom by remember { mutableStateOf(mapZoom) }
-    LaunchedEffect(mapZoom, userTouching) {
-        if (userTouching) return@LaunchedEffect
-        delay(USER_LEAD_MS)
-        while (scrollState.isScrollInProgress || userLeads()) delay(100)
-        layoutZoom = mapZoom
-    }
-    val zoomFactor = (layoutZoom / 14f).coerceIn(0.85f, 1.25f)
     var timelineBounds by remember { mutableStateOf(Rect.Zero) }
     val availableHeightPx = if (timelineBounds.height > 0f) {
         timelineBounds.height
@@ -388,6 +400,9 @@ fun AdventureTimeline(
      * Schätzwerte wie „6.2 dp pro Zeichen“ waren die Ursache für überlagerte
      * Textfelder und Rahmen.
      */
+    val widthCache = remember(density, typography, textMeasurer) {
+        HashMap<Triple<String, TextStyle, Int>, Float>()
+    }
     fun measuredWidth(
         text: String,
         style: TextStyle,
@@ -397,12 +412,15 @@ fun AdventureTimeline(
     ): Float {
         if (text.isBlank()) return 0f
         val maxPx = with(density) { maxDp.dp.toPx() }
-        val measured = textMeasurer.measure(
-            text = text,
-            style = style,
-            constraints = Constraints(maxWidth = maxPx.roundToInt()),
-            maxLines = maxLines,
-        ).size.width.toFloat()
+        // Jeden Text nur einmal messen, nicht bei jeder neuen Anordnung.
+        val measured = widthCache.getOrPut(Triple(text, style, maxLines)) {
+            textMeasurer.measure(
+                text = text,
+                style = style,
+                constraints = Constraints(maxWidth = maxPx.roundToInt()),
+                maxLines = maxLines,
+            ).size.width.toFloat()
+        }
         return measured.coerceIn(with(density) { minDp.dp.toPx() }, maxPx)
     }
 
@@ -428,6 +446,8 @@ fun AdventureTimeline(
     var photoDragActive by remember { mutableStateOf(false) }
     // Eintrag, aus dem gerade ein Foto gezogen wird: liegt beim Ziehen obenauf.
     var draggingPhotoEntryId by remember { mutableStateOf<String?>(null) }
+    // Karte (Eintrag, loses Foto), die gerade gezogen wird.
+    var draggingKey by remember { mutableStateOf<String?>(null) }
     // Schon beim Antippen blockieren, damit die Karte keinen Drag startet.
     var photoPressed by remember { mutableStateOf(false) }
     // Nur echte Fingerbewegungen dürfen die Karte mitziehen. Ein Scroll, den
@@ -469,14 +489,15 @@ fun AdventureTimeline(
 
     // Die Tage werden fortlaufend nummeriert – oben links im Tagesrahmen.
     val dayLabels = remember(items) {
-        items.map { dayKey(it.time) }.distinct().sorted()
+        val format = SimpleDateFormat("yyyy-MM-dd", Locale.GERMANY)
+        items.map { format.format(Date(it.time)) }.distinct().sorted()
             .mapIndexed { index, key -> key to "Tag ${index + 1}" }
             .toMap()
     }
 
     val points = remember(
         items, dayLabels, photosByEntry, entryBodies, photoBitmap, stopKm,
-        photoHeightPx, photoCaptionHeightPx, zoomFactor, startPx,
+        photoHeightPx, photoCaptionHeightPx, startPx,
         typography, textMeasurer, itemGapPx, photoVisualExtraPx,
     ) {
         val result = mutableListOf<TimelinePoint>()
@@ -489,7 +510,8 @@ fun AdventureTimeline(
         val daySlotPx = with(density) { 22.dp.toPx() }
         val dateFormat = SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY)
 
-        items.groupBy { dayKey(it.time) }.toSortedMap().forEach { (key, dayItems) ->
+        val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.GERMANY)
+        items.groupBy { dayFormat.format(Date(it.time)) }.toSortedMap().forEach { (key, dayItems) ->
             val first = dayItems.first()
             result.add(
                 TimelinePoint(
@@ -691,6 +713,7 @@ fun AdventureTimeline(
             end = lineEndX,
         )
     }
+    val parkingIds = remember(stops) { stops.filter { it.isParking }.map { it.id }.toSet() }
     val segmentHits = remember(stops, stopXs) {
         val minWidth = with(density) { 8.dp.toPx() }
         stops.zipWithNext().mapIndexedNotNull { index, (from, to) ->
@@ -773,8 +796,10 @@ fun AdventureTimeline(
                 Offset(span.right, lineYAt(span.right))
             left = span.right
             TimelineRun(
-                xs = FloatArray(all.size) { all[it].x },
-                ys = FloatArray(all.size) { all[it].y },
+                path = ScreenPath(
+                    DoubleArray(all.size) { all[it].x.toDouble() },
+                    DoubleArray(all.size) { all[it].y.toDouble() },
+                ),
                 style = span.style,
                 subtle = span.subtle,
             )
@@ -806,58 +831,72 @@ fun AdventureTimeline(
         // Erst nach dem nächsten Bild ist die neue Breite gemessen.
         withFrameNanos { }
         programmaticScrollUntil = System.currentTimeMillis() + 150L
+        fingerScroll = false
         scrollState.dispatchRawDelta(delta)
     }
 
-    val scrollFraction = if (scrollState.maxValue > 0) {
-        (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
+    // Elemente mit Ort, ohne Tagesköpfe: Die haben keine Geo-Position und
+    // dürfen die Karte nicht ziehen.
+    val stationPoints = remember(points) { points.filter { it.kind != 0 } }
     // Jede Scrollbewegung wird fortlaufend gemeldet. Nur echte Fingerwische
     // (nicht das Nachscrollen durch die Karte) dürfen die Karte mitziehen.
-    LaunchedEffect(scrollFraction) {
-        val fromUser = scrollState.isScrollInProgress &&
-            System.currentTimeMillis() >= programmaticScrollUntil
-        if (fromUser) lastUserScrollAt = System.currentTimeMillis()
-        onScrollFraction(scrollFraction, fromUser)
-        if (!fromUser) return@LaunchedEffect
-        // Genaue Lage der Mitte zwischen zwei Elementen – damit die Karte
-        // der Route folgt statt von Punkt zu Punkt zu springen.
-        val items = points.filter { it.kind != 0 }
-        if (items.isEmpty()) return@LaunchedEffect
-        val center = scrollState.value + viewportPx / 2f
-        val nextIndex = items.indexOfFirst { it.x >= center }
-        when (nextIndex) {
-            -1 -> onCenterBetween(items.last().key, items.last().key, 0f)
-            0 -> onCenterBetween(items.first().key, items.first().key, 0f)
-            else -> {
-                val previous = items[nextIndex - 1]
-                val next = items[nextIndex]
+    // Wichtig: Die Scrollposition nie direkt im Aufbau lesen – sonst wird bei
+    // jedem Bild die ganze zl neu aufgebaut, und das Wischen ruckelt.
+    val reportFraction = rememberUpdatedState(onScrollFraction)
+    val reportBetween = rememberUpdatedState(onCenterBetween)
+    LaunchedEffect(stationPoints, viewportPx) {
+        snapshotFlow { scrollState.value to scrollState.maxValue }.collect { (value, max) ->
+            // Nur wer mit dem Finger wischt, zieht die Karte mit – nicht das
+            // Hinscrollen zu einem Foto und nicht das Ziehen einer Karte.
+            val dragging = draggingKey != null || photoDragActive
+            if (userTouching && scrollState.isScrollInProgress && !dragging) fingerScroll = true
+            val fromUser = fingerScroll && scrollState.isScrollInProgress && !dragging
+            if (fromUser) {
+                lastUserScrollAt = System.currentTimeMillis()
+                hadUserScroll = true
+            }
+            val fraction = if (max > 0) (value.toFloat() / max.toFloat()).coerceIn(0f, 1f) else 0f
+            reportFraction.value(fraction, fromUser)
+            if (!fromUser || stationPoints.isEmpty()) return@collect
+            // Genaue Lage der Mitte zwischen zwei Elementen – damit die Karte
+            // der Route folgt statt von Punkt zu Punkt zu springen.
+            val center = value + viewportPx / 2f
+            val found = stationPoints.binarySearchBy(center) { it.x }
+            val nextIndex = if (found >= 0) found else -found - 1
+            val previous = stationPoints.getOrNull(nextIndex - 1)
+            val next = stationPoints.getOrNull(nextIndex)
+            if (previous == null || next == null) {
+                val only = previous ?: next ?: return@collect
+                reportBetween.value(only.key, only.key, 0f)
+            } else {
                 val span = (next.x - previous.x).coerceAtLeast(1f)
-                onCenterBetween(previous.key, next.key, ((center - previous.x) / span).coerceIn(0f, 1f))
+                reportBetween.value(
+                    previous.key, next.key,
+                    ((center - previous.x) / span).coerceIn(0f, 1f),
+                )
             }
         }
     }
-    LaunchedEffect(
-        externalFraction, externalFractionSeq, externalFractionOrigin,
-        contentWidthPx, viewportPx,
-    ) {
-        val fraction = externalFraction ?: return@LaunchedEffect
-        if (externalFractionOrigin == "timeline" || externalFractionOrigin == "focus") {
-            return@LaunchedEffect
-        }
-        // Die Karte bewegt sich, weil die zl sie zieht: nicht zurückschieben.
-        if (externalFractionOrigin == "map" && userLeads()) return@LaunchedEffect
-        val maxScroll = (contentWidthPx - viewportPx).coerceAtLeast(0f)
-        val target = (fraction * maxScroll).roundToInt()
-        if (externalFractionOrigin == "bar") {
-            // Schieberegler: die zl hängt direkt am Finger, ohne Verzögerung.
-            programmaticScrollUntil = System.currentTimeMillis() + 120L
-            scrollState.scrollTo(target)
-        } else if (abs(scrollState.value - target) > 4) {
-            programmaticScrollUntil = System.currentTimeMillis() + 320L
-            scrollState.animateScrollTo(target)
+    val liveExternalScroll = rememberUpdatedState(externalScroll)
+    LaunchedEffect(contentWidthPx, viewportPx) {
+        snapshotFlow { liveExternalScroll.value() }.collectLatest { sync ->
+            if (sync == null || sync.origin == "timeline" || sync.origin == "focus") {
+                return@collectLatest
+            }
+            // Die Karte bewegt sich, weil die zl sie zieht: nicht zurückschieben.
+            if (sync.origin == "map" && userLeads()) return@collectLatest
+            val maxScroll = (contentWidthPx - viewportPx).coerceAtLeast(0f)
+            val target = (sync.fraction * maxScroll).roundToInt()
+            if (sync.origin == "bar") {
+                // Schieberegler: die zl hängt direkt am Finger, ohne Verzögerung.
+                programmaticScrollUntil = System.currentTimeMillis() + 120L
+                fingerScroll = false
+                scrollState.scrollTo(target)
+            } else if (abs(scrollState.value - target) > 4) {
+                programmaticScrollUntil = System.currentTimeMillis() + 320L
+                fingerScroll = false
+                scrollState.animateScrollTo(target)
+            }
         }
     }
     LaunchedEffect(externalKey, externalSeq, externalOrigin, viewportPx) {
@@ -883,9 +922,11 @@ fun AdventureTimeline(
             if (externalOrigin == "jump") {
                 // Rückkehr aus der Liste: die zl steht sofort dort.
                 programmaticScrollUntil = System.currentTimeMillis() + 150L
+                fingerScroll = false
                 scrollState.scrollTo(target)
             } else if (abs(scrollState.value - target) > 24) {
                 programmaticScrollUntil = System.currentTimeMillis() + 420L
+                fingerScroll = false
                 scrollState.animateScrollTo(target)
             }
         }
@@ -923,6 +964,17 @@ fun AdventureTimeline(
         }
     }
 
+    val milestones = remember(points, kmTargets) {
+        if (points.isEmpty()) {
+            emptyList()
+        } else {
+            kmTargets.map { target ->
+                val x = milestoneX(target)
+                target to Offset(x, curveY(x))
+            }
+        }
+    }
+
     Column(modifier = modifier.fillMaxWidth()) {
         BoxWithConstraints(
             modifier = Modifier
@@ -948,10 +1000,21 @@ fun AdventureTimeline(
         ) {
             // Achtung: maxWidth ist hier im Scrollbereich unbegrenzt. Die
             // sichtbare Breite (viewportPx) kommt deshalb von außen.
-            val centerPixel = scrollState.value + viewportPx / 2f
-            // Tagesköpfe haben keine Geo-Position und dürfen die Karte nicht ziehen.
-            val centerPoint = points.filter { it.kind != 0 }
-                .minByOrNull { abs(it.x - centerPixel) }
+            // Ändert sich erst, wenn ein anderes Element in die Mitte kommt.
+            val centerPoint by remember(stationPoints, viewportPx) {
+                derivedStateOf {
+                    stationPoints.nearestTo(scrollState.value + viewportPx / 2f) { it.x }
+                }
+            }
+            // Nur dieser Bereich wird aufgebaut: der Bildschirm und links wie
+            // rechts mindestens eine Bildschirmbreite. Bei großen Reisen lagen
+            // sonst hunderte Fotos und Karten unsichtbar daneben.
+            val windowIndex by remember(viewportPx) {
+                derivedStateOf { (scrollState.value / (viewportPx / 2f)).toInt() }
+            }
+            val shownLeft = windowIndex * viewportPx / 2f - viewportPx
+            val shownRight = (windowIndex + 1) * viewportPx / 2f + 2f * viewportPx
+            fun shown(left: Float, right: Float) = right >= shownLeft && left <= shownRight
             val centerKey = centerPoint?.key
             val centerPhotoId = centerPoint?.photoId
             LaunchedEffect(centerKey) { onCenterKeyChange(centerKey) }
@@ -966,31 +1029,27 @@ fun AdventureTimeline(
             // Nach dem Loslassen rastet das nächste Element weich in der Mitte
             // ein – mit kurzem Nachfedern und einem spürbaren Klick.
             val snapping = scrollState.isScrollInProgress
-            var hadUserScroll by remember { mutableStateOf(false) }
             LaunchedEffect(snapping) {
-                if (snapping) {
-                    if (System.currentTimeMillis() >= programmaticScrollUntil) hadUserScroll = true
-                    return@LaunchedEffect
-                }
-                if (!hadUserScroll) return@LaunchedEffect
+                if (snapping || !hadUserScroll) return@LaunchedEffect
                 hadUserScroll = false
                 if (photoDragActive || dragTargetEntryId != null) return@LaunchedEffect
                 val nearest = points.filter { it.kind != 0 }
                     .minByOrNull { abs(it.x - (scrollState.value + viewportPx / 2f)) }
                     ?: return@LaunchedEffect
+                // Die Karte fährt gleichzeitig mit dem Einrasten ans Ziel, nicht erst danach.
+                onUserCenterKey(nearest.key)
+                onSettleKey(nearest.key)
                 val maxScroll = scrollState.maxValue
                 val target = (nearest.x - viewportPx / 2f).roundToInt().coerceIn(0, maxScroll)
                 if (abs(scrollState.value - target) >= 3) {
                     programmaticScrollUntil = System.currentTimeMillis() + 520L
+                    fingerScroll = false
                     scrollState.animateScrollTo(
                         target,
                         spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow),
                     )
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 }
-                // Karte bekommt den eingerasteten Punkt als Nutzerauswahl.
-                onUserCenterKey(nearest.key)
-                onSettleKey(nearest.key)
             }
             // Während des Wischens folgt die Karte fortlaufend dem mittleren
             // Element – nicht erst beim Loslassen oder bei einer Auswahl.
@@ -1082,8 +1141,10 @@ fun AdventureTimeline(
             ) {
                 // Tag-Rahmen und Lasche sind eine gezeichnete Fläche. Die
                 // Eintragsrahmen liegen darüber, aber noch hinter der Linie.
-                dayFrames.forEach { (key, rect) ->
-                    DayFrameWithTab(label = dayLabels[key].orEmpty(), rect = rect)
+                dayFrames.forEach { (day, rect) ->
+                    if (shown(rect.left, rect.right)) key(day) {
+                        DayFrameWithTab(label = dayLabels[day].orEmpty(), rect = rect)
+                    }
                 }
                 // Über den Tagen, aber unter Einträgen, Fotos und Pins.
                 Box(
@@ -1095,15 +1156,19 @@ fun AdventureTimeline(
                         },
                 )
                 entryFrames.forEach { (id, rect) ->
-                    val entryPoint = points.firstOrNull { it.entryId == id && it.item != null }
-                    TimelineFrame(
-                        rect = rect,
-                        fill = notebookPaper,
-                        highlight = id == dragTargetEntryId,
-                        onClick = { entryPoint?.item?.let(onItemClick) },
-                    )
+                    if (!shown(rect.left, rect.right)) return@forEach
+                    key(id) {
+                        val entryPoint = points.firstOrNull { it.entryId == id && it.item != null }
+                        TimelineFrame(
+                            rect = rect,
+                            fill = notebookPaper,
+                            highlight = id == dragTargetEntryId,
+                            onClick = { entryPoint?.item?.let(onItemClick) },
+                        )
+                    }
                 }
                 dayFrames.forEach { (key, rect) ->
+                    if (!shown(rect.left, rect.left)) return@forEach
                     val dayPoint = points.firstOrNull { it.kind == 0 && it.dayKey == key }
                     val detail = dayPoint?.detail.orEmpty()
                     if (detail.isNotBlank()) {
@@ -1139,33 +1204,31 @@ fun AdventureTimeline(
                 ) {
                     if (points.isEmpty()) return@Canvas
 
-                    val yAt = { index: Int -> pointY(index) }
-                    // Derselbe Stift wie auf der Karte und in der Liste.
+                    // Derselbe Stift wie auf der Karte und in der Liste. Nur das
+                    // sichtbare Stück: Fußspuren über die ganze Reise sind
+                    // tausende kleine Flächen in jedem Bild.
                     drawIntoCanvas { canvas ->
                         runs.forEach { run ->
-                            legPainter.draw(
-                                canvas.nativeCanvas, run.xs, run.ys,
-                                run.style, run.subtle, this.density,
-                            )
+                            run.path.visibleRuns(
+                                0.0, 0.0, 1.0,
+                                shownLeft.toDouble(), -1e6, shownRight.toDouble(), 1e6,
+                            ).forEach { piece ->
+                                legPainter.draw(
+                                    canvas.nativeCanvas, piece.xs, piece.ys,
+                                    run.style, run.subtle, this.density,
+                                    startLength = piece.startLength,
+                                )
+                            }
                         }
                     }
-
-                    val centerIndex = points.indexOfFirst { it.key == centerKey }
-                    if (centerIndex >= 0) {
-                        val center = Offset(points[centerIndex].x, yAt(centerIndex))
-                        // In dp, damit der Ring auf jedem Handy gleich groß ist.
-                        val ring = 13.dp.toPx()
-                        drawCircle(Color(0xFFF6E27A).copy(alpha = 0.55f), radius = ring, center = center)
-                        drawCircle(accent, radius = ring, center = center, style = Stroke(width = 2.dp.toPx()))
-                    }
-
                 }
 
                 // Kilometersteine sitzen direkt auf der Linie – wie Meilensteine
                 // am Weg. Sie liegen unter Pins und Karten.
-                if (points.isNotEmpty()) kmTargets.forEach { target ->
-                    val stoneX = milestoneX(target)
-                    val lineY = with(density) { curveY(stoneX).toDp() }
+                milestones.forEach { (target, stone) ->
+                    val stoneX = stone.x
+                    if (!shown(stoneX, stoneX)) return@forEach
+                    val lineY = with(density) { stone.y.toDp() }
                     val x = with(density) { stoneX.toDp() }
                     val label = "${target.toInt()} km"
                     Box(
@@ -1201,18 +1264,19 @@ fun AdventureTimeline(
                     val usable = (hit.right - hit.left - 2 * stampEndGapPx).coerceAtLeast(0f)
                     val count = 1 + (usable / stampSpacingPx).toInt()
                     repeat(count) { stampIndex ->
-                    val centerX = if (count == 1) {
+                    val stampX = if (count == 1) {
                         hit.center
                     } else {
                         hit.left + stampEndGapPx + usable * stampIndex / (count - 1)
                     }
+                    if (!shown(stampX, stampX)) return@repeat
                     val half = (ModeStampSize.CIRCLE / 2f).dp
                     ModeStamp(
                         mode = mode,
                         heading = 0f,
                         modifier = Modifier.offset(
-                            x = with(density) { centerX.toDp() } - half,
-                            y = with(density) { lineYAt(centerX).toDp() } - half,
+                            x = with(density) { stampX.toDp() } - half,
+                            y = with(density) { lineYAt(stampX).toDp() } - half,
                         ),
                     )
                     }
@@ -1296,6 +1360,13 @@ fun AdventureTimeline(
                 )
 
                 points.forEachIndexed { index, point ->
+                    // Was gerade gezogen wird, bleibt aufgebaut, sonst bricht das Ziehen ab.
+                    val held = point.key == draggingKey ||
+                        (point.entryId != null && point.entryId == draggingPhotoEntryId)
+                    if (!held && !shown(point.x - point.slot / 2f, point.x + point.slot / 2f)) {
+                        return@forEachIndexed
+                    }
+                    key(point.key) {
                     val item = point.item
                     // Dieselbe Welle wie die gezeichnete Linie (6 dp, nicht 6 px),
                     // damit Pins und Karten genau auf der Linie sitzen.
@@ -1312,7 +1383,7 @@ fun AdventureTimeline(
                     if (point.kind == 1 || point.kind == 2) {
                         Icon(
                             painter = painterResource(
-                                if (stops.any { it.isParking && it.id == item?.stopId }) {
+                                if (item?.stopId in parkingIds) {
                                     R.drawable.ic_parking_marker
                                 } else {
                                     R.drawable.ic_stop_marker
@@ -1391,6 +1462,7 @@ fun AdventureTimeline(
                                         grabY = start.y
                                         startScroll = scrollState.value
                                         dragOffset.value = Offset.Zero
+                                        draggingKey = me().key
                                     },
                                     onDrag = { change, amount ->
                                         if (blockedByPhoto) {
@@ -1427,6 +1499,7 @@ fun AdventureTimeline(
                                     },
                                     onDragEnd = {
                                         edgeJob?.cancel()
+                                        draggingKey = null
                                         if (blockedByPhoto) {
                                             blockedByPhoto = false
                                             return@detectDragGesturesAfterLongPress
@@ -1475,6 +1548,7 @@ fun AdventureTimeline(
                                     },
                                     onDragCancel = {
                                         edgeJob?.cancel()
+                                        draggingKey = null
                                         blockedByPhoto = false
                                         dragOffset.value = Offset.Zero
                                         dragTargetEntryId = null
@@ -1513,23 +1587,23 @@ fun AdventureTimeline(
                                         (photoHeightPx - photoCaptionHeightPx).toDp()
                                     }
                                 }
-                                val marked = highlighted || point.photoId == highlightPhotoId
+                                // Mitte: Tintenrand. Zuletzt geöffnet: roter Rand.
+                                val opened = point.photoId == highlightPhotoId
+                                val marked = highlighted || opened
                                 PolaroidCard(
                                     sideways = sideways,
                                     captionSize = captionSize,
                                     modifier = Modifier
                                         .rotate(if (point.photoId == centerPhotoId) -4f else -8f)
-                                        .shadow(
-                                            if (point.photoId == highlightPhotoId) 8.dp else 0.dp,
-                                            RoundedCornerShape(4.dp),
-                                            ambientColor = Color(0xFFFFE08A),
-                                            spotColor = Color(0xFFFFE08A),
-                                        )
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(paper)
                                         .border(
                                             if (marked) 2.dp else 1.dp,
-                                            if (marked) accent else Color(0xFFDCCDB4),
+                                            when {
+                                                opened -> SealRed
+                                                highlighted -> ink
+                                                else -> Color(0xFFDCCDB4)
+                                            },
                                             RoundedCornerShape(4.dp),
                                         ),
                                     border = 4.dp,
@@ -1687,7 +1761,7 @@ fun AdventureTimeline(
                                             ordered.forEachIndexed { index, photoId ->
                                                 val bitmap = photoBitmap(photoId)
                                                 val widthPx = orderedWidths[index]
-                                                // Markierte Bilder leuchten sanft.
+                                                // Zuletzt geöffnet: roter Rand.
                                                 val photoMarked = photoId == highlightPhotoId
                                                 var photoDragOffset by remember(photoId) {
                                                     mutableStateOf(Offset.Zero)
@@ -1815,17 +1889,11 @@ fun AdventureTimeline(
                                                                 },
                                                             )
                                                         }
-                                                        .shadow(
-                                                            if (photoMarked) 8.dp else 0.dp,
-                                                            RoundedCornerShape(4.dp),
-                                                            ambientColor = Color(0xFFFFE08A),
-                                                            spotColor = Color(0xFFFFE08A),
-                                                        )
                                                         .clip(RoundedCornerShape(4.dp))
                                                         .background(paper)
                                                         .border(
                                                             if (photoMarked) 2.dp else 1.dp,
-                                                            if (photoMarked) accent
+                                                            if (photoMarked) SealRed
                                                             else Color(0xFFDCCDB4),
                                                             RoundedCornerShape(4.dp),
                                                         )
@@ -1848,14 +1916,10 @@ fun AdventureTimeline(
                             }
                         }
                     }
+                    }
                 }
 
             }
         }
     }
 }
-
-private fun scrollFraction(scrollState: ScrollState): Float =
-    if (scrollState.maxValue <= 0) 0f else {
-        scrollState.value.toFloat() / scrollState.maxValue.toFloat()
-    }

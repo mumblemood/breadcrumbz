@@ -17,23 +17,19 @@ data class TrackPath(
 class TrackOverlay(private val paths: List<TrackPath>) : Overlay() {
 
     private val painter = LegPainter()
+    private val screenPaths = paths.map { screenPathOf(it.points) }
 
     override fun draw(canvas: Canvas, mapView: MapView, shadow: Boolean) {
         if (shadow || paths.isEmpty()) return
         val density = mapView.resources.displayMetrics.density
-        val projection = mapView.projection
-        val screen = projection.intrinsicScreenRect
-
-        paths.forEach { path ->
-            if (path.points.size < 2) return@forEach
-            val xs = FloatArray(path.points.size)
-            val ys = FloatArray(path.points.size)
-            path.points.forEachIndexed { index, point ->
-                val pixel = projection.toPixels(point, null)
-                xs[index] = pixel.x.toFloat()
-                ys[index] = pixel.y.toFloat()
+        val frame = MapFrame(mapView, margin = 40f * density)
+        paths.forEachIndexed { index, path ->
+            frame.runs(screenPaths[index]).forEach { run ->
+                painter.draw(
+                    canvas, run.xs, run.ys, path.style, path.subtle, density,
+                    mapView.projection.intrinsicScreenRect, run.startLength,
+                )
             }
-            painter.draw(canvas, xs, ys, path.style, path.subtle, density, screen)
         }
     }
 }
