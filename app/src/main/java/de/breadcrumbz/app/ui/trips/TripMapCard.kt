@@ -66,10 +66,14 @@ import kotlin.math.cos
 private fun shortDate(value: Long): String =
     SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(Date(value))
 
+/** Höhe des Kartenteils über dem Etikett. */
+private val MAP_HEIGHT = 150.dp
+
 /**
  * Reiseliste: jede Reise als Postkarte aus der alten Karte.
- * Links das Titelbild als Polaroid, rechts die echte Karte mit der Route
- * und allen Pins, unten das Etikett mit Titel, Zeitraum, Ort und Gesamt-km.
+ * Die echte Karte mit der Route (ohne Pins) füllt die ganze Kachel. Links
+ * liegt das Titelbild als Polaroid, unten das Etikett mit Titel, Zeitraum,
+ * Ort und Gesamt-km.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -85,7 +89,8 @@ fun TripMapCard(
         coverPath?.let { PhotoImporter.decode(it, sampleSize = 4) }?.asImageBitmap()
     }
     val points = overview.routePoints
-    Column(
+    val hasMap = overview.routeStops.isNotEmpty()
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .shadow(6.dp, shape)
@@ -94,167 +99,173 @@ fun TripMapCard(
             .border(2.dp, Ink, shape)
             .combinedClickable(onClick = onOpen, onLongClick = onEdit),
     ) {
-        // Oberer Teil: Kartenausschnitt.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(150.dp)
-                .background(Paper),
-        ) {
-            if (overview.routeStops.isNotEmpty()) {
-                // Echte alte Papierkarte mit der Route wie im Kartenbildschirm.
-                TripMiniMap(
-                    stops = overview.routeStops,
-                    segmentModes = segmentModes,
-                    defaultMode = overview.trip.defaultTransportMode,
-                    routeMode = overview.trip.routeMode,
-                    leaveRoomLeft = coverBitmap != null,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                // Fängt die Gesten ab: Tippen öffnet, Halten bearbeitet die Reise.
-                Box(
+        if (hasMap) {
+            // Echte alte Papierkarte, auch hinter dem Etikett.
+            TripMiniMap(
+                stops = overview.routeStops,
+                segmentModes = segmentModes,
+                defaultMode = overview.trip.defaultTransportMode,
+                routeMode = overview.trip.routeMode,
+                leaveRoomLeft = coverBitmap != null,
+                routeHeight = MAP_HEIGHT,
+                modifier = Modifier.matchParentSize(),
+            )
+            // Fängt die Gesten ab: Tippen öffnet, Halten bearbeitet die Reise.
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .combinedClickable(onClick = onOpen, onLongClick = onEdit),
+            )
+        }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Oberer Teil: Kartenausschnitt.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(MAP_HEIGHT)
+                    .then(if (hasMap) Modifier else Modifier.background(Paper)),
+            ) {
+                if (!hasMap) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawMapBackground()
+                        val left = if (coverBitmap != null) size.width * 0.44f else 28.dp.toPx()
+                        drawRouteSketch(
+                            points = points,
+                            left = left,
+                            right = size.width - 28.dp.toPx(),
+                            top = 22.dp.toPx(),
+                            bottom = size.height - 22.dp.toPx(),
+                        )
+                    }
+                }
+
+                // Kleine Kompassrose oben rechts.
+                Icon(
+                    painter = painterResource(R.drawable.ic_compass),
+                    contentDescription = null,
+                    tint = Color.Unspecified,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .combinedClickable(onClick = onOpen, onLongClick = onEdit),
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .size(26.dp)
+                        .alpha(0.75f),
                 )
-            } else {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawMapBackground()
-                    val left = if (coverBitmap != null) size.width * 0.44f else 28.dp.toPx()
-                    drawRouteSketch(
-                        points = points,
-                        left = left,
-                        right = size.width - 28.dp.toPx(),
-                        top = 22.dp.toPx(),
-                        bottom = size.height - 22.dp.toPx(),
-                    )
+
+                if (coverBitmap != null) {
+                    // Titelbild als Polaroid – ohne Klebeband.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 16.dp)
+                            .rotate(-4f)
+                            .shadow(5.dp)
+                            .background(PolaroidWhite)
+                            .border(1.dp, ParchmentEdge)
+                            .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 16.dp),
+                    ) {
+                        Image(
+                            bitmap = coverBitmap,
+                            contentDescription = "Titelbild",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(width = 118.dp, height = 92.dp),
+                        )
+                    }
                 }
             }
 
-            // Kleine Kompassrose oben rechts.
-            Icon(
-                painter = painterResource(R.drawable.ic_compass),
-                contentDescription = null,
-                tint = Color.Unspecified,
+            // Trennlinie wie eine Faltkante.
+            Box(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(10.dp)
-                    .size(26.dp)
-                    .alpha(0.75f),
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(Ink),
             )
 
-            if (coverBitmap != null) {
-                // Titelbild als Polaroid – ohne Klebeband.
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 16.dp)
-                        .rotate(-4f)
-                        .shadow(5.dp)
-                        .background(PolaroidWhite)
-                        .border(1.dp, ParchmentEdge)
-                        .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 16.dp),
-                ) {
-                    Image(
-                        bitmap = coverBitmap,
-                        contentDescription = "Titelbild",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(width = 118.dp, height = 92.dp),
-                    )
-                }
-            }
-        }
-
-        // Trennlinie wie eine Faltkante.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.dp)
-                .background(Ink),
-        )
-
-        // Etikett.
-        val range = listOfNotNull(
-            overview.startDate?.let { shortDate(it) },
-            overview.endDate?.let { shortDate(it) },
-        ).distinct().joinToString(" – ")
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = overview.trip.title.ifBlank { "Neue Reise" },
-                    color = if (overview.trip.title.isBlank()) Sepia else Ink,
-                    fontFamily = HandFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 28.sp,
-                    lineHeight = 30.sp,
-                    fontStyle = if (overview.trip.titleIsAuto) FontStyle.Italic else FontStyle.Normal,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val details = listOfNotNull(
-                    range.ifBlank { null },
-                    overview.place?.takeIf { it.isNotBlank() },
-                ).joinToString(" · ")
-                if (details.isNotBlank()) {
+            // Etikett.
+            val range = listOfNotNull(
+                overview.startDate?.let { shortDate(it) },
+                overview.endDate?.let { shortDate(it) },
+            ).distinct().joinToString(" – ")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // Heller Schleier, damit Text auf der Karte lesbar bleibt.
+                    .then(if (hasMap) Modifier.background(PaperCard.copy(alpha = 0.55f)) else Modifier)
+                    .padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = details,
-                        color = Sepia,
-                        fontFamily = BodyFont,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        maxLines = 1,
+                        text = overview.trip.title.ifBlank { "Neue Reise" },
+                        color = if (overview.trip.title.isBlank()) Sepia else Ink,
+                        fontFamily = HandFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 28.sp,
+                        lineHeight = 30.sp,
+                        fontStyle = if (overview.trip.titleIsAuto) FontStyle.Italic else FontStyle.Normal,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val details = listOfNotNull(
+                        range.ifBlank { null },
+                        overview.place?.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    if (details.isNotBlank()) {
+                        Text(
+                            text = details,
+                            color = Sepia,
+                            fontFamily = BodyFont,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (overview.trip.isReceived) {
+                        // Empfangene Reise: kleines rotes Siegel-Etikett.
+                        Text(
+                            text = "✉ empfangen" +
+                                overview.trip.receivedFrom?.let { " von $it" }.orEmpty() +
+                                " · nur ansehen",
+                            color = SealRed,
+                            fontFamily = BodyFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                if (overview.trip.isReceived) {
-                    // Empfangene Reise: kleines rotes Siegel-Etikett.
-                    Text(
-                        text = "✉ empfangen" +
-                            overview.trip.receivedFrom?.let { " von $it" }.orEmpty() +
-                            " · nur ansehen",
-                        color = SealRed,
-                        fontFamily = BodyFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (overview.distanceKm >= 0.1) {
-                Spacer(Modifier.width(10.dp))
-                // Kilometer als runder Stempel.
-                Column(
-                    modifier = Modifier
-                        .size(58.dp)
-                        .rotate(-8f)
-                        .border(2.dp, SealRed, RoundedCornerShape(50))
-                        .padding(4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        text = "${overview.distanceKm.toInt().coerceAtLeast(1)}",
-                        color = SealRed,
-                        fontFamily = BodyFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        lineHeight = 17.sp,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = "km",
-                        color = SealRed,
-                        fontFamily = BodyFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        lineHeight = 12.sp,
-                    )
+                if (overview.distanceKm >= 0.1) {
+                    Spacer(Modifier.width(10.dp))
+                    // Kilometer als runder Stempel.
+                    Column(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .rotate(-8f)
+                            .border(2.dp, SealRed, RoundedCornerShape(50))
+                            .padding(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            text = "${overview.distanceKm.toInt().coerceAtLeast(1)}",
+                            color = SealRed,
+                            fontFamily = BodyFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            lineHeight = 17.sp,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "km",
+                            color = SealRed,
+                            fontFamily = BodyFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            lineHeight = 12.sp,
+                        )
+                    }
                 }
             }
         }
