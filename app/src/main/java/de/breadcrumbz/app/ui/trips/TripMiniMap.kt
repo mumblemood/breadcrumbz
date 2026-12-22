@@ -1,26 +1,28 @@
 package de.breadcrumbz.app.ui.trips
 
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
+import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.viewinterop.AndroidView
+import de.breadcrumbz.app.R
 import de.breadcrumbz.app.domain.model.RouteMode
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.TransportMode
-import de.breadcrumbz.app.domain.util.isParkingReturn
+import de.breadcrumbz.app.domain.util.WorldBox
+import de.breadcrumbz.app.domain.util.fitPreview
 import de.breadcrumbz.app.ui.map.RouteStyling
 import de.breadcrumbz.app.ui.map.TrackOverlay
 import de.breadcrumbz.app.ui.map.TrackPath
-import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.util.TileSystem
 import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Overlay
+import kotlin.math.log2
 
 /**
  * Echte Karte für die Reise-Vorschau auf der Hauptseite: alte Papierkarte
- * mit derselben Linie wie im Kartenbildschirm und kleinen roten Pins.
+ * mit derselben Linie wie im Kartenbildschirm, ohne Pins.
  * Sie lässt sich nicht bewegen; Tippen öffnet die Reise (das übernimmt die Karte darüber).
  */
 @Composable
@@ -31,8 +33,11 @@ fun TripMiniMap(
     routeMode: RouteMode,
     /** Links liegt das Titelbild: dann rückt die Route nach rechts. */
     leaveRoomLeft: Boolean,
+    /** So hoch ist der Teil über dem Etikett; dort liegt die Route. */
+    routeHeight: Dp,
     modifier: Modifier = Modifier,
 ) {
+    val freeHeight = with(LocalDensity.current) { routeHeight.roundToPx() }
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -55,7 +60,7 @@ fun TripMiniMap(
         },
         onRelease = { it.onDetach() },
         update = { view ->
-            val key = listOf(stops, segmentModes, defaultMode, routeMode, leaveRoomLeft)
+            val key = listOf(stops, segmentModes, defaultMode, routeMode, leaveRoomLeft, freeHeight)
             if (view.tag == key) return@AndroidView
             view.tag = key
             view.overlays.clear()
@@ -71,61 +76,62 @@ fun TripMiniMap(
                 ),
             )
             view.overlays.add(TrackOverlay(tracks))
-            view.overlays.add(StopDots(stops.filterNot { it.isParkingReturn }))
-            fit(view, stops, leaveRoomLeft)
+            // Die Kachel wächst mit ihrem Text: dann den Ausschnitt neu einpassen.
+            (view.getTag(R.id.preview_fit) as? View.OnLayoutChangeListener)
+                ?.let(view::removeOnLayoutChangeListener)
+            val refit = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                    fit(view, stops, leaveRoomLeft, freeHeight)
+                }
+            }
+            view.setTag(R.id.preview_fit, refit)
+            view.addOnLayoutChangeListener(refit)
+            fit(view, stops, leaveRoomLeft, freeHeight)
             view.invalidate()
         },
     )
 }
 
-private fun fit(view: MapView, allStops: List<Stop>, leaveRoomLeft: Boolean) {
-    if (allStops.isEmpty()) return
+private fun fit(view: MapView, allStops: List<Stop>, leaveRoomLeft: Boolean, freeHeight: Int) {
+    if (allStops.isEmpty() || view.width <= 0 || view.height <= 0) return
     // An- und Abreise zählen nicht zum Ausschnitt; ihre Linien laufen
     // einfach aus dem Bild heraus.
     val stops = allStops.filterNot { it.isArrivalDeparture }.ifEmpty { allStops }
-    val apply = {
-        val points = stops.map { GeoPoint(it.latitude, it.longitude) }
-        if (points.size == 1 || points.all { it.distanceToAsDouble(points.first()) < 200.0 }) {
-            view.controller.setZoom(12.0)
-            view.controller.setCenter(points.first())
-        } else {
-            val box = BoundingBox.fromGeoPoints(points)
-            val width = (box.lonEast - box.lonWest).coerceAtLeast(0.002)
-            val height = (box.latNorth - box.latSouth).coerceAtLeast(0.002)
-            // Rand rundherum, links zusätzlich Platz für das Polaroid.
-            val west = box.lonWest - width * (if (leaveRoomLeft) 1.0 else 0.18)
-            val padded = BoundingBox(
-                (box.latNorth + height * 0.22).coerceAtMost(85.0),
-                (box.lonEast + width * 0.18).coerceAtMost(180.0),
-                (box.latSouth - height * 0.22).coerceAtLeast(-85.0),
-                west.coerceAtLeast(-180.0),
-            )
-            view.zoomToBoundingBox(padded, false, 0)
-        }
+    val points = stops.map { GeoPoint(it.latitude, it.longitude) }
+    val onePlace = points.all { it.distanceToAsDouble(points.first()) < 200.0 }
+    val tiles = MapView.getTileSystem()
+    val shown = if (onePlace) points.take(1) else points
+    val xs = shown.map { tiles.getX01FromLongitude(it.longitude) }
+    val ys = shown.map { tiles.getY01FromLatitude(it.latitude) }
+    val box = if (onePlace) {
+        WorldBox(xs[0], ys[0], xs[0], ys[0])
+    } else {
+        val width = (xs.max() - xs.min()).coerceAtLeast(MIN_SPAN)
+        val height = (ys.max() - ys.min()).coerceAtLeast(MIN_SPAN)
+        // Rand rundherum, links zusätzlich Platz für das Polaroid.
+        WorldBox(
+            left = (xs.min() - width * (if (leaveRoomLeft) 1.0 else 0.18)).coerceAtLeast(0.0),
+            top = ys.min() - height * 0.22,
+            right = (xs.max() + width * 0.18).coerceAtMost(1.0),
+            bottom = ys.max() + height * 0.22,
+        )
     }
-    if (view.width > 0 && view.height > 0) apply() else view.addOnFirstLayoutListener { _, _, _, _, _ -> apply() }
+    val fit = fitPreview(
+        box = box,
+        viewWidth = view.width.toDouble(),
+        viewHeight = view.height.toDouble(),
+        freeHeight = freeHeight.toDouble(),
+        minWorld = TileSystem.MapSize(view.minZoomLevel),
+        maxWorld = TileSystem.MapSize(if (onePlace) 12.0 else view.maxZoomLevel),
+    )
+    view.controller.setZoom(log2(fit.worldSize / TileSystem.getTileSize()))
+    view.controller.setCenter(
+        GeoPoint(
+            tiles.getLatitudeFromY01(fit.centerY, true),
+            tiles.getLongitudeFromX01(fit.centerX, true),
+        ),
+    )
 }
 
-/** Kleine rote Siegelpunkte an den Pins, An-/Abreise blasser. */
-private class StopDots(private val stops: List<Stop>) : Overlay() {
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#9E3B2E") }
-    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#3B2B20")
-        style = Paint.Style.STROKE
-    }
-
-    override fun draw(canvas: Canvas, mapView: MapView, shadow: Boolean) {
-        if (shadow) return
-        val density = mapView.resources.displayMetrics.density
-        ring.strokeWidth = 1.5f * density
-        stops.forEach { stop ->
-            val point = mapView.projection.toPixels(GeoPoint(stop.latitude, stop.longitude), null)
-            val radius = (if (stop.isArrivalDeparture) 3.5f else 5f) * density
-            val alpha = if (stop.isArrivalDeparture) 140 else 255
-            fill.alpha = alpha
-            ring.alpha = alpha
-            canvas.drawCircle(point.x.toFloat(), point.y.toFloat(), radius, fill)
-            canvas.drawCircle(point.x.toFloat(), point.y.toFloat(), radius, ring)
-        }
-    }
-}
+/** Kleinste Ausdehnung des Ausschnitts (etwa 0,002 Grad) als Anteil der Weltkarte. */
+private const val MIN_SPAN = 0.002 / 360.0
