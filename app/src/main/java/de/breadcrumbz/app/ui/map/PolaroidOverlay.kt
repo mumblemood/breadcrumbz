@@ -108,6 +108,11 @@ class PolaroidMotion {
     private val main = Handler(Looper.getMainLooper())
     internal var mapRef: WeakReference<MapView>? = null
 
+    /** Seitenverhältnis eines schon geladenen Bildes (oder null). */
+    internal fun loadedAspect(fileName: String): Float? =
+        (bitmaps.get(fileName) ?: thumbs.get(fileName))
+            ?.let { PolaroidFormat.aspect(it.width, it.height) }
+
     internal fun bitmap(fileName: String, path: () -> String): Bitmap? {
         bitmaps.get(fileName)?.let { return it }
         if (loading.add(fileName)) {
@@ -158,8 +163,8 @@ class PolaroidOverlay(
     private val frontPhotoId: String? = null,
     /** Fotos, die gerade aufgefächert sind (per Tipp oder durch die zl). */
     private val expandedPhotoIds: Set<String> = emptySet(),
-    /** Langes Halten auf einem Polaroid löscht dieses Foto (mit Rückfrage). */
-    private val onPhotoLongClick: (String) -> Unit = {},
+    /** Früher: langes Halten löschte das Foto. Löschen geht jetzt über das Menü. */
+    @Suppress("unused") private val onPhotoLongClick: (String) -> Unit = {},
     /** Zuletzt geöffnetes Foto: roter Rahmen in der Farbe des Siegels. */
     private val highlightPhotoId: String? = null,
     /** Zoomstufe beim Auffächern: zoomt man deutlich heraus, schließt sich der Fächer wieder. */
@@ -209,13 +214,7 @@ class PolaroidOverlay(
         val fanBottom: Float,
     )
 
-    private var ignoreTapsUntilRelease = false
     private val handler = Handler(Looper.getMainLooper())
-    private var longPress: Runnable? = null
-    private var downX = 0f
-    private var downY = 0f
-    /** Beim Karten-Verschieben darf ein Loslassen über einem Bild nichts öffnen. */
-    private var tapMoved = false
 
     private var dotRadius = 8f
     private val hitAreas = mutableListOf<Triple<RectF, List<String>, String>>()
@@ -314,6 +313,7 @@ class PolaroidOverlay(
         captionPaint.textSize = 36f * zoomFactor
         noteTextPaint.textSize = 17f * density
 
+        MapMotion.noteFrame(mapView)
         val projection = mapView.projection
         screen = projection.intrinsicScreenRect
         val placed = placedPhotos
@@ -371,10 +371,24 @@ class PolaroidOverlay(
             veilPaint.alpha = (veil * 0.32f * 255).toInt()
             canvas.drawPaint(veilPaint)
         }
+        // Erst alle Fäden, dann die Fotos darüber: kein Faden läuft quer über ein Bild.
+        val top = needleLength - padding / 2f
         layout.fan.forEach { photo ->
             val pose = motion.cards[photo.id]?.current ?: return@forEach
             val (px, py) = own[photo.id] ?: return@forEach
-            drawCard(canvas, photo, px, py, pose, count = 1, badgeAlpha = 0f, marked = photo.id == highlightPhotoId)
+            if (pose.needle <= 0.02f) return@forEach
+            pinPaint.alpha = (pose.needle.coerceIn(0f, 1f) * 255).toInt()
+            canvas.drawLine(px + pose.ox, py + pose.oy, px + pose.x, py + pose.y + top, pinPaint)
+            canvas.drawCircle(px + pose.ox, py + pose.oy, dotRadius, pinPaint)
+            pinPaint.alpha = 255
+        }
+        layout.fan.forEach { photo ->
+            val pose = motion.cards[photo.id]?.current ?: return@forEach
+            val (px, py) = own[photo.id] ?: return@forEach
+            drawCard(
+                canvas, photo, px, py, pose.copy(needle = 0f),
+                count = 1, badgeAlpha = 0f, marked = false,
+            )
         }
         // Klarer Weg zurück: kleiner Zettel „zusammenlegen“ unter dem Fächer.
         if (openedByTap && layout.fan.isNotEmpty() && veil > 0.01f) {
@@ -525,37 +539,111 @@ class PolaroidOverlay(
             }
 
             if (fanned.isNotEmpty()) {
-                val (cx, cy) = center(fanned)
-                val columns = when {
-                    fanned.size <= 2 -> fanned.size
-                    fanned.size <= 4 -> 2
-                    else -> 3
-                }
-                val rows = (fanned.size + columns - 1) / columns
-                val stepX = cardWidth * 1.06f
-                val stepY = (cardHeight + needle) * 1.04f
+                // Jedes Foto hängt an seinem eigenen Ort: die Karte baumelt an
+                // einer kurzen Nadel direkt unter dem Ortspunkt. Nur wo sich
+                // Karten überdecken würden, rücken sie so wenig wie nötig
+                // auseinander – ohne Raster, ohne lange, sich kreuzende Fäden.
+                val n = fanned.size
+                val ownX = FloatArray(n) { own.getValue(fanned[it].id).first }
+                val ownY = FloatArray(n) { own.getValue(fanned[it].id).second }
+                val w = FloatArray(n)
+                val h = FloatArray(n)
                 fanned.forEachIndexed { index, photo ->
-                    val column = index % columns
-                    val row = index / columns
-                    val inRow = min(columns, fanned.size - row * columns)
-                    val (px, py) = own.getValue(photo.id)
-                    val tx = cx + (column - (inRow - 1) / 2f) * stepX
-                    val ty = cy + (row - (rows - 1) / 2f) * stepY - (cardHeight + needle) / 2f
-                    fanLeft = min(fanLeft, tx - cardWidth / 2f)
-                    fanRight = max(fanRight, tx + cardWidth / 2f)
-                    fanBottom = max(fanBottom, ty + needle + cardHeight)
+                    val (cw, ch) = cardSize(photo)
+                    w[index] = cw
+                    h[index] = ch + needle
+                }
+                val x = ownX.copyOf()
+                val y = ownY.copyOf()
+                // Gleicher Ort: leicht versetzt starten, damit sie sich trennen können.
+                for (i in 0 until n) {
+                    for (j in 0 until i) {
+                        if (abs(x[i] - x[j]) < 0.5f && abs(y[i] - y[j]) < 0.5f) {
+                            x[i] += (if (i % 2 == 0) 1f else -1f) * (i + 1) * 0.7f
+                        }
+                    }
+                }
+                val gap = 8f * zoomFactor
+                val dot = 10f * zoomFactor
+                repeat(90) { step ->
+                    for (i in 0 until n) {
+                        for (j in i + 1 until n) {
+                            val dx = x[j] - x[i]
+                            val dy = (y[j] + h[j] / 2f) - (y[i] + h[i] / 2f)
+                            val overlapX = (w[i] + w[j]) / 2f + gap - abs(dx)
+                            val overlapY = (h[i] + h[j]) / 2f + gap - abs(dy)
+                            if (overlapX <= 0f || overlapY <= 0f) continue
+                            if (overlapX < overlapY) {
+                                val push = overlapX / 2f * (if (dx >= 0f) 1f else -1f)
+                                x[i] -= push
+                                x[j] += push
+                            } else {
+                                val push = overlapY / 2f * (if (dy >= 0f) 1f else -1f)
+                                y[i] -= push
+                                y[j] += push
+                            }
+                        }
+                        // Eine Karte verdeckt nie den Ortspunkt eines anderen Fotos.
+                        for (j in 0 until n) {
+                            if (j == i) continue
+                            val left = x[i] - w[i] / 2f - dot
+                            val right = x[i] + w[i] / 2f + dot
+                            val top = y[i] + needle - dot
+                            val bottom = y[i] + h[i] + dot
+                            if (ownX[j] <= left || ownX[j] >= right || ownY[j] <= top || ownY[j] >= bottom) continue
+                            val moveX = if (ownX[j] < x[i]) ownX[j] - left else ownX[j] - right
+                            val moveY = if (ownY[j] < (top + bottom) / 2f) ownY[j] - top else ownY[j] - bottom
+                            if (abs(moveX) < abs(moveY)) x[i] += moveX else y[i] += moveY
+                        }
+                    }
+                    // Zieht jede Karte sanft zurück an ihren Ort (nicht in den letzten Runden).
+                    if (step < 60) {
+                        for (i in 0 until n) {
+                            x[i] += (ownX[i] - x[i]) * 0.08f
+                            y[i] += (ownY[i] - y[i]) * 0.08f
+                        }
+                    }
+                }
+                // Kreuzen sich zwei Fäden, tauschen die Karten die Plätze.
+                fun crosses(i: Int, j: Int): Boolean {
+                    fun side(ax: Float, ay: Float, bx: Float, by: Float, px: Float, py: Float) =
+                        (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+                    val ax = ownX[i]; val ay = ownY[i]; val bx = x[i]; val by = y[i] + needle
+                    val cx = ownX[j]; val cy = ownY[j]; val dx = x[j]; val dy = y[j] + needle
+                    return side(ax, ay, bx, by, cx, cy) * side(ax, ay, bx, by, dx, dy) < 0f &&
+                        side(cx, cy, dx, dy, ax, ay) * side(cx, cy, dx, dy, bx, by) < 0f
+                }
+                repeat(3) {
+                    for (i in 0 until n) {
+                        for (j in i + 1 until n) {
+                            if (crosses(i, j)) {
+                                val tx = x[i]; x[i] = x[j]; x[j] = tx
+                                val ty = y[i]; y[i] = y[j]; y[j] = ty
+                            }
+                        }
+                    }
+                }
+                // Von oben nach unten zeichnen: untere Karten liegen vorn.
+                val order = (0 until n).sortedBy { y[it] }
+                order.forEachIndexed { rank, index ->
+                    val photo = fanned[index]
+                    val tx = x[index]
+                    val ty = y[index]
+                    fanLeft = min(fanLeft, tx - w[index] / 2f)
+                    fanRight = max(fanRight, tx + w[index] / 2f)
+                    fanBottom = max(fanBottom, ty + h[index])
                     val pose = CardPose(
-                        x = tx - px,
-                        y = ty - py,
+                        x = tx - ownX[index],
+                        y = ty - ownY[index],
                         ox = 0f,
                         oy = 0f,
                         rotation = tilt(photo, 5),
                         alpha = 1f,
                         needle = 1f,
                     )
-                    targets[photo.id] = Target("fan:$index", pose, kind = 1, order = index)
+                    targets[photo.id] = Target("fan:$index", pose, kind = 1, order = rank)
                 }
-                fan.addAll(fanned)
+                fanned.sortedBy { photo -> y[fanned.indexOf(photo)] }.let { fan.addAll(it) }
             }
         }
         if (fan.isNotEmpty()) {
@@ -568,6 +656,19 @@ class PolaroidOverlay(
             fanCenterX = if (fan.isEmpty()) 0f else (fanLeft + fanRight) / 2f,
             fanBottom = fanBottom,
         )
+    }
+
+    /** Breite und Höhe der Karte eines Fotos (wie in drawCard), ohne Nadel. */
+    private fun cardSize(photo: Photo): Pair<Float, Float> {
+        val ratio = motion.loadedAspect(photo.fileName) ?: PolaroidFormat.DEFAULT_ASPECT
+        val naturalHeight = imageWidth / ratio
+        val imageHeight = naturalHeight.coerceIn(60f * scale, 120f * scale)
+        val fittedWidth = imageWidth * (imageHeight / naturalHeight)
+        return if (ratio < 1f) {
+            (padding + fittedWidth + captionHeight) to (2f * padding + imageHeight)
+        } else {
+            (fittedWidth + 2f * padding) to (padding + imageHeight + captionHeight)
+        }
     }
 
     // ---- Bewegung ---------------------------------------------------------
@@ -749,7 +850,8 @@ class PolaroidOverlay(
         } else {
             canvas.drawRect(imageRect, emptyImagePaint)
         }
-        canvas.drawRect(rect, if (marked) markPaint else borderPaint)
+        // Kein roter Rand mehr um das zuletzt geöffnete Foto (Markus, 2026-12-22).
+        canvas.drawRect(rect, borderPaint)
         val title = photo.caption.take(12)
         if (title.isNotBlank()) {
             if (sideways) {
@@ -840,71 +942,47 @@ class PolaroidOverlay(
 
     // ---- Berührung --------------------------------------------------------
 
-    private fun cancelLongPress() {
-        longPress?.let { handler.removeCallbacks(it) }
-        longPress = null
+    private val tap = TapGuard()
+    /** Foto (oder Zettel), auf dem der Finger aufgesetzt hat. */
+    private var downHit: String? = null
+
+    private fun hitAt(x: Float, y: Float): String? = when {
+        closeArea?.contains(x, y) == true -> "close"
+        else -> hitAreas.lastOrNull { it.first.contains(x, y) }?.third
     }
 
     override fun onTouchEvent(event: MotionEvent, mapView: MapView): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (event.pointerCount == 1) {
-                    downX = event.x
-                    downY = event.y
-                    tapMoved = false
-                    val hit = hitAreas.lastOrNull { it.first.contains(event.x, event.y) }
-                    if (hit != null) {
-                        val photoId = hit.third
-                        longPress = Runnable {
-                            longPress = null
-                            onPhotoLongClick(photoId)
-                        }.also {
-                            // Übliches Android-Haltesignal, nicht zwei Sekunden.
-                            handler.postDelayed(
-                                it,
-                                ViewConfiguration.getLongPressTimeout().toLong(),
-                            )
-                        }
-                    }
-                }
+                tap.down(event, mapView)
+                downHit = hitAt(event.x, event.y)
             }
-            MotionEvent.ACTION_MOVE -> {
-                if (abs(event.x - downX) > 12f || abs(event.y - downY) > 12f) {
-                    tapMoved = true
-                    cancelLongPress()
-                }
-            }
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                ignoreTapsUntilRelease = true
-                cancelLongPress()
-            }
+            MotionEvent.ACTION_MOVE -> tap.move(event)
+            MotionEvent.ACTION_POINTER_DOWN -> tap.pointerDown()
             MotionEvent.ACTION_UP -> {
-                cancelLongPress()
-                val blocked = ignoreTapsUntilRelease || tapMoved ||
-                    abs(event.x - downX) > 12f || abs(event.y - downY) > 12f
-                ignoreTapsUntilRelease = false
-                tapMoved = false
-                if (blocked) return false
-                if (closeArea?.contains(event.x, event.y) == true) {
+                val started = downHit
+                downHit = null
+                // Wischen, Zoomen, langes Halten oder Tipp auf eine noch
+                // gleitende Karte: nur die Karte bewegt sich, nichts wird gewählt.
+                if (!tap.isTap(event)) return false
+                if (started == "close" && closeArea?.contains(event.x, event.y) == true) {
                     mapView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                     onCollapse()
                     return true
                 }
                 val hit = hitAreas.lastOrNull { it.first.contains(event.x, event.y) }
                 if (hit != null) {
+                    // Nur wenn der Finger auf demselben Foto auf- und abgesetzt hat.
+                    if (hit.third != started) return true
                     onPhotoClick(hit.second)
                     return true
                 }
                 // Tipp daneben auf die freie Karte: der Fächer legt sich zusammen.
-                if (motion.fanOpen && expandedPhotoIds.isNotEmpty()) {
+                if (started == null && motion.fanOpen && expandedPhotoIds.isNotEmpty()) {
                     onCollapse()
                 }
             }
-            MotionEvent.ACTION_CANCEL -> {
-                ignoreTapsUntilRelease = false
-                tapMoved = false
-                cancelLongPress()
-            }
+            MotionEvent.ACTION_CANCEL -> downHit = null
         }
         return false
     }
