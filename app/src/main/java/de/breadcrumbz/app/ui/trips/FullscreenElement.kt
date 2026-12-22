@@ -50,9 +50,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -60,7 +58,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -401,6 +398,8 @@ fun FullscreenElement(
     onAdoptPhotoLocation: (String) -> Unit,
     /** Empfangene Reise: nur ansehen. */
     readOnly: Boolean = false,
+    /** Ort eines Pins ändern: Ortsauswahl auf der Karte starten. */
+    onPlaceStop: (String) -> Unit = {},
     /** Knöpfe unter dem Foto: Eintrag, Ort, Titelbild, lösen, löschen. */
     onPhotoAction: (String, PhotoAction) -> Unit = { _, _ -> },
     /** Aktuelles Titelbild der Reise – dafür kein „Titelbild“-Knopf. */
@@ -631,16 +630,19 @@ fun FullscreenElement(
                                     var confirmDeletePin by remember(stop.id) {
                                         mutableStateOf(false)
                                     }
+                                    // Ohne eigene Zeit gilt die des Eintrags.
+                                    val shownTime = stop.visitedAt
+                                        ?: linkedEntries.firstNotNullOfOrNull { it.entryAt }
                                     fun pickStopDateTime() {
                                         val start = Calendar.getInstance().apply {
-                                            timeInMillis = stop.visitedAt
+                                            timeInMillis = shownTime
                                                 ?: System.currentTimeMillis()
                                         }
                                         DatePickerDialog(
                                             context,
                                             { _, year, month, day ->
                                                 val withDate = Calendar.getInstance().apply {
-                                                    timeInMillis = stop.visitedAt
+                                                    timeInMillis = shownTime
                                                         ?: System.currentTimeMillis()
                                                     set(year, month, day)
                                                 }
@@ -680,11 +682,8 @@ fun FullscreenElement(
                                                 color = ink,
                                             )
                                         }
-                                        // Zeitpunkt immer mit Uhr-Symbol. Ohne eigene Zeit
-                                        // gilt die des Eintrags; Tippen stellt sie ein, der
-                                        // Pin sortiert sich danach in der Route neu ein.
-                                        val shownTime = stop.visitedAt
-                                            ?: linkedEntries.firstNotNullOfOrNull { it.entryAt }
+                                        // Zeitpunkt immer mit Uhr-Symbol; Tippen stellt ihn
+                                        // ein, der Pin sortiert sich danach in der Route neu ein.
                                         Spacer(Modifier.height(4.dp))
                                         Row(
                                             modifier = Modifier.clickable(enabled = !readOnly) {
@@ -708,6 +707,28 @@ fun FullscreenElement(
                                                 } else {
                                                     FontStyle.Normal
                                                 },
+                                            )
+                                        }
+                                        // Ort darunter, wie beim Foto: Tippen startet
+                                        // die Ortsauswahl auf der Karte.
+                                        val placeText by produceState<String?>(
+                                            initialValue = null,
+                                            stop.latitude, stop.longitude,
+                                        ) {
+                                            value = viewModel.placeName(stop.latitude, stop.longitude)
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .clickable(enabled = !readOnly) { onPlaceStop(stop.id) }
+                                                .padding(vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            PlacePinIcon(tint = ink, size = 14.dp)
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                text = placeText ?: "Ort auf der Karte",
+                                                color = ink,
+                                                style = MetaTextStyle.copy(fontSize = 12.sp, lineHeight = 14.sp),
                                             )
                                         }
                                         // Häkchen: Pin ohne Eintrag in der Zeitleiste
@@ -789,39 +810,27 @@ fun FullscreenElement(
                                             }
                                         }
                                         Spacer(Modifier.height(12.dp))
+                                        // Dieselben Knöpfe wie unter einem Foto.
                                         if (!readOnly) Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.End,
+                                            horizontalArrangement = Arrangement.SpaceEvenly,
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             if (stop.entryId == null && linkedEntries.isEmpty()) {
                                                 // Einträge entstehen nur hier, von Hand: ein
                                                 // leerer tbe an diesem Pin, mit der Zeit des Pins.
-                                                Row(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(18.dp))
-                                                        .background(frame)
-                                                        .border(1.dp, ink, RoundedCornerShape(18.dp))
-                                                        .clickable { onAddEntry(stop.id) }
-                                                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                ) {
-                                                    Text("📝", fontSize = 16.sp)
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Text(
-                                                        "Eintrag anlegen",
-                                                        color = ink,
-                                                        style = MetaTextStyle.copy(fontSize = 13.sp, lineHeight = 15.sp),
-                                                    )
+                                                PhotoActionButton("📝", "Neuer Eintrag") {
+                                                    onAddEntry(stop.id)
                                                 }
-                                                Spacer(Modifier.width(8.dp))
                                             }
-                                            IconButton(onClick = { confirmDeletePin = true }) {
-                                                Icon(
-                                                    Icons.Default.Delete,
-                                                    contentDescription = "Pin löschen",
-                                                    tint = ink,
-                                                )
+                                            PhotoActionButton("📍", "Ort ändern") {
+                                                onPlaceStop(stop.id)
+                                            }
+                                            PhotoActionButton("🕒", "Zeit ändern") {
+                                                pickStopDateTime()
+                                            }
+                                            PhotoActionButton("🗑", "Löschen") {
+                                                confirmDeletePin = true
                                             }
                                         }
                                         if (confirmDeletePin) {
