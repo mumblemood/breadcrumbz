@@ -149,6 +149,11 @@ class ReceivedTripGuard(
         delegate.deleteEntry(id)
     }
 
+    override suspend fun releaseLostEntryLinks(tripId: String) {
+        if (isLocked()) return
+        delegate.releaseLostEntryLinks(tripId)
+    }
+
     override suspend fun setCoverPhoto(tripId: String, photoId: String) {
         if (isLocked()) return
         delegate.setCoverPhoto(tripId, photoId)

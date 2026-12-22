@@ -202,7 +202,12 @@ class RoomBreadcrumbzRepository(
         entryDao.upsert(entry.copy(updatedAt = System.currentTimeMillis()).toEntity())
     }
 
-    override suspend fun deleteEntry(id: String) = entryDao.deleteById(id)
+    override suspend fun deleteEntry(id: String) = entryDao.deleteAndRelease(id)
+
+    override suspend fun releaseLostEntryLinks(tripId: String) {
+        entryDao.releaseLostPhotos(tripId)
+        entryDao.releaseLostStops(tripId)
+    }
 
     override fun observePhotos(tripId: String): Flow<List<Photo>> =
         photoDao.observeForTrip(tripId).map { rows -> rows.map { it.toDomain() } }

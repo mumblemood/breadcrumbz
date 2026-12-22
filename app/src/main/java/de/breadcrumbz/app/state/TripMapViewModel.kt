@@ -93,12 +93,15 @@ data class LooseImportResult(
     val withoutPlace: Int = 0,
     /** Schon in der Reise vorhanden und deshalb übersprungen. */
     val duplicates: Int = 0,
+    /** Nicht lesbar oder nicht speicherbar. */
+    val failed: Int = 0,
 ) {
     operator fun plus(other: LooseImportResult) = LooseImportResult(
         added = added + other.added,
         estimated = estimated + other.estimated,
         withoutPlace = withoutPlace + other.withoutPlace,
         duplicates = duplicates + other.duplicates,
+        failed = failed + other.failed,
     )
 }
 
@@ -899,7 +902,10 @@ class TripMapViewModel(
             // Vorläufige Kopien sind jetzt im Foto-Ordner – aufräumen.
             images.forEach { runCatching { it.file.delete() } }
             if (addedIds.isEmpty() && completed == 0) {
-                return@withContext LooseImportResult(duplicates = duplicates)
+                return@withContext LooseImportResult(
+                    duplicates = duplicates,
+                    failed = images.size - duplicates,
+                )
             }
             // Fotos mit Ort an Foto-Pins hängen (bestehende oder neue).
             runCatching { clusterUnassigned() }
@@ -914,6 +920,7 @@ class TripMapViewModel(
                 estimated = estimated,
                 withoutPlace = withoutPlace,
                 duplicates = duplicates,
+                failed = images.size - addedIds.size - duplicates,
             )
         }
 
@@ -1829,7 +1836,11 @@ class TripMapViewModel(
 
     // Ganz am Ende: alle Felder sind gesetzt, bevor die Umstellung startet.
     init {
-        viewModelScope.launch(Dispatchers.IO) { runCatching { releaseEntryPhotosOnce() } }
+        viewModelScope.launch(Dispatchers.IO) {
+            // Frühere Versionen ließen Fotos gelöschter Einträge unsichtbar zurück.
+            runCatching { repository.releaseLostEntryLinks(tripId) }
+            runCatching { releaseEntryPhotosOnce() }
+        }
     }
 
     private companion object {

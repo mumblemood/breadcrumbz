@@ -30,6 +30,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -76,6 +77,10 @@ private fun formatDate(value: Long?): String = value?.let {
     SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(Date(it))
 } ?: ""
 
+/** Mit Datum im Namen, damit man das neueste Backup sofort erkennt. */
+private fun backupFileName(): String =
+    "breadcrumbz-backup-${SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.GERMANY).format(Date())}.zip"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TripsScreen(
@@ -93,7 +98,8 @@ fun TripsScreen(
     val onlineRouting by settingsStore.onlineRouting.collectAsStateWithLifecycle()
     val autoUpdateCheck by settingsStore.autoUpdateCheck.collectAsStateWithLifecycle()
     val sortedTrips = remember(overviews) {
-        overviews.sortedByDescending { it.trip.createdAt }
+        // Neueste Reise zuerst, nach dem Reisedatum. Leere Reisen: wann angelegt.
+        overviews.sortedByDescending { it.startDate ?: it.trip.createdAt }
     }
 
     val context = LocalContext.current
@@ -102,6 +108,7 @@ fun TripsScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var backupRunning by remember { mutableStateOf(false) }
+    var importRunning by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
     var showEditor by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -131,9 +138,13 @@ fun TripsScreen(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            scope.launch(Dispatchers.IO) {
-                val message = backupManager.importFrom(uri)
-                withContext(Dispatchers.Main) { toast(message) }
+            importRunning = true
+            scope.launch {
+                try {
+                    toast(withContext(Dispatchers.IO) { backupManager.importFrom(uri) })
+                } finally {
+                    importRunning = false
+                }
             }
         }
     }
@@ -205,7 +216,7 @@ fun TripsScreen(
                                 text = { Text("Backup erstellen") },
                                 onClick = {
                                     menuExpanded = false
-                                    exportLauncher.launch("breadcrumbz-backup.zip")
+                                    exportLauncher.launch(backupFileName())
                                 },
                             )
                             DropdownMenuItem(
@@ -289,7 +300,25 @@ fun TripsScreen(
         UpdateDialog(
             updater = updater,
             backupRunning = backupRunning,
-            onBackup = { exportLauncher.launch("breadcrumbz-backup.zip") },
+            onBackup = { exportLauncher.launch(backupFileName()) },
+        )
+    }
+
+    if (backupRunning || importRunning) {
+        // Schließt sich von selbst; die App bleibt so lange offen.
+        PaperAlertDialog(
+            onDismissRequest = {},
+            title = {
+                Text(if (importRunning) "Backup wird eingespielt …" else "Backup wird erstellt …")
+            },
+            text = {
+                Column {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    Text("Bei vielen Fotos dauert das etwas. Bitte lass die App geöffnet.")
+                }
+            },
+            confirmButton = {},
         )
     }
 
@@ -304,13 +333,10 @@ fun TripsScreen(
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(
-                        "Alle Daten bleiben lokal auf diesem Gerät. Es gibt kein Konto " +
-                            "und keinen Cloud-Zwang. Karten werden lokal zwischengespeichert.",
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "Helles und dunkles Systemthema werden automatisch unterstützt.",
-                        style = MaterialTheme.typography.bodySmall,
+                        "Breadcrumbz hat kein Konto und keine eigene Cloud. Karten, " +
+                            "Ortsnamen, die Ortssuche und Routen kommen aus dem Internet. " +
+                            "Die Dienste erfahren dabei Kartenausschnitt, Koordinaten oder " +
+                            "Suchtext, aber nie deine Fotos und Texte.",
                     )
                     Spacer(Modifier.height(12.dp))
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -444,7 +470,13 @@ fun TripsScreen(
         PaperAlertDialog(
             onDismissRequest = { deleteCandidate = null },
             title = { Text("Reise löschen?") },
-            text = { Text("${trip.title} und alle zugehörigen Daten werden gelöscht.") },
+            text = {
+                Text(
+                    "„${trip.title}“ mit allen Einträgen, Pins und Fotos dieser Reise " +
+                        "verschwindet aus der App. Das lässt sich nur mit einem Backup " +
+                        "rückgängig machen. Fotos in deiner Galerie bleiben erhalten.",
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -488,6 +520,12 @@ private fun InfoDialog(onDismiss: () -> Unit) {
                     Text("Version $version", color = Sepia)
                 }
                 Text("Entwickelt von mumblemood")
+                Text(
+                    "Karten und Ortsnamen: © OpenStreetMap-Mitwirkende. " +
+                        "Routen: OSRM und BRouter.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Sepia,
+                )
                 TextButton(onClick = { runCatching { uriHandler.openUri(GITHUB_URL) } }) {
                     Text("Auf GitHub ansehen")
                 }

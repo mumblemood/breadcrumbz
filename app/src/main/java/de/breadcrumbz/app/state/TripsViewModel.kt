@@ -105,7 +105,7 @@ class TripsViewModel(
     fun createTrip(onCreated: (String) -> Unit) {
         viewModelScope.launch {
             val trip = repository.createTrip(
-                title = "neue Reise",
+                title = "Neue Reise",
                 titleIsAuto = true,
             )
             onCreated(trip.id)

@@ -563,7 +563,9 @@ fun FullscreenElement(
                                 if (currentPhoto == null) {
                                     MissingElement(onClose)
                                 } else {
+                                    // Bis das große Bild da ist, steht hier schon das kleine.
                                     val bitmap = rememberBigImage(viewModel, currentPhoto.fileName)
+                                        ?: photoBitmap(currentPhoto.id)
                                     // Liegt das Foto weit weg vom Pin (Ort im Eintrag
                                     // zurückgesetzt), gilt sein eigener Ort.
                                     val photoStopTitle = currentPhoto.stopId?.let { stopId ->
@@ -871,9 +873,9 @@ fun FullscreenElement(
                                                 title = { Text("Pin löschen?") },
                                                 text = {
                                                     Text(
-                                                        "Der Pin wird entfernt. Einträge bleiben " +
-                                                            "ohne Ort in der Timeline erhalten und " +
-                                                            "Fotos kommen zurück in „Ohne Ort“.",
+                                                        "Einträge und Fotos bleiben erhalten. " +
+                                                            "Ein Eintrag an diesem Pin steht danach " +
+                                                            "ohne Ort in der Zeitleiste.",
                                                     )
                                                 },
                                                 confirmButton = {

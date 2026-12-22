@@ -795,6 +795,8 @@ fun AdventureTimeline(
         val fresh = points.associate { it.key to it.x }
         anchorLayout = fresh
         if (old.isEmpty() || userTouching) return@LaunchedEffect
+        // Ganz am Anfang bleibt die zl am Anfang, auch wenn Bilder nachladen.
+        if (scrollState.value == 0) return@LaunchedEffect
         val center = scrollState.value + viewportPx / 2f
         val anchorKey = old.entries
             .filter { it.key in fresh }
@@ -1316,7 +1318,8 @@ fun AdventureTimeline(
                                     R.drawable.ic_stop_marker
                                 },
                             ),
-                            contentDescription = null,
+                            contentDescription = item?.title?.ifBlank { null }
+                                ?.let { "Pin: $it" } ?: "Pin",
                             tint = Color.Unspecified,
                             modifier = Modifier
                                 .offset(
@@ -1542,7 +1545,7 @@ fun AdventureTimeline(
                                             if (bitmap != null) {
                                                 Image(
                                                     bitmap = bitmap,
-                                                    contentDescription = null,
+                                                    contentDescription = "Foto",
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize(),
                                                 )

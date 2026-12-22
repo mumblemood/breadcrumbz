@@ -76,7 +76,10 @@ interface BreadcrumbzRepository {
 
     suspend fun addEntry(tripId: String, stopId: String?, title: String, body: String): Entry
     suspend fun updateEntry(entry: Entry)
+    /** Fotos und Pins des Eintrags bleiben erhalten und stehen danach für sich. */
     suspend fun deleteEntry(id: String)
+    /** Fotos und Pins, deren Eintrag es nicht mehr gibt, wieder sichtbar machen. */
+    suspend fun releaseLostEntryLinks(tripId: String)
 
     fun observePhotos(tripId: String): Flow<List<Photo>>
     fun observeAllPhotos(): Flow<List<Photo>>
