@@ -1,5 +1,9 @@
 package de.breadcrumbz.app.ui.trips
 
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
 import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -7,30 +11,26 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.viewinterop.AndroidView
 import de.breadcrumbz.app.R
-import de.breadcrumbz.app.domain.model.RouteMode
 import de.breadcrumbz.app.domain.model.Stop
-import de.breadcrumbz.app.domain.model.TransportMode
+import de.breadcrumbz.app.domain.util.LinePoint
 import de.breadcrumbz.app.domain.util.WorldBox
+import de.breadcrumbz.app.domain.util.curvesThrough
 import de.breadcrumbz.app.domain.util.fitPreview
-import de.breadcrumbz.app.ui.map.RouteStyling
-import de.breadcrumbz.app.ui.map.TrackOverlay
-import de.breadcrumbz.app.ui.map.TrackPath
+import de.breadcrumbz.app.domain.util.thinLine
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.TileSystem
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Overlay
 import kotlin.math.log2
 
 /**
  * Echte Karte für die Reise-Vorschau auf der Hauptseite: alte Papierkarte
- * mit derselben Linie wie im Kartenbildschirm, ohne Pins.
+ * mit einer einfachen durchgezogenen Linie, ohne Pins und ohne An-/Abreise.
  * Sie lässt sich nicht bewegen; Tippen öffnet die Reise (das übernimmt die Karte darüber).
  */
 @Composable
 fun TripMiniMap(
     stops: List<Stop>,
-    segmentModes: Map<String, TransportMode>,
-    defaultMode: TransportMode,
-    routeMode: RouteMode,
     /** Links liegt das Titelbild: dann rückt die Route nach rechts. */
     leaveRoomLeft: Boolean,
     /** So hoch ist der Teil über dem Etikett; dort liegt die Route. */
@@ -60,22 +60,11 @@ fun TripMiniMap(
         },
         onRelease = { it.onDetach() },
         update = { view ->
-            val key = listOf(stops, segmentModes, defaultMode, routeMode, leaveRoomLeft, freeHeight)
+            val key = listOf(stops, leaveRoomLeft, freeHeight)
             if (view.tag == key) return@AndroidView
             view.tag = key
             view.overlays.clear()
-            val tracks = mutableListOf<TrackPath>()
-            view.overlays.addAll(
-                RouteStyling.build(
-                    mapView = view,
-                    stops = stops,
-                    defaultMode = defaultMode,
-                    routeMode = routeMode,
-                    segmentModes = segmentModes,
-                    trackPaths = tracks,
-                ),
-            )
-            view.overlays.add(TrackOverlay(tracks))
+            view.overlays.add(PreviewLine(stops.filterNot { it.isArrivalDeparture }))
             // Die Kachel wächst mit ihrem Text: dann den Ausschnitt neu einpassen.
             (view.getTag(R.id.preview_fit) as? View.OnLayoutChangeListener)
                 ?.let(view::removeOnLayoutChangeListener)
@@ -94,8 +83,7 @@ fun TripMiniMap(
 
 private fun fit(view: MapView, allStops: List<Stop>, leaveRoomLeft: Boolean, freeHeight: Int) {
     if (allStops.isEmpty() || view.width <= 0 || view.height <= 0) return
-    // An- und Abreise zählen nicht zum Ausschnitt; ihre Linien laufen
-    // einfach aus dem Bild heraus.
+    // An- und Abreise zählen nicht zum Ausschnitt.
     val stops = allStops.filterNot { it.isArrivalDeparture }.ifEmpty { allStops }
     val points = stops.map { GeoPoint(it.latitude, it.longitude) }
     val onePlace = points.all { it.distanceToAsDouble(points.first()) < 200.0 }
@@ -135,3 +123,39 @@ private fun fit(view: MapView, allStops: List<Stop>, leaveRoomLeft: Boolean, fre
 
 /** Kleinste Ausdehnung des Ausschnitts (etwa 0,002 Grad) als Anteil der Weltkarte. */
 private const val MIN_SPAN = 0.002 / 360.0
+
+/** Eine ruhige, durchgezogene Linie durch alle Pins, egal mit welchem Verkehrsmittel. */
+private class PreviewLine(stops: List<Stop>) : Overlay() {
+    private val points = stops.map { GeoPoint(it.latitude, it.longitude) }
+    private val under = linePaint(Color.WHITE)
+    private val ink = linePaint(Color.parseColor("#111111"))
+
+    override fun draw(canvas: Canvas, mapView: MapView, shadow: Boolean) {
+        if (shadow || points.size < 2) return
+        val density = mapView.resources.displayMetrics.density
+        val line = thinLine(
+            points.map { point ->
+                mapView.projection.toPixels(point, null).let { LinePoint(it.x.toFloat(), it.y.toFloat()) }
+            },
+            minGap = 7f * density,
+        )
+        if (line.size < 2) return
+        val path = Path().apply {
+            moveTo(line.first().x, line.first().y)
+            curvesThrough(line).forEach { (control1, control2, end) ->
+                cubicTo(control1.x, control1.y, control2.x, control2.y, end.x, end.y)
+            }
+        }
+        under.strokeWidth = 5.5f * density
+        ink.strokeWidth = 2.5f * density
+        canvas.drawPath(path, under)
+        canvas.drawPath(path, ink)
+    }
+
+    private fun linePaint(lineColor: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = lineColor
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+}
