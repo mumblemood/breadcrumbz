@@ -59,6 +59,19 @@ import java.util.concurrent.ConcurrentHashMap
 
 private const val TEXT_SAVE_DELAY_MS = 400L
 
+/**
+ * Pin, dessen Ort gerade auf der Karte gewählt wird: ein vorhandener
+ * ([stopId]) oder ein neuer, der erst mit „Hier setzen“ entsteht.
+ */
+data class PendingPin(
+    val stopId: String? = null,
+    /** Zeit des neuen Pins; null = passend zum gewählten Ort einsortieren. */
+    val time: Long? = null,
+    /** Wo die Karte beim Start der Ortsauswahl steht (neuer Pin). */
+    val startLatitude: Double? = null,
+    val startLongitude: Double? = null,
+)
+
 /** Doppelte Fotos einer Reise: welche gelöscht werden können, in wie vielen Gruppen. */
 data class DuplicateCleanup(
     val photoIds: List<String>,
@@ -244,6 +257,13 @@ class TripMapViewModel(
 
     private val _pendingEntryId = MutableStateFlow<String?>(null)
     val pendingEntryId: StateFlow<String?> = _pendingEntryId.asStateFlow()
+
+    private val _pendingPin = MutableStateFlow<PendingPin?>(null)
+    val pendingPin: StateFlow<PendingPin?> = _pendingPin.asStateFlow()
+
+    /** Gerade über „Pin setzen“ entstandener Pin – sein Fenster geht einmal auf. */
+    private val _createdStopId = MutableStateFlow<String?>(null)
+    val createdStopId: StateFlow<String?> = _createdStopId.asStateFlow()
 
     fun photoPath(fileName: String): String = photoStore.fileFor(fileName).absolutePath
 
@@ -433,12 +453,23 @@ class TripMapViewModel(
     suspend fun placeName(latitude: Double, longitude: Double): String? =
         placeNameResolver.resolve(latitude, longitude)
 
-    /** Bearbeitbare Zeit eines alleinstehenden Pins; null löscht sie wieder. */
+    /**
+     * Bearbeitbare Zeit eines Pins; null löscht sie wieder. Steht der Pin für
+     * den Ort eines Eintrags, bekommt der Eintrag dieselbe Zeit – sonst würde
+     * er in der Zeitleiste an der alten Stelle stehen bleiben.
+     */
     fun setStopVisitedAt(stopId: String, time: Long?) {
         viewModelScope.launch(Dispatchers.IO) {
             val stop = repository.observeStops(tripId).first()
                 .firstOrNull { it.id == stopId } ?: return@launch
             repository.updateStop(stop.copy(visitedAt = time))
+            val linkedId = repository.observeEntriesForTrip(tripId).first()
+                .firstOrNull { it.stopId == stopId }?.id ?: return@launch
+            // Erst den getippten Text sichern, dann den frischen Eintrag ändern.
+            flushEntryText(linkedId)
+            repository.observeEntriesForTrip(tripId).first()
+                .firstOrNull { it.id == linkedId }
+                ?.let { repository.updateEntry(it.copy(entryAt = time, timeFromPhoto = false)) }
         }
     }
 
@@ -459,15 +490,45 @@ class TripMapViewModel(
 
     fun beginPlacement(photoId: String) {
         _pendingEntryId.value = null
+        _pendingPin.value = null
         _pendingPhotoId.value = photoId
+    }
+
+    /** Ort eines vorhandenen Pins ändern – wie bei Fotos auf der Vollbild-Karte. */
+    fun beginStopPlacement(stopId: String) {
+        _pendingPhotoId.value = null
+        _pendingEntryId.value = null
+        _pendingPin.value = PendingPin(stopId = stopId)
+    }
+
+    /** Neuer Pin: Zeit steht (aus der Zeitleiste) fest, der Ort wird gewählt. */
+    fun beginNewStop(
+        time: Long? = null,
+        startLatitude: Double? = null,
+        startLongitude: Double? = null,
+    ) {
+        _pendingPhotoId.value = null
+        _pendingEntryId.value = null
+        _pendingPin.value = PendingPin(
+            time = time,
+            startLatitude = startLatitude,
+            startLongitude = startLongitude,
+        )
+    }
+
+    /** Das Fenster des neuen Pins ist offen. */
+    fun createdStopShown() {
+        _createdStopId.value = null
     }
 
     fun beginEntryPlacement(entryId: String) {
         _pendingPhotoId.value = null
+        _pendingPin.value = null
         _pendingEntryId.value = entryId
     }
 
     fun cancelPlacement() {
+        _pendingPin.value = null
         _pendingPhotoId.value = null
         _pendingEntryId.value = null
     }
@@ -476,18 +537,78 @@ class TripMapViewModel(
     suspend fun searchPlaces(query: String): List<PlaceHit> = placeNameResolver.search(query)
 
     /**
-     * „Hier setzen“ im Ort-Modus: Das wartende Foto oder der wartende Eintrag
-     * bekommt genau diesen Ort.
+     * „Hier setzen“ im Ort-Modus: Das wartende Foto, der wartende Eintrag oder
+     * Pin bekommt genau diesen Ort.
      */
     fun confirmPlacement(latitude: Double, longitude: Double) {
         val entryId = _pendingEntryId.value
         val photoId = _pendingPhotoId.value
+        val pin = _pendingPin.value
         when {
+            pin?.stopId != null -> relocateStop(pin.stopId, latitude, longitude)
+            pin != null -> createPin(latitude, longitude, pin.time)
             entryId != null -> relocateEntry(entryId, latitude, longitude)
             photoId != null -> placePhotoAt(photoId, latitude, longitude)
         }
-        _pendingEntryId.value = null
-        _pendingPhotoId.value = null
+        cancelPlacement()
+    }
+
+    /**
+     * Neuer Pin aus der Zeitleiste oder über „+“. Er wird sofort gespeichert;
+     * der Ortsname kommt nach, sobald er bekannt ist.
+     */
+    private fun createPin(latitude: Double, longitude: Double, time: Long?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val stopsNow = repository.observeStops(tripId).first()
+            val stop = repository.addStop(
+                tripId = tripId,
+                title = "Wegpunkt ${stopsNow.size + 1}",
+                latitude = latitude,
+                longitude = longitude,
+                visitedAt = time ?: fittingTimeForNewStop(
+                    latitude = latitude,
+                    longitude = longitude,
+                    stops = stopsNow,
+                    entries = repository.observeEntriesForTrip(tripId).first(),
+                    photos = repository.observePhotos(tripId).first(),
+                ),
+                source = StopSource.MANUAL,
+            )
+            _createdStopId.value = stop.id
+            autoNameTripFrom(renameStopFromPlace(stop.id, latitude, longitude))
+        }
+    }
+
+    /**
+     * Ort eines Pins ändern. Wie beim Ziehen auf der Karte: Gehört er zu einem
+     * Eintrag, ziehen Eintrag und Fotos mit; sonst wandert nur der Pin.
+     */
+    private fun relocateStop(stopId: String, latitude: Double, longitude: Double) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val stop = repository.observeStops(tripId).first()
+                .firstOrNull { it.id == stopId } ?: return@launch
+            val entry = repository.observeEntriesForTrip(tripId).first()
+                .firstOrNull { it.stopId == stopId }
+            if (entry != null) {
+                relocateEntry(entry.id, latitude, longitude)
+                return@launch
+            }
+            moveStopNow(stopId, latitude, longitude, moveLinkedContent = stop.entryId != null)
+            renameStopFromPlace(stopId, latitude, longitude)
+        }
+    }
+
+    /** Pin nach dem Ort benennen; ohne Verbindung bleibt der alte Name. */
+    private suspend fun renameStopFromPlace(
+        stopId: String,
+        latitude: Double,
+        longitude: Double,
+    ): String? {
+        val name = runCatching { placeNameResolver.resolve(latitude, longitude) }.getOrNull()
+        if (name.isNullOrBlank()) return null
+        repository.observeStops(tripId).first().firstOrNull { it.id == stopId }
+            ?.let { repository.updateStop(it.copy(title = name)) }
+        return name
     }
 
     /**
@@ -508,17 +629,14 @@ class TripMapViewModel(
             moveStopNow(stop.id, latitude, longitude)
             repository.observeEntriesForTrip(tripId).first().firstOrNull { it.id == entryId }
                 ?.let { repository.updateEntry(it.copy(placeFromPhoto = false)) }
-            val name = runCatching { placeNameResolver.resolve(latitude, longitude) }.getOrNull()
-            if (!name.isNullOrBlank()) {
-                repository.observeStops(tripId).first().firstOrNull { it.id == stop.id }
-                    ?.let { repository.updateStop(it.copy(title = name)) }
-            }
+            renameStopFromPlace(stop.id, latitude, longitude)
         }
     }
 
     /** Langes Drücken: Foto platzieren, Eintrag verorten oder neuen Punkt setzen. */
     fun onMapLongPress(latitude: Double, longitude: Double) {
         when {
+            _pendingPin.value != null -> confirmPlacement(latitude, longitude)
             _pendingEntryId.value != null -> placeEntry(_pendingEntryId.value!!, latitude, longitude)
             _pendingPhotoId.value != null -> placePhoto(_pendingPhotoId.value!!, latitude, longitude)
             else -> addStop(latitude, longitude)

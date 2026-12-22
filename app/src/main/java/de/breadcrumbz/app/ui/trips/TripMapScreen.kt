@@ -115,6 +115,8 @@ import de.breadcrumbz.app.domain.model.TimelineKind
 import de.breadcrumbz.app.domain.util.chronologicalStops
 import de.breadcrumbz.app.domain.util.haversineMeters
 import de.breadcrumbz.app.domain.util.segmentKey
+import de.breadcrumbz.app.domain.util.stopTimes
+import de.breadcrumbz.app.domain.util.timeForTimelineSpot
 import de.breadcrumbz.app.domain.util.tripTimeRange
 import de.breadcrumbz.app.state.DuplicateCleanup
 import de.breadcrumbz.app.state.LooseImportResult
@@ -444,7 +446,9 @@ fun TripMapScreen(
     val pendingPhotoId by viewModel.pendingPhotoId.collectAsStateWithLifecycle()
     val pendingEntryId by viewModel.pendingEntryId.collectAsStateWithLifecycle()
     // Ort-Modus: Karte im Vollbild, ohne Kopfzeile, Regler und Zeitleiste.
-    val placing = pendingPhotoId != null || pendingEntryId != null
+    val pendingPin by viewModel.pendingPin.collectAsStateWithLifecycle()
+    val createdStopId by viewModel.createdStopId.collectAsStateWithLifecycle()
+    val placing = pendingPhotoId != null || pendingEntryId != null || pendingPin != null
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -608,7 +612,6 @@ fun TripMapScreen(
                 segmentDialog = SegmentDialog.Detail(dialog.segment)
             dialog is SegmentDialog.Detail -> segmentDialog = null
             stackPhotoIds.isNotEmpty() -> stackPhotoIds = emptyList()
-            pendingPhotoId != null || pendingEntryId != null -> viewModel.cancelPlacement()
             activeStopId != null -> viewModel.selectStop(null)
             else -> onBack()
         }
@@ -1057,8 +1060,9 @@ fun TripMapScreen(
     // ersten/letzten Pin gelesen und gemeinsam geschrieben – ohne Race und ohne
     // Sonderfall, der bei zwei Pins beide Häkchen auf denselben Pin setzte.
     var previousRouteIds by remember { mutableStateOf<List<String>>(emptyList()) }
-    // Ort-Modus startet: Karte auf den bisherigen Ort des Fotos/Eintrags.
-    LaunchedEffect(pendingPhotoId, pendingEntryId) {
+    // Ort-Modus startet: Karte auf den bisherigen Ort des Fotos/Eintrags/Pins.
+    LaunchedEffect(pendingPhotoId, pendingEntryId, pendingPin) {
+        val pin = pendingPin
         val point = when {
             pendingPhotoId != null -> photos.firstOrNull { it.id == pendingPhotoId }?.let { photo ->
                 val lat = photo.latitude
@@ -1068,9 +1072,22 @@ fun TripMapScreen(
             pendingEntryId != null -> allEntries.firstOrNull { it.id == pendingEntryId }
                 ?.stopId?.let { id -> stops.firstOrNull { it.id == id } }
                 ?.let { GeoPoint(it.latitude, it.longitude) }
+            pin?.stopId != null -> stops.firstOrNull { it.id == pin.stopId }
+                ?.let { GeoPoint(it.latitude, it.longitude) }
+            pin?.startLatitude != null && pin.startLongitude != null ->
+                GeoPoint(pin.startLatitude, pin.startLongitude)
             else -> null
         } ?: return@LaunchedEffect
         mapView.controller.animateTo(point, maxOf(mapView.zoomLevelDouble, 15.0), 600L)
+    }
+
+    // Neuer Pin gespeichert: sein Fenster zeigt Zeit und Ort zum Anpassen.
+    LaunchedEffect(createdStopId, stops) {
+        val id = createdStopId ?: return@LaunchedEffect
+        if (stops.none { it.id == id }) return@LaunchedEffect
+        viewModel.createdStopShown()
+        viewModel.selectStop(id)
+        fullscreenKey = "stop-$id"
     }
 
     LaunchedEffect(orderedRouteStops) {
@@ -1502,6 +1519,28 @@ fun TripMapScreen(
             p.latitude + (q.latitude - p.latitude) * t,
             p.longitude + (q.longitude - p.longitude) * t,
         )
+    }
+
+    /** Pin aus der zl: Zeit aus der Lage dort, Vorschlag für den Ort auf der Route. */
+    fun createPinBetween(before: TimelineItem?, after: TimelineItem?, part: Float, dayTime: Long?) {
+        val times = stopTimes(stops, allEntries, photos)
+        fun outerTime(stop: Stop?) = stop?.takeIf { it.isArrivalDeparture }?.let { times[it.id] }
+        val time = timeForTimelineSpot(
+            before = before?.time,
+            after = after?.time,
+            part = part,
+            dayTime = dayTime,
+            notBefore = outerTime(orderedRouteStops.firstOrNull()),
+            notAfter = outerTime(orderedRouteStops.lastOrNull()),
+        )
+        val from = before?.let { geoFor(it) }
+        val to = after?.let { geoFor(it) }
+        val start = if (before != null && after != null && from != null && to != null) {
+            routePointBetween(from, to, before.id, after.id, part)
+        } else {
+            from ?: to
+        }
+        viewModel.beginNewStop(time, start?.latitude, start?.longitude)
     }
 
     var itemZoomUntil by remember { mutableStateOf(0L) }
@@ -1966,7 +2005,7 @@ fun TripMapScreen(
                     }
                 }
 
-                if (pendingPhotoId != null || pendingEntryId != null) {
+                if (placing) {
                     // Ort-Modus: Nadel fest in der Kartenmitte, die Karte wird
                     // darunter verschoben. Langes Drücken geht weiterhin auch.
                     CenterNeedle(
@@ -1995,7 +2034,7 @@ fun TripMapScreen(
                     )
                 }
 
-                // „+“ immer unten rechts: Auswahl Neuer Eintrag oder Bild einfügen.
+                // „+“ immer unten rechts: Auswahl Neuer Eintrag, Pin oder Bilder.
                 if (!readOnly && !placing) Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -2029,6 +2068,13 @@ fun TripMapScreen(
                         onClick = {
                             addMenuOpen = false
                             openNewEntry()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("📍  Pin setzen") },
+                        onClick = {
+                            addMenuOpen = false
+                            viewModel.beginNewStop()
                         },
                     )
                     DropdownMenuItem(
@@ -2120,6 +2166,9 @@ fun TripMapScreen(
                     onItemClick = { item -> handleTimelineClick(item) },
                     onPhotoClick = { id -> focusPhoto(id, moveMap = true) },
                     onPhotoLongPress = { id -> if (!readOnly) photoMenuId = id },
+                    onCreatePin = { before, after, part, dayTime ->
+                        if (!readOnly) createPinBetween(before, after, part, dayTime)
+                    },
                     onSegmentClick = { fromId, toId ->
                         routeSegments.firstOrNull { it.key == segmentKey(fromId, toId) }
                             ?.takeIf { !readOnly }
@@ -2738,6 +2787,11 @@ fun TripMapScreen(
                     startGalleryPick()
                 },
                 onAddEntry = { stopId -> openNewEntry(stopId) },
+                onPlaceStop = { stopId ->
+                    diaryUnderKey = null
+                    fullscreenKey = null
+                    viewModel.beginStopPlacement(stopId)
+                },
                 onAdoptPhotoLocation = { id -> viewModel.adoptPhotoLocation(id) },
                 readOnly = readOnly,
                 coverPhotoId = trip?.coverPhotoId,

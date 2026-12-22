@@ -309,6 +309,11 @@ fun AdventureTimeline(
     onDropElement: (String, String?) -> Unit = { _, _ -> },
     /** Loses Foto lang gedrückt und ohne Ziehen losgelassen. */
     onPhotoLongPress: (String) -> Unit = {},
+    /**
+     * Freie Stelle oder Linie lang gedrückt: neuer Pin zwischen den beiden
+     * Nachbarn, Lage dazwischen (0..1) und eine Zeit des angetippten Tages.
+     */
+    onCreatePin: (TimelineItem?, TimelineItem?, Float, Long?) -> Unit = { _, _, _, _ -> },
     onDropEntry: (String, Float, Float) -> Unit = { _, _, _ -> },
     /** Loses Foto auf die Karte gezogen (Bildschirmposition). true = erledigt. */
     onDropPhoto: (String, Float, Float) -> Boolean = { _, _, _ -> false },
@@ -938,6 +943,26 @@ fun AdventureTimeline(
                     }.toMap()
             }
 
+            // Lang drücken auf eine freie Stelle: dort kommt ein neuer Pin hin.
+            val livePoints = rememberUpdatedState(points)
+            val liveDays = rememberUpdatedState(dayFrames)
+            val liveCreatePin = rememberUpdatedState(onCreatePin)
+            fun createPinAt(x: Float) {
+                val withItem = livePoints.value.filter { it.item != null }
+                val before = withItem.lastOrNull { it.x <= x }
+                val after = withItem.firstOrNull { it.x > x }
+                val part = if (before != null && after != null) {
+                    ((x - before.x) / (after.x - before.x).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                } else {
+                    0.5f
+                }
+                val day = liveDays.value.entries
+                    .firstOrNull { x >= it.value.left && x <= it.value.right }?.key
+                val dayTime = withItem.firstOrNull { it.dayKey == day }?.item?.time
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                liveCreatePin.value(before?.item, after?.item, part, dayTime)
+            }
+
             Box(
                 modifier = Modifier
                     .width(contentWidth)
@@ -948,6 +973,15 @@ fun AdventureTimeline(
                 dayFrames.forEach { (key, rect) ->
                     DayFrameWithTab(label = dayLabels[key].orEmpty(), rect = rect)
                 }
+                // Über den Tagen, aber unter Einträgen, Fotos und Pins.
+                Box(
+                    modifier = Modifier
+                        .width(contentWidth)
+                        .fillMaxHeight()
+                        .pointerInput(Unit) {
+                            detectTapGestures(onLongPress = { createPinAt(it.x) })
+                        },
+                )
                 entryFrames.forEach { (id, rect) ->
                     val entryPoint = points.firstOrNull { it.entryId == id && it.item != null }
                     TimelineFrame(
@@ -1206,7 +1240,9 @@ fun AdventureTimeline(
                         .height(lineBandDp * 2)
                         .pointerInput(segmentHits) {
                             val lineBand = with(density) { lineBandDp.toPx() }
-                            detectTapGestures { offset ->
+                            detectTapGestures(
+                                onLongPress = { createPinAt(it.x) },
+                            ) { offset ->
                                 val hit = segmentHits.firstOrNull { segment ->
                                     offset.x >= segment.left && offset.x <= segment.right
                                 } ?: segmentHits.minByOrNull { segment ->

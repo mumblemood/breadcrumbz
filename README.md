@@ -20,7 +20,9 @@ veröffentlicht.
   und umschreiben.
 - **Karte erkunden:** Die Karte ist heran- und herauszoombar. Beim Öffnen einer
   Reise werden alle Pins und Fotos mit etwas Rand sichtbar gemacht. Ein langes
-  Drücken (etwa zwei Sekunden) auf freie Karte setzt einen Pin. Ortsnamen werden
+  Drücken (etwa zwei Sekunden) auf freie Karte setzt einen Pin. Auch in der
+  Zeitleiste geht das: freie Stelle lange drücken, dann den Ort auf der Karte
+  wählen. Zeit und Ort eines Pins lassen sich jederzeit ändern. Ortsnamen werden
   automatisch als „Stadt, Staat" aus den Koordinaten ermittelt; ohne Verbindung
   wird ein Wegpunkt angezeigt.
 - **Fotos einbinden:** Fotos werden aus der Galerie oder der Systemauswahl
