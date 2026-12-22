@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -205,6 +206,8 @@ private fun PhotoPolaroidDetail(
     onOpenOriginal: () -> Unit,
     /** Empfangene Reise: kein Original öffnen, Titel nicht bearbeiten. */
     readOnly: Boolean = false,
+    /** Tipp auf die Ortsangabe: Ortsauswahl starten. */
+    onPlaceClick: () -> Unit = {},
 ) {
     var editingTitle by remember(photo.id) { mutableStateOf(false) }
     // Nur an das Foto gebunden: jede Speicherung würde sonst die Eingabe zurücksetzen.
@@ -353,17 +356,26 @@ private fun PhotoPolaroidDetail(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.width(12.dp))
-                    PlacePinIcon(tint = metaInk, size = 13.dp)
-                    Spacer(Modifier.width(4.dp))
-                    // Geschätzter Ort: kursiv mit „≈“, wie andere übernommene Angaben.
-                    Text(
-                        text = if (photo.locationEstimated) "≈ $resolvedPlace (geschätzt)" else resolvedPlace,
-                        color = metaInk,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontStyle = if (photo.locationEstimated) FontStyle.Italic else FontStyle.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    // Ortsangabe antippen startet die Ortsauswahl.
+                    Row(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clickable(enabled = !readOnly, onClick = onPlaceClick)
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PlacePinIcon(tint = metaInk, size = 13.dp)
+                        Spacer(Modifier.width(4.dp))
+                        // Geschätzter Ort: kursiv mit „≈“, wie andere übernommene Angaben.
+                        Text(
+                            text = if (photo.locationEstimated) "≈ $resolvedPlace (geschätzt)" else resolvedPlace,
+                            color = metaInk,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontStyle = if (photo.locationEstimated) FontStyle.Italic else FontStyle.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         },
@@ -566,6 +578,9 @@ fun FullscreenElement(
                                             pan = photoPan,
                                             rotation = photoRotation,
                                             readOnly = readOnly,
+                                            onPlaceClick = {
+                                                onPhotoAction(currentPhoto.id, PhotoAction.PLACE)
+                                            },
                                             onOpenOriginal = {
                                                 if (readOnly) return@PhotoPolaroidDetail
                                                 val file = File(viewModel.photoPath(currentPhoto.fileName))
@@ -590,9 +605,12 @@ fun FullscreenElement(
                                                 onAction = { action ->
                                                     onPhotoAction(currentPhoto.id, action)
                                                 },
+                                                // Über der Navigationsleiste, mit Luft
+                                                // nach unten, damit alles sichtbar ist.
                                                 modifier = Modifier
                                                     .align(Alignment.BottomCenter)
-                                                    .padding(bottom = 24.dp),
+                                                    .navigationBarsPadding()
+                                                    .padding(bottom = 48.dp),
                                             )
                                         }
                                     }

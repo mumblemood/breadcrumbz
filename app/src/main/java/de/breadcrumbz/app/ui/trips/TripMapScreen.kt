@@ -68,6 +68,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -440,6 +443,8 @@ fun TripMapScreen(
     val activeStopId by viewModel.selectedStopId.collectAsStateWithLifecycle()
     val pendingPhotoId by viewModel.pendingPhotoId.collectAsStateWithLifecycle()
     val pendingEntryId by viewModel.pendingEntryId.collectAsStateWithLifecycle()
+    // Ort-Modus: Karte im Vollbild, ohne Kopfzeile, Regler und Zeitleiste.
+    val placing = pendingPhotoId != null || pendingEntryId != null
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -595,6 +600,7 @@ fun TripMapScreen(
         val dialog = segmentDialog
         when {
             fullscreenKey != null -> fullscreenKey = null
+            placing -> viewModel.cancelPlacement()
             photoTargetEntryId != null -> photoTargetEntryId = null
             coverPickerOpen -> coverPickerOpen = false
             defaultModePickerOpen -> defaultModePickerOpen = false
@@ -1616,10 +1622,12 @@ fun TripMapScreen(
         keyboardController?.hide()
     }
 
+    var timelineHeightPx by remember { mutableStateOf(0) }
+
     Scaffold(
         modifier = modifier,
         topBar = {
-            TopAppBar(
+            if (!placing) TopAppBar(
                 title = {
                     if (editingTitle) {
                         OutlinedTextField(
@@ -1966,12 +1974,7 @@ fun TripMapScreen(
                             .align(Alignment.Center)
                             .offset(y = -NeedleHeight / 2),
                     )
-                    PlacementPanel(
-                        label = if (pendingEntryId != null) {
-                            "Ort für den Eintrag"
-                        } else {
-                            "Ort für das Foto"
-                        },
+                    PlacementSearchBar(
                         onSearch = { query -> viewModel.searchPlaces(query) },
                         onGoTo = { latitude, longitude ->
                             mapView.controller.animateTo(
@@ -1980,17 +1983,20 @@ fun TripMapScreen(
                                 600L,
                             )
                         },
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                    PlacementConfirmBar(
                         onConfirm = {
                             val center = mapView.mapCenter
                             viewModel.confirmPlacement(center.latitude, center.longitude)
                         },
                         onCancel = { viewModel.cancelPlacement() },
-                        modifier = Modifier.align(Alignment.TopCenter),
+                        modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
 
                 // „+“ immer unten rechts: Auswahl Neuer Eintrag oder Bild einfügen.
-                if (!readOnly) Box(
+                if (!readOnly && !placing) Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(16.dp),
@@ -2053,9 +2059,11 @@ fun TripMapScreen(
             }
 
             // Sichtbarer Schieberegler genau zwischen Karte und Zeitleiste.
+            // Im Ort-Modus eingeklappt (bleibt aber erhalten).
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (placing) Modifier.height(0.dp).clipToBounds() else Modifier)
                     .background(MaterialTheme.colorScheme.surface),
             ) {
                 RouteScrollbar(
@@ -2079,12 +2087,31 @@ fun TripMapScreen(
             }
 
             // Zeitleiste: untere zwei Fünftel, von links nach rechts.
+            // Im Ort-Modus auf 0 eingeklappt, aber mit alter Höhe weiter
+            // gemessen – so bleibt die Scrollposition der zl erhalten.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(2f)
+                    .then(
+                        if (placing && timelineHeightPx > 0) {
+                            Modifier.height(0.dp).clipToBounds()
+                        } else {
+                            Modifier
+                                .weight(2f)
+                                .onSizeChanged { if (!placing) timelineHeightPx = it.height }
+                        },
+                    )
                     .background(MaterialTheme.colorScheme.surface),
             ) {
+                Box(
+                    modifier = if (placing && timelineHeightPx > 0) {
+                        Modifier
+                            .wrapContentHeight(align = Alignment.Top, unbounded = true)
+                            .requiredHeight(with(LocalDensity.current) { timelineHeightPx.toDp() })
+                    } else {
+                        Modifier.fillMaxSize()
+                    },
+                ) {
                 AdventureTimeline(
                     items = timeline,
                     stops = orderedRouteStops,
@@ -2193,6 +2220,7 @@ fun TripMapScreen(
                     onCenterKeyChange = { key -> centerKey = key },
                     modifier = Modifier.fillMaxHeight(),
                 )
+                }
             }
         }
     }
@@ -2724,7 +2752,13 @@ fun TripMapScreen(
                             // Detail schließen, dann lange auf die Karte drücken.
                             diaryUnderKey = null
                             fullscreenKey = null
-                            viewModel.beginPlacement(id)
+                            // Foto im tbe: der Ort gehört zum Eintrag.
+                            val entryId = photos.firstOrNull { it.id == id }?.entryId
+                            if (entryId != null) {
+                                viewModel.beginEntryPlacement(entryId)
+                            } else {
+                                viewModel.beginPlacement(id)
+                            }
                         }
                         PhotoAction.COVER -> {
                             viewModel.setCoverPhoto(id)
