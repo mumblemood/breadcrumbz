@@ -32,15 +32,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -51,10 +53,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.breadcrumbz.app.R
 import de.breadcrumbz.app.data.photo.PhotoImporter
+import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.TimelineItem
 import de.breadcrumbz.app.domain.model.TimelineKind
+import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.util.TimelineRow
 import de.breadcrumbz.app.domain.util.pairRows
+import de.breadcrumbz.app.domain.util.rowLegs
+import de.breadcrumbz.app.domain.util.segmentKey
 import de.breadcrumbz.app.ui.theme.BodyFont
 import de.breadcrumbz.app.ui.theme.Copper
 import de.breadcrumbz.app.ui.theme.HandFont
@@ -103,21 +109,46 @@ fun VerticalTimeline(
     onItemClick: (TimelineItem) -> Unit,
     onPhotoClick: (String) -> Unit,
     onPhotoLongPress: (String) -> Unit,
+    /** Pins in Routenreihenfolge, wie Karte und zl sie verbinden. */
+    stops: List<Stop>,
+    /** Symbole und Linienarten je Abschnitt (Start>Ziel) – wie auf der Karte. */
+    segmentModes: Map<String, TransportMode>,
+    segmentStyles: Map<String, TrackStyle>,
+    defaultStyle: TrackStyle,
     modifier: Modifier = Modifier,
 ) {
+    val painter = remember { LegPainter() }
+    val legs = remember(rows, stops) { rowLegs(rows, stops) }
+    fun keyOf(leg: Int) = segmentKey(stops[leg].id, stops[leg + 1].id)
+    fun lineOf(leg: Int?) = LegLine(
+        style = leg?.let { segmentStyles[keyOf(it)] } ?: defaultStyle,
+        // An- und Abreise sind wie auf der Karte dünner und blasser.
+        subtle = leg != null && (
+            (leg == 0 && stops.first().isArrivalDeparture) ||
+                (leg == stops.size - 2 && stops.last().isArrivalDeparture)
+            ),
+    )
     Box(modifier = modifier.background(MaterialTheme.colorScheme.surface)) {
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(bottom = 24.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            rows.forEach { row ->
+            rows.forEachIndexed { index, row ->
                 when (row) {
                     is TimelineRow.Day -> stickyHeader(key = row.key, contentType = "day") {
                         DayHeader(row)
                     }
                     is TimelineRow.Element -> item(key = row.key, contentType = row.item.kind) {
-                        ElementRow(row.item) {
+                        val leg = legs[index]
+                        ElementRow(
+                            item = row.item,
+                            above = lineOf(leg.above),
+                            below = lineOf(leg.below),
+                            stamp = leg.below?.takeIf { leg.startsLeg }
+                                ?.let { segmentModes[keyOf(it)] },
+                            painter = painter,
+                        ) {
                             when (row.item.kind) {
                                 TimelineKind.STOP -> StopContent(row.item, onItemClick)
                                 TimelineKind.ENTRY -> EntryCard(
@@ -192,27 +223,50 @@ private fun DayHeader(day: TimelineRow.Day) {
     }
 }
 
+/** Aussehen der Linie auf einem Abschnitt. */
+private data class LegLine(val style: TrackStyle, val subtle: Boolean)
+
+/** Hier sitzt die Spitze des Pins: oberhalb kommt man an, unterhalb geht es weiter. */
+private val PinTip = 38.dp
+
 /** Reiselinie links, darauf Pin (Eintrag, Pin) oder Punkt (Foto), rechts der Inhalt. */
 @Composable
-private fun ElementRow(item: TimelineItem, content: @Composable () -> Unit) {
+private fun ElementRow(
+    item: TimelineItem,
+    above: LegLine,
+    below: LegLine,
+    /** Verkehrsmittel des Abschnitts, der an diesem Pin beginnt. */
+    stamp: TransportMode?,
+    painter: LegPainter,
+    content: @Composable () -> Unit,
+) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .drawBehind {
                 val x = LineX.toPx()
-                val from = Offset(x, 0f)
-                val to = Offset(x, size.height)
-                drawLine(
-                    Color(RouteStyling.UNDER_COLOR), from, to,
-                    strokeWidth = RouteStyling.UNDER_WIDTH,
-                )
-                drawLine(
-                    Color(RouteStyling.LINE_COLOR), from, to,
-                    strokeWidth = RouteStyling.LINE_WIDTH,
-                    pathEffect = PathEffect.dashPathEffect(
-                        floatArrayOf(RouteStyling.DASH_DP.dp.toPx(), RouteStyling.GAP_DP.dp.toPx()),
-                    ),
-                )
+                val tip = PinTip.toPx()
+                // Etwas über den Rand hinaus gezeichnet und abgeschnitten, damit
+                // die runden Enden zwischen zwei Zeilen keine Naht machen.
+                val extra = 20.dp.toPx()
+                fun part(line: LegLine, top: Float, bottom: Float) {
+                    clipRect(top = top, bottom = bottom) {
+                        drawIntoCanvas { canvas ->
+                            painter.draw(
+                                canvas.nativeCanvas,
+                                floatArrayOf(x, x),
+                                floatArrayOf(top - extra, bottom + extra),
+                                line.style, line.subtle, density,
+                            )
+                        }
+                    }
+                }
+                if (above == below) {
+                    part(above, 0f, size.height)
+                } else {
+                    part(above, 0f, tip)
+                    part(below, tip, size.height)
+                }
             },
     ) {
         if (item.kind == TimelineKind.PHOTO) {
@@ -234,10 +288,25 @@ private fun ElementRow(item: TimelineItem, content: @Composable () -> Unit) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
+                // Mit Symbol braucht die Linie unter dem Pin etwas mehr Platz.
+                .heightIn(min = if (stamp != null) 88.dp else 48.dp)
                 .padding(start = ContentStart, end = 14.dp, top = 7.dp, bottom = 9.dp),
         ) {
             content()
+        }
+        if (stamp != null) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.matchParentSize().padding(top = PinTip),
+            ) {
+                ModeStamp(
+                    mode = stamp,
+                    heading = 90f,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = LineX - (ModeStampSize.CIRCLE / 2f).dp),
+                )
+            }
         }
     }
 }
