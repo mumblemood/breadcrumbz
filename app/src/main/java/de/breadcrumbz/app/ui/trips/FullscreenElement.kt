@@ -389,6 +389,10 @@ fun FullscreenElement(
     onAdoptPhotoLocation: (String) -> Unit,
     /** Empfangene Reise: nur ansehen. */
     readOnly: Boolean = false,
+    /** Knöpfe unter dem Foto: Eintrag, Ort, Titelbild, lösen, löschen. */
+    onPhotoAction: (String, PhotoAction) -> Unit = { _, _ -> },
+    /** Aktuelles Titelbild der Reise – dafür kein „Titelbild“-Knopf. */
+    coverPhotoId: String? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -549,32 +553,49 @@ fun FullscreenElement(
                                             currentPhoto.longitude != null -> "Ort wird geladen"
                                         else -> "Ohne Ort"
                                     }
-                                    PhotoPolaroidDetail(
-                                        photo = currentPhoto,
-                                        bitmap = bitmap,
-                                        placeText = photoPlaceText,
-                                        viewModel = viewModel,
-                                        scale = photoScale,
-                                        pan = photoPan,
-                                        rotation = photoRotation,
-                                        readOnly = readOnly,
-                                        onOpenOriginal = {
-                                            if (readOnly) return@PhotoPolaroidDetail
-                                            val file = File(viewModel.photoPath(currentPhoto.fileName))
-                                            val uri = FileProvider.getUriForFile(
-                                                context,
-                                                "${context.packageName}.fileprovider",
-                                                file,
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        PhotoPolaroidDetail(
+                                            photo = currentPhoto,
+                                            bitmap = bitmap,
+                                            placeText = photoPlaceText,
+                                            viewModel = viewModel,
+                                            scale = photoScale,
+                                            pan = photoPan,
+                                            rotation = photoRotation,
+                                            readOnly = readOnly,
+                                            onOpenOriginal = {
+                                                if (readOnly) return@PhotoPolaroidDetail
+                                                val file = File(viewModel.photoPath(currentPhoto.fileName))
+                                                val uri = FileProvider.getUriForFile(
+                                                    context,
+                                                    "${context.packageName}.fileprovider",
+                                                    file,
+                                                )
+                                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                                    setDataAndType(uri, "image/*")
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                                context.startActivity(
+                                                    Intent.createChooser(intent, "Original anzeigen"),
+                                                )
+                                            },
+                                        )
+                                        if (!readOnly) {
+                                            PhotoActionBar(
+                                                photo = currentPhoto,
+                                                isCover = currentPhoto.id == coverPhotoId,
+                                                onAction = { action ->
+                                                    onPhotoAction(currentPhoto.id, action)
+                                                },
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .padding(bottom = 24.dp),
                                             )
-                                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                                setDataAndType(uri, "image/*")
-                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                            }
-                                            context.startActivity(
-                                                Intent.createChooser(intent, "Original anzeigen"),
-                                            )
-                                        },
-                                    )
+                                        }
+                                    }
                                 }
                             }
 
@@ -857,5 +878,90 @@ private fun DetailSurface(
         Column(modifier = modifier, content = content)
     } else {
         Card(shape = shape, colors = colors, elevation = elevation, modifier = modifier, content = content)
+    }
+}
+
+/** Was man mit einem Foto in der Detailansicht tun kann. */
+enum class PhotoAction { NEW_ENTRY, PLACE, COVER, DETACH, DELETE }
+
+/**
+ * Papierknöpfe unter dem Polaroid. Löschen fragt vorher nach; das Foto
+ * verschwindet dann aus der Reise (die Datei in der Galerie bleibt).
+ */
+@Composable
+private fun PhotoActionBar(
+    photo: Photo,
+    isCover: Boolean,
+    onAction: (PhotoAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var confirmDelete by remember(photo.id) { mutableStateOf(false) }
+    val loose = photo.entryId == null
+    val needsPlace = loose &&
+        (photo.latitude == null || photo.longitude == null || photo.locationEstimated)
+    Row(
+        modifier = modifier
+            .background(paper.copy(alpha = 0.96f), RoundedCornerShape(14.dp))
+            .border(2.dp, ink, RoundedCornerShape(14.dp))
+            // Tippen auf die Leiste schließt nicht das Foto.
+            .clickable(enabled = true, onClick = {})
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PhotoActionButton("📝", "Neuer Eintrag") {
+            onAction(PhotoAction.NEW_ENTRY)
+        }
+        if (loose) {
+            PhotoActionButton("📍", if (needsPlace) "Ort setzen" else "Ort ändern") {
+                onAction(PhotoAction.PLACE)
+            }
+        } else {
+            PhotoActionButton("↩", "Lösen") { onAction(PhotoAction.DETACH) }
+        }
+        if (!isCover) {
+            PhotoActionButton("🖼", "Titelbild") { onAction(PhotoAction.COVER) }
+        }
+        PhotoActionButton("🗑", "Löschen") { confirmDelete = true }
+    }
+    if (confirmDelete) {
+        PaperAlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Foto löschen?") },
+            text = {
+                Text(
+                    "Das Foto verschwindet aus dieser Reise. Das Original in deiner " +
+                        "Galerie bzw. in Google Fotos bleibt erhalten.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onAction(PhotoAction.DELETE)
+                }) { Text("Löschen") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("Abbrechen") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun PhotoActionButton(symbol: String, label: String, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(symbol, fontSize = 20.sp)
+        Text(
+            label,
+            color = ink,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+        )
     }
 }

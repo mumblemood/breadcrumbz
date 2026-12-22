@@ -950,7 +950,13 @@ private fun DiaryPageContent(
                         placePickerOpen = false
                         onClose()
                     }) {
-                        Text("Neuen Pin auf der Karte setzen")
+                        Text(
+                            if (entry.stopId != null) {
+                                "Ort auf der Karte ändern oder suchen"
+                            } else {
+                                "Ort auf der Karte setzen oder suchen"
+                            },
+                        )
                     }
                 }
             },

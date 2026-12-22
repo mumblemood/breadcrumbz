@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 
 /**
@@ -52,6 +53,40 @@ class PlaceNameResolver(private val dao: PlaceNameDao) {
         name
     }
 
+    /**
+     * Sucht eine Adresse oder einen Ort (Nominatim). Liefert bis zu fünf
+     * Treffer; ohne Internet eine leere Liste.
+     */
+    suspend fun search(query: String): List<PlaceHit> = withContext(Dispatchers.IO) {
+        val text = query.trim()
+        if (text.isEmpty()) return@withContext emptyList()
+        try {
+            val url = URL(
+                "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5" +
+                    "&accept-language=de&q=" + URLEncoder.encode(text, "UTF-8"),
+            )
+            val connection = url.openConnection() as HttpURLConnection
+            connection.requestMethod = "GET"
+            connection.setRequestProperty(
+                "User-Agent",
+                "Breadcrumbz/${BuildConfig.VERSION_NAME} (+https://github.com/mumblemood/breadcrumbz)",
+            )
+            connection.connectTimeout = 8_000
+            connection.readTimeout = 8_000
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            connection.disconnect()
+            val array = org.json.JSONArray(body)
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                val lat = item.optString("lat").toDoubleOrNull() ?: return@mapNotNull null
+                val lon = item.optString("lon").toDoubleOrNull() ?: return@mapNotNull null
+                PlaceHit(item.optString("display_name").ifBlank { text }, lat, lon)
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     private fun parseName(jsonText: String): String? {
         val json = JSONObject(jsonText)
         val address = json.optJSONObject("address")
@@ -75,3 +110,6 @@ class PlaceNameResolver(private val dao: PlaceNameDao) {
         }
     }
 }
+
+/** Ein Suchtreffer: lesbarer Name und Koordinaten. */
+data class PlaceHit(val name: String, val latitude: Double, val longitude: Double)
