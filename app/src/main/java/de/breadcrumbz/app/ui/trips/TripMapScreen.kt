@@ -59,6 +59,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
@@ -114,9 +116,11 @@ import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.model.TimelineKind
 import de.breadcrumbz.app.domain.util.chronologicalStops
 import de.breadcrumbz.app.domain.util.haversineMeters
+import de.breadcrumbz.app.domain.util.rowIndexFor
 import de.breadcrumbz.app.domain.util.segmentKey
 import de.breadcrumbz.app.domain.util.stopTimes
 import de.breadcrumbz.app.domain.util.timeForTimelineSpot
+import de.breadcrumbz.app.domain.util.timelineRows
 import de.breadcrumbz.app.domain.util.tripTimeRange
 import de.breadcrumbz.app.state.DuplicateCleanup
 import de.breadcrumbz.app.state.LooseImportResult
@@ -130,6 +134,8 @@ import de.breadcrumbz.app.ui.map.RouteEditOverlay
 import de.breadcrumbz.app.ui.map.RouteStyling
 import de.breadcrumbz.app.ui.map.TrackOverlay
 import de.breadcrumbz.app.ui.map.TrackPath
+import de.breadcrumbz.app.ui.map.TimelineTab
+import de.breadcrumbz.app.ui.map.VerticalTimeline
 import de.breadcrumbz.app.ui.theme.Ink
 import androidx.compose.ui.draw.shadow
 import de.breadcrumbz.app.ui.theme.Parchment
@@ -453,6 +459,12 @@ fun TripMapScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    /** zl über die Lasche eingeklappt: Karte groß, Schieberegler bleibt. */
+    var timelineCollapsed by rememberSaveable { mutableStateOf(false) }
+    /** Senkrechte Ansicht: alle Einträge untereinander, liegt über der Karte. */
+    var listView by rememberSaveable { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
     var didCenter by remember { mutableStateOf(false) }
     var mapZoom by remember { mutableStateOf(14f) }
     /** Rohwert der Karte; wird erst nach kurzer Ruhe weitergegeben. */
@@ -611,6 +623,7 @@ fun TripMapScreen(
             dialog is SegmentDialog.Modes ->
                 segmentDialog = SegmentDialog.Detail(dialog.segment)
             dialog is SegmentDialog.Detail -> segmentDialog = null
+            listView -> listView = false
             stackPhotoIds.isNotEmpty() -> stackPhotoIds = emptyList()
             activeStopId != null -> viewModel.selectStop(null)
             else -> onBack()
@@ -1662,6 +1675,8 @@ fun TripMapScreen(
     }
 
     var timelineHeightPx by remember { mutableStateOf(0) }
+    val timelineHidden = (placing || timelineCollapsed) && timelineHeightPx > 0
+    val listRows = remember(timeline) { timelineRows(timeline) }
 
     Scaffold(
         modifier = modifier,
@@ -1701,7 +1716,7 @@ fun TripMapScreen(
                 navigationIcon = {
                     // Großer, gut treffbarer Zurück-Pfeil (48 dp Tippfläche).
                     IconButton(
-                        onClick = onBack,
+                        onClick = { if (listView) listView = false else onBack() },
                         modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
@@ -1713,6 +1728,32 @@ fun TripMapScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            listView = !listView
+                            if (listView) {
+                                // Dort beginnen, wo die zl gerade steht. Platz
+                                // lassen für die Tagesüberschrift, die oben klebt.
+                                val index = rowIndexFor(listRows, centerKey, photosByEntry)
+                                val headerPx = (48 * context.resources.displayMetrics.density)
+                                    .roundToInt()
+                                if (index >= 0) scope.launch {
+                                    listState.scrollToItem(index, -headerPx)
+                                }
+                            }
+                        },
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (listView) R.drawable.ic_map else R.drawable.ic_list,
+                            ),
+                            contentDescription = if (listView) {
+                                "Karte anzeigen"
+                            } else {
+                                "Einträge als Liste anzeigen"
+                            },
+                        )
+                    }
                     Box {
                         IconButton(onClick = { tripMenuExpanded = true }) {
                             Icon(
@@ -2034,6 +2075,12 @@ fun TripMapScreen(
                     )
                 }
 
+                if (!placing) TimelineTab(
+                    collapsed = timelineCollapsed,
+                    onToggle = { timelineCollapsed = !timelineCollapsed },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+
                 // „+“ immer unten rechts: Auswahl Neuer Eintrag, Pin oder Bilder.
                 if (!readOnly && !placing) Box(
                     modifier = Modifier
@@ -2133,13 +2180,13 @@ fun TripMapScreen(
             }
 
             // Zeitleiste: untere zwei Fünftel, von links nach rechts.
-            // Im Ort-Modus auf 0 eingeklappt, aber mit alter Höhe weiter
+            // Im Ort-Modus und über die Lasche auf 0 eingeklappt, aber mit alter Höhe weiter
             // gemessen – so bleibt die Scrollposition der zl erhalten.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(
-                        if (placing && timelineHeightPx > 0) {
+                        if (timelineHidden) {
                             Modifier.height(0.dp).clipToBounds()
                         } else {
                             Modifier
@@ -2150,7 +2197,7 @@ fun TripMapScreen(
                     .background(MaterialTheme.colorScheme.surface),
             ) {
                 Box(
-                    modifier = if (placing && timelineHeightPx > 0) {
+                    modifier = if (timelineHidden) {
                         Modifier
                             .wrapContentHeight(align = Alignment.Top, unbounded = true)
                             .requiredHeight(with(LocalDensity.current) { timelineHeightPx.toDp() })
@@ -2271,6 +2318,26 @@ fun TripMapScreen(
                 )
                 }
             }
+        }
+
+        // Liegt nur über Karte und zl: beide behalten Ausschnitt und Position.
+        // Zum Setzen eines Ortes macht sie der Karte Platz.
+        if (listView && !placing) {
+            VerticalTimeline(
+                rows = listRows,
+                listState = listState,
+                photosByEntry = photosByEntry,
+                entryBodies = allEntries.associate { it.id to it.body },
+                stopTitles = stops.associate { it.id to it.title },
+                photoBitmap = bitmapForPhoto,
+                photoPath = { id ->
+                    photos.firstOrNull { it.id == id }?.let { viewModel.photoPath(it.fileName) }
+                },
+                onItemClick = { item -> handleTimelineClick(item) },
+                onPhotoClick = { id -> focusPhoto(id, moveMap = true) },
+                onPhotoLongPress = { id -> if (!readOnly) photoMenuId = id },
+                modifier = Modifier.fillMaxSize().padding(padding),
+            )
         }
     }
 
