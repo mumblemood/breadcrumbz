@@ -25,6 +25,7 @@ import de.breadcrumbz.app.data.photo.InternalPhotoStore
 import de.breadcrumbz.app.data.share.TripShareManager
 import de.breadcrumbz.app.data.route.RoutingService
 import de.breadcrumbz.app.data.settings.SettingsStore
+import de.breadcrumbz.app.data.update.AppUpdater
 import de.breadcrumbz.app.data.place.PlaceNameRefresher
 import de.breadcrumbz.app.data.place.PlaceNameResolver
 import de.breadcrumbz.app.data.repository.RoomBreadcrumbzRepository
@@ -129,6 +130,9 @@ class AppContainer(context: Context) {
 
     /** Rein lokale Einstellungen, u. a. der Schalter für Online-Routing. */
     val settingsStore = SettingsStore(appContext)
+
+    /** Sucht, lädt und installiert neue Versionen aus dem GitHub-Release. */
+    val updater = AppUpdater(appContext, settingsStore)
 
     /** Holt Straßenlinien – nur Koordinaten, kein Konto. */
     val routingService = RoutingService()

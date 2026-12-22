@@ -119,7 +119,10 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier,
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    LaunchedEffect(Unit) { container.refreshPlaceNamesOnce() }
+                    LaunchedEffect(Unit) {
+                        container.refreshPlaceNamesOnce()
+                        container.updater.checkOnStart()
+                    }
                     var openTripId by rememberSaveable { mutableStateOf<String?>(null) }
 
                     val shareState by sharedPhotos.state.collectAsState()
@@ -152,6 +155,9 @@ class MainActivity : ComponentActivity() {
                             onOpenTrip = { openTripId = it },
                             onRefreshPlaces = { container.refreshPlaceNamesNow() },
                             settingsStore = container.settingsStore,
+                            updater = container.updater,
+                            // Gerade geteilte Fotos gehen vor.
+                            showUpdates = shareState == null,
                         )
                     } else {
                         val mapFactory = remember(tripId) {

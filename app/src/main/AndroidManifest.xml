@@ -17,6 +17,9 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
+    <!-- Updates aus der App heraus installieren. Android fragt jedes Mal nach. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <application
         android:name=".BreadcrumbzApp"
         android:allowBackup="true"

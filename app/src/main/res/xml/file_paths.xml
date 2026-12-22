@@ -8,4 +8,8 @@
     <cache-path
         name="share"
         path="share/" />
+    <!-- Heruntergeladenes App-Update für den Android-Installer. -->
+    <cache-path
+        name="updates"
+        path="updates/" />
 </paths>
