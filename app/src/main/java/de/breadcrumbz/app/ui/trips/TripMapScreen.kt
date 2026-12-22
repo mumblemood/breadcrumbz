@@ -113,6 +113,7 @@ import de.breadcrumbz.app.domain.util.chronologicalStops
 import de.breadcrumbz.app.domain.util.haversineMeters
 import de.breadcrumbz.app.domain.util.segmentKey
 import de.breadcrumbz.app.domain.util.tripTimeRange
+import de.breadcrumbz.app.state.DuplicateCleanup
 import de.breadcrumbz.app.state.LooseImportResult
 import de.breadcrumbz.app.state.TripMapViewModel
 import de.breadcrumbz.app.ui.map.AdventureTimeline
@@ -728,16 +729,14 @@ fun TripMapScreen(
     var bulkConfirm by remember { mutableStateOf<BulkConfirm?>(null) }
     var bulkProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var bulkJob by remember { mutableStateOf<Job?>(null) }
+    var duplicateCheck by remember { mutableStateOf<DuplicateCleanup?>(null) }
 
     fun runBulkImport(uris: List<Uri>) {
         if (readOnly || uris.isEmpty()) return
-        // Fotos mit derselben Aufnahmesekunde wie ein Foto der Reise gelten als
-        // schon vorhanden – so kann man den Import gefahrlos wiederholen.
-        val existing = photos.mapNotNull { it.capturedAt?.div(1_000L) }.toSet()
         bulkProgress = 0 to uris.size
         bulkJob = scope.launch(Dispatchers.IO) {
+            // Schon vorhandene Fotos erkennt addLoosePhotos selbst und überspringt sie.
             var total = LooseImportResult()
-            var duplicates = 0
             var done = 0
             try {
                 uris.chunked(20).forEach { chunk ->
@@ -749,17 +748,7 @@ fun TripMapScreen(
                             null
                         }
                     }
-                    val fresh = staged.filter { photo ->
-                        val second = photo.capturedAt?.div(1_000L)
-                        if (second != null && second in existing) {
-                            runCatching { photo.file.delete() }
-                            duplicates++
-                            false
-                        } else {
-                            true
-                        }
-                    }
-                    if (fresh.isNotEmpty()) total += viewModel.addLoosePhotos(fresh)
+                    if (staged.isNotEmpty()) total += viewModel.addLoosePhotos(staged)
                     done += chunk.size
                     bulkProgress = done to uris.size
                 }
@@ -769,16 +758,7 @@ fun TripMapScreen(
                 withContext(NonCancellable + Dispatchers.Main) {
                     bulkProgress = null
                     bulkJob = null
-                    val message = buildString {
-                        append(
-                            if (total.added == 0 && duplicates > 0) "Keine neuen Fotos."
-                            else looseImportMessage(total),
-                        )
-                        if (duplicates > 0) {
-                            append(" $duplicates schon in der Reise, übersprungen.")
-                        }
-                    }
-                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, looseImportMessage(total), Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -1750,6 +1730,20 @@ fun TripMapScreen(
                                     coverPickerOpen = true
                                 },
                             )
+                            if (!readOnly) DropdownMenuItem(
+                                text = { Text("Doppelte Fotos aufräumen") },
+                                onClick = {
+                                    tripMenuExpanded = false
+                                    Toast.makeText(
+                                        context,
+                                        "Suche doppelte Fotos …",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                    scope.launch {
+                                        duplicateCheck = viewModel.findDuplicates()
+                                    }
+                                },
+                            )
                             DropdownMenuItem(
                                 text = {
                                     val current = trip?.defaultTransportMode ?: TransportMode.CAR
@@ -2487,6 +2481,47 @@ fun TripMapScreen(
         )
     }
 
+    duplicateCheck?.let { check ->
+        val count = check.photoIds.size
+        PaperAlertDialog(
+            onDismissRequest = { duplicateCheck = null },
+            title = { Text("Doppelte Fotos") },
+            text = {
+                Text(
+                    if (count == 0) {
+                        "Keine doppelten Fotos gefunden."
+                    } else {
+                        "$count Fotos sind doppelt in der Reise. Pro Foto bleibt das " +
+                            "beste Exemplar: im Eintrag, mit Titel oder mit echtem Ort. " +
+                            "Gelöscht werden nur lose Kopien ohne Titel. Vorher ein " +
+                            "Backup zu machen schadet nicht."
+                    },
+                )
+            },
+            confirmButton = {
+                if (count > 0) {
+                    TextButton(onClick = {
+                        duplicateCheck = null
+                        scope.launch {
+                            val removed = viewModel.removeDuplicates(check)
+                            Toast.makeText(
+                                context,
+                                if (removed == 1) "1 doppeltes Foto entfernt."
+                                else "$removed doppelte Fotos entfernt.",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                    }) { Text("$count löschen") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { duplicateCheck = null }) {
+                    Text(if (count == 0) "OK" else "Abbrechen")
+                }
+            },
+        )
+    }
+
     bulkProgress?.let { (done, total) ->
         PaperAlertDialog(
             onDismissRequest = {},
@@ -2735,11 +2770,17 @@ private fun focusCurrentPosition(
 
 /** Kurze Rückmeldung nach dem Import: wie viele Fotos, wie viele Orte geschätzt/fehlen. */
 private fun looseImportMessage(result: LooseImportResult): String {
-    if (result.added == 0) return "Kein lesbares Bild gefunden."
+    val skipped = when (result.duplicates) {
+        0 -> null
+        1 -> "1 Foto war schon in der Reise und wurde übersprungen."
+        else -> "${result.duplicates} Fotos waren schon in der Reise und wurden übersprungen."
+    }
+    if (result.added == 0) return skipped?.let { "Keine neuen Fotos. $it" } ?: "Kein lesbares Bild gefunden."
     val parts = mutableListOf(
         if (result.added == 1) "1 Foto in die Zeitleiste übernommen."
         else "${result.added} Fotos in die Zeitleiste übernommen.",
     )
+    skipped?.let { parts += it }
     if (result.estimated > 0) {
         parts += if (result.estimated == 1) "1 Ort aus der Reise geschätzt."
         else "${result.estimated} Orte aus der Reise geschätzt."
