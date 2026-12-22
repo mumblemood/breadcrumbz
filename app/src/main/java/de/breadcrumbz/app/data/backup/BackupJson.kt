@@ -66,6 +66,7 @@ internal fun StopEntity.toJson() = JSONObject().apply {
     put("entryId", entryId ?: JSONObject.NULL)
     put("isArrivalDeparture", isArrivalDeparture)
     put("showInTimeline", showInTimeline)
+    put("isParking", isParking)
     put("title", title)
     put("latitude", latitude)
     put("longitude", longitude)
@@ -87,6 +88,7 @@ internal fun JSONObject.toStop() = StopEntity(
     isArrivalDeparture = optBoolean("isArrivalDeparture", false),
     // Alte Backups ohne Feld: Pin bleibt in der Zeitleiste sichtbar.
     showInTimeline = optBoolean("showInTimeline", true),
+    isParking = optBoolean("isParking", false),
     title = optString("title", "Wegpunkt"),
     latitude = doubleOrNull("latitude") ?: 0.0,
     longitude = doubleOrNull("longitude") ?: 0.0,

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Parkplatz: dieselbe Tintennadel wie ic_stop_marker, aber petrol mit „P“. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="28"
+    android:viewportHeight="28">
+    <path
+        android:fillColor="#2E6B6B"
+        android:pathData="M14,1C7.4,1 2,6.4 2,13c0,8.2 12,14 12,14s12,-5.8 12,-14C26,6.4 20.6,1 14,1Z"
+        android:strokeColor="#3B2B20"
+        android:strokeWidth="1.6" />
+    <path
+        android:pathData="M11.2,18.6V7.2H15a3.4,3.4 0,0 1,0 6.8H11.2"
+        android:strokeColor="#F4E9D2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.6" />
+</vector>

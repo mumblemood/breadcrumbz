@@ -40,7 +40,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import de.breadcrumbz.app.ui.theme.Sepia
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -273,13 +272,10 @@ fun TripsScreen(
                         val coverPath = overview.coverPhoto?.let {
                             viewModel.photoPath(it.fileName)
                         }
-                        val storedModes by remember(overview.trip.id) {
-                            viewModel.segmentModes(overview.trip.id)
-                        }.collectAsState(initial = emptyList())
                         TripMapCard(
                             overview = overview,
                             coverPath = coverPath,
-                            segmentModes = storedModes.associate { it.id to it.mode },
+                            segmentModes = overview.routeModes,
                             onOpen = { onOpenTrip(overview.trip.id) },
                             onEdit = { openEditor(overview.trip) },
                         )

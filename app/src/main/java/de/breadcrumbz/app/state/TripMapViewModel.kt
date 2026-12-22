@@ -29,6 +29,7 @@ import de.breadcrumbz.app.domain.util.PhotoOriginal
 import de.breadcrumbz.app.domain.util.photoMatchesStop
 import de.breadcrumbz.app.domain.util.photoOriginal
 import de.breadcrumbz.app.domain.util.fittingTimeForNewStop
+import de.breadcrumbz.app.domain.util.routeVisits
 import de.breadcrumbz.app.domain.util.segmentKey
 import de.breadcrumbz.app.domain.util.TimedPlace
 import de.breadcrumbz.app.domain.util.estimatePlace
@@ -237,11 +238,18 @@ class TripMapViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Live-Luftlinie in km in der gleichen Reihenfolge wie die gezeichnete Route. */
-    val distanceKm = combine(stops, allEntries, photos) { list, entries, photoList ->
+    val distanceKm = combine(
+        stops, allEntries, photos, segmentModes, trip,
+    ) { list, entries, photoList, modes, currentTrip ->
         // Erst in Zeitreihenfolge bringen, dann die markierten Außenpins
         // entfernen. So zählt auch ein markierter Mittelpin nicht mit, ohne
         // die Strecke davor und danach künstlich zu unterbrechen.
-        val ordered = chronologicalStops(list, entries, photoList)
+        // Der Rückweg zum Parkplatz zählt mit.
+        val ordered = routeVisits(
+            chronologicalStops(list, entries, photoList),
+            modes.associate { it.id to it.mode },
+            currentTrip?.defaultTransportMode ?: TransportMode.CAR,
+        )
             .filterNot { it.isArrivalDeparture }
         val meters = (1 until ordered.size).sumOf { index ->
             val previous = ordered[index - 1]
@@ -481,6 +489,15 @@ class TripMapViewModel(
             val stop = repository.observeStops(tripId).first()
                 .firstOrNull { it.id == stopId } ?: return@launch
             repository.updateStop(stop.copy(showInTimeline = show))
+        }
+    }
+
+    /** Häkchen am Pin: Parkplatz, zu dem Wanderungen von selbst zurückführen. */
+    fun setStopParking(stopId: String, parking: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val stop = repository.observeStops(tripId).first()
+                .firstOrNull { it.id == stopId } ?: return@launch
+            repository.updateStop(stop.copy(isParking = parking))
         }
     }
 

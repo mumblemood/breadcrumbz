@@ -158,6 +158,9 @@ class RoomBreadcrumbzRepository(
     override fun observeSegmentModes(tripId: String): Flow<List<SegmentMode>> =
         segmentModeDao.observeForTrip(tripId).map { rows -> rows.map { it.toDomain() } }
 
+    override fun observeAllSegmentModes(): Flow<List<SegmentMode>> =
+        segmentModeDao.observeAll().map { rows -> rows.map { it.toDomain() } }
+
     override suspend fun upsertSegmentMode(mode: SegmentMode) {
         segmentModeDao.upsert(mode.copy(updatedAt = System.currentTimeMillis()).toEntity())
     }

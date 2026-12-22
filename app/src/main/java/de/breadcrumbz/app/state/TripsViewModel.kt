@@ -5,12 +5,16 @@ import androidx.lifecycle.viewModelScope
 import de.breadcrumbz.app.data.photo.InternalPhotoStore
 import de.breadcrumbz.app.domain.model.Entry
 import de.breadcrumbz.app.domain.model.Photo
+import de.breadcrumbz.app.domain.model.SegmentMode
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.model.Trip
 import de.breadcrumbz.app.domain.repository.BreadcrumbzRepository
 import de.breadcrumbz.app.domain.util.chronologicalStops
 import de.breadcrumbz.app.domain.util.haversineMeters
+import de.breadcrumbz.app.domain.util.legModes
+import de.breadcrumbz.app.domain.util.routeLegs
+import de.breadcrumbz.app.domain.util.routeVisits
 import de.breadcrumbz.app.domain.util.tripTimeRange
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -34,6 +38,8 @@ data class TripOverview(
     val distanceKm: Double = 0.0,
     /** Alle Pins in Reisereihenfolge (mit An-/Abreise) – für die echte Mini-Karte. */
     val routeStops: List<Stop> = emptyList(),
+    /** Verkehrsmittel je Abschnitt von [routeStops]. */
+    val routeModes: Map<String, TransportMode> = emptyMap(),
 )
 
 class TripsViewModel(
@@ -51,7 +57,9 @@ class TripsViewModel(
         repository.observeAllStops(),
         repository.observeAllEntries(),
         repository.observeAllPhotos(),
-    ) { trips: List<Trip>, stops: List<Stop>, entries: List<Entry>, photos: List<Photo> ->
+        repository.observeAllSegmentModes(),
+    ) { trips: List<Trip>, stops: List<Stop>, entries: List<Entry>, photos: List<Photo>,
+        modes: List<SegmentMode>, ->
         trips.map { trip ->
             val tripStops = stops.filter { it.tripId == trip.id }
                 .sortedBy { it.visitedAt ?: it.createdAt }
@@ -60,8 +68,13 @@ class TripsViewModel(
 
             // An-/Abreise-Pins und ihre Inhalte zählen nicht zur Gesamtreise.
             val range = tripTimeRange(tripStops, tripEntries, tripPhotos)
-            val chronological = chronologicalStops(tripStops, tripEntries, tripPhotos)
-            val ordered = chronological.filterNot { it.isArrivalDeparture }
+            val stored = modes.filter { it.tripId == trip.id }.associate { it.id to it.mode }
+            // Mit Rückwegen zum Parkplatz, wie auf dem Kartenbildschirm.
+            val visits = routeVisits(
+                chronologicalStops(tripStops, tripEntries, tripPhotos),
+                stored, trip.defaultTransportMode,
+            )
+            val ordered = visits.filterNot { it.isArrivalDeparture }
             val meters = (1 until ordered.size).sumOf { index ->
                 haversineMeters(
                     ordered[index - 1].latitude, ordered[index - 1].longitude,
@@ -80,15 +93,13 @@ class TripsViewModel(
                 coverPhoto = tripPhotos.firstOrNull { it.id == trip.coverPhotoId },
                 routePoints = ordered.map { it.latitude to it.longitude },
                 distanceKm = meters / 1_000.0,
-                routeStops = chronological,
+                routeStops = visits,
+                routeModes = legModes(routeLegs(visits), stored, trip.defaultTransportMode),
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun photoPath(fileName: String): String = photoStore.fileFor(fileName).absolutePath
-
-    /** Verkehrsmittel je Abschnitt einer Reise – für die Linie in der Vorschau. */
-    fun segmentModes(tripId: String) = repository.observeSegmentModes(tripId)
 
     /** Neue Reise direkt anlegen und sofort die Karte öffnen – ohne Dialog. */
     fun createTrip(onCreated: (String) -> Unit) {

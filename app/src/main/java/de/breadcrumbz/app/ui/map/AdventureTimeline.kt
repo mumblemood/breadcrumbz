@@ -79,6 +79,7 @@ import de.breadcrumbz.app.R
 import de.breadcrumbz.app.ui.theme.BodyFont
 import de.breadcrumbz.app.ui.theme.HandFont
 import de.breadcrumbz.app.domain.model.TransportMode
+import de.breadcrumbz.app.domain.util.isParkingReturn
 import de.breadcrumbz.app.domain.util.segmentKey
 import de.breadcrumbz.app.domain.util.stopPositions
 import de.breadcrumbz.app.domain.model.Stop
@@ -674,7 +675,9 @@ fun AdventureTimeline(
     // ohne eigenen Punkt (An-/Abreise, ausgeblendet) bekommen eine Lage
     // dazwischen, damit auch ihr Abschnitt Linie, Symbol und Klickfläche hat.
     val lineStartX = if (hasAnreiseLine) anreiseEndX else points.firstOrNull()?.x ?: startPx
-    val lineEndX = if (hasAbreiseLine) abreiseEndX else points.lastOrNull()?.x ?: startPx
+    // Endet die Reise mit dem Rückweg zum Parkplatz, läuft er ebenso hinaus.
+    val endsAtParking = stops.lastOrNull()?.isParkingReturn == true
+    val lineEndX = if (hasAbreiseLine || endsAtParking) abreiseEndX else points.lastOrNull()?.x ?: startPx
     val stopXs = remember(stops, points, lineStartX, lineEndX) {
         stopPositions(
             known = stops.map { stop ->
@@ -1299,7 +1302,13 @@ fun AdventureTimeline(
                     // Fotos bekommen keinen eigenen Pin mehr.
                     if (point.kind == 1 || point.kind == 2) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_stop_marker),
+                            painter = painterResource(
+                                if (stops.any { it.isParking && it.id == item?.stopId }) {
+                                    R.drawable.ic_parking_marker
+                                } else {
+                                    R.drawable.ic_stop_marker
+                                },
+                            ),
                             contentDescription = null,
                             tint = Color.Unspecified,
                             modifier = Modifier

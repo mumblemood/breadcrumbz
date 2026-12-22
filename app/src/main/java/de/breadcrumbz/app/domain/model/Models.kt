@@ -41,6 +41,8 @@ data class Stop(
     val isArrivalDeparture: Boolean = false,
     /** Häkchen am Pin: erscheint der Pin in der Zeitleiste? */
     val showInTimeline: Boolean = true,
+    /** Parkplatz: Nach einer Wanderung führt die Route hierher zurück. */
+    val isParking: Boolean = false,
     val title: String,
     val latitude: Double,
     val longitude: Double,

@@ -54,6 +54,9 @@ data class StopEntity(
     /** Häkchen am Pin: erscheint der Pin in der Zeitleiste? */
     @ColumnInfo(defaultValue = "1")
     val showInTimeline: Boolean = true,
+    /** v19: Parkplatz – nach einer Wanderung führt die Route hierher zurück. */
+    @ColumnInfo(defaultValue = "0")
+    val isParking: Boolean = false,
     val title: String,
     val latitude: Double,
     val longitude: Double,

@@ -65,6 +65,7 @@ interface BreadcrumbzRepository {
 
     /** Verkehrsmittel gehören ausschließlich zu Abschnitten, nie zu Pins. */
     fun observeSegmentModes(tripId: String): Flow<List<SegmentMode>>
+    fun observeAllSegmentModes(): Flow<List<SegmentMode>>
     suspend fun upsertSegmentMode(mode: SegmentMode)
     suspend fun deleteSegmentMode(id: String)
 
