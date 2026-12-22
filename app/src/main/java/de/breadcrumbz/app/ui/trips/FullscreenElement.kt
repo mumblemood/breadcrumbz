@@ -17,8 +17,6 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Animatable
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import android.content.Intent
 import android.view.WindowManager
 import androidx.compose.foundation.Image
@@ -114,6 +112,8 @@ import de.breadcrumbz.app.R
 import de.breadcrumbz.app.domain.model.Entry
 import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.model.Stop
+import de.breadcrumbz.app.domain.util.PhotoOriginal
+import de.breadcrumbz.app.domain.util.haversineMeters
 import de.breadcrumbz.app.state.TripMapViewModel
 import de.breadcrumbz.app.ui.map.PlacePinIcon
 import de.breadcrumbz.app.ui.theme.BodyFont
@@ -122,7 +122,6 @@ import de.breadcrumbz.app.ui.theme.PaperAlertDialog
 import de.breadcrumbz.app.ui.theme.PolaroidWhite
 import java.io.File
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -203,6 +202,8 @@ private fun PhotoPolaroidDetail(
     onOpenOriginal: () -> Unit,
     /** Empfangene Reise: kein Original öffnen, Titel nicht bearbeiten. */
     readOnly: Boolean = false,
+    /** Tipp auf die Zeitangabe: Datum und Uhrzeit wählen. */
+    onTimeClick: () -> Unit = {},
     /** Tipp auf die Ortsangabe: Ortsauswahl starten. */
     onPlaceClick: () -> Unit = {},
 ) {
@@ -333,25 +334,33 @@ private fun PhotoPolaroidDetail(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_clock),
-                        contentDescription = "Zeitpunkt",
-                        tint = metaInk,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = dateText(photo.capturedAt ?: photo.createdAt),
-                        color = metaInk,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontStyle = if (photo.capturedAt == null) {
-                            FontStyle.Italic
-                        } else {
-                            FontStyle.Normal
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    // Zeitangabe antippen öffnet Datum und Uhrzeit.
+                    Row(
+                        modifier = Modifier
+                            .clickable(enabled = !readOnly, onClick = onTimeClick)
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_clock),
+                            contentDescription = "Zeitpunkt",
+                            tint = metaInk,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = dateText(photo.capturedAt ?: photo.createdAt),
+                            color = metaInk,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontStyle = if (photo.capturedAt == null) {
+                                FontStyle.Italic
+                            } else {
+                                FontStyle.Normal
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Spacer(Modifier.width(12.dp))
                     // Ortsangabe antippen startet die Ortsauswahl.
                     Row(
@@ -555,8 +564,22 @@ fun FullscreenElement(
                                     MissingElement(onClose)
                                 } else {
                                     val bitmap = rememberBigImage(viewModel, currentPhoto.fileName)
+                                    // Liegt das Foto weit weg vom Pin (Ort im Eintrag
+                                    // zurückgesetzt), gilt sein eigener Ort.
                                     val photoStopTitle = currentPhoto.stopId?.let { stopId ->
-                                        stops.firstOrNull { it.id == stopId }?.title
+                                        stops.firstOrNull { it.id == stopId }
+                                    }?.takeIf { stop ->
+                                        val lat = currentPhoto.latitude
+                                        val lon = currentPhoto.longitude
+                                        lat == null || lon == null || haversineMeters(
+                                            lat, lon, stop.latitude, stop.longitude,
+                                        ) < 1_000.0
+                                    }?.title
+                                    fun pickPhotoTime() {
+                                        pickDateTime(
+                                            context,
+                                            currentPhoto.capturedAt ?: currentPhoto.createdAt,
+                                        ) { viewModel.setPhotoTime(currentPhoto.id, it) }
                                     }
                                     val photoPlaceText = when {
                                         !photoStopTitle.isNullOrBlank() -> photoStopTitle
@@ -577,6 +600,7 @@ fun FullscreenElement(
                                             pan = photoPan,
                                             rotation = photoRotation,
                                             readOnly = readOnly,
+                                            onTimeClick = { pickPhotoTime() },
                                             onPlaceClick = {
                                                 onPhotoAction(currentPhoto.id, PhotoAction.PLACE)
                                             },
@@ -601,6 +625,8 @@ fun FullscreenElement(
                                             PhotoActionBar(
                                                 photo = currentPhoto,
                                                 isCover = currentPhoto.id == coverPhotoId,
+                                                viewModel = viewModel,
+                                                onPickTime = { pickPhotoTime() },
                                                 onAction = { action ->
                                                     onPhotoAction(currentPhoto.id, action)
                                                 },
@@ -634,37 +660,9 @@ fun FullscreenElement(
                                     val shownTime = stop.visitedAt
                                         ?: linkedEntries.firstNotNullOfOrNull { it.entryAt }
                                     fun pickStopDateTime() {
-                                        val start = Calendar.getInstance().apply {
-                                            timeInMillis = shownTime
-                                                ?: System.currentTimeMillis()
+                                        pickDateTime(context, shownTime) { chosen ->
+                                            viewModel.setStopVisitedAt(stop.id, chosen)
                                         }
-                                        DatePickerDialog(
-                                            context,
-                                            { _, year, month, day ->
-                                                val withDate = Calendar.getInstance().apply {
-                                                    timeInMillis = shownTime
-                                                        ?: System.currentTimeMillis()
-                                                    set(year, month, day)
-                                                }
-                                                TimePickerDialog(
-                                                    context,
-                                                    { _, hour, minute ->
-                                                        val chosen = Calendar.getInstance().apply {
-                                                            timeInMillis = withDate.timeInMillis
-                                                            set(Calendar.HOUR_OF_DAY, hour)
-                                                            set(Calendar.MINUTE, minute)
-                                                        }.timeInMillis
-                                                        viewModel.setStopVisitedAt(stop.id, chosen)
-                                                    },
-                                                    withDate.get(Calendar.HOUR_OF_DAY),
-                                                    withDate.get(Calendar.MINUTE),
-                                                    true,
-                                                ).show()
-                                            },
-                                            start.get(Calendar.YEAR),
-                                            start.get(Calendar.MONTH),
-                                            start.get(Calendar.DAY_OF_MONTH),
-                                        ).show()
                                     }
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -919,37 +917,70 @@ enum class PhotoAction { NEW_ENTRY, PLACE, COVER, DETACH, DELETE }
 private fun PhotoActionBar(
     photo: Photo,
     isCover: Boolean,
+    viewModel: TripMapViewModel,
+    onPickTime: () -> Unit,
     onAction: (PhotoAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var confirmDelete by remember(photo.id) { mutableStateOf(false) }
+    var resetOpen by remember(photo.id) { mutableStateOf(false) }
+    // Ursprüngliche Werte; bis sie gelesen sind, fehlt „Zurücksetzen“.
+    val original by produceState<PhotoOriginal?>(initialValue = null, photo) {
+        value = viewModel.originalOf(photo)
+    }
+    val timeChanged = original?.timeChanged(photo) == true
+    val placeChanged = original?.placeChanged(photo) == true
     val loose = photo.entryId == null
     val needsPlace = loose &&
         (photo.latitude == null || photo.longitude == null || photo.locationEstimated)
-    Row(
+    Column(
         modifier = modifier
             .background(paper.copy(alpha = 0.96f), RoundedCornerShape(14.dp))
             .border(2.dp, ink, RoundedCornerShape(14.dp))
             // Tippen auf die Leiste schließt nicht das Foto.
             .clickable(enabled = true, onClick = {})
             .padding(horizontal = 6.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        PhotoActionButton("📝", "Neuer Eintrag") {
-            onAction(PhotoAction.NEW_ENTRY)
-        }
-        if (loose) {
-            PhotoActionButton("📍", if (needsPlace) "Ort setzen" else "Ort ändern") {
-                onAction(PhotoAction.PLACE)
+        // Oben Zeit und Ort, darunter alles andere – in einer Reihe wäre es zu breit.
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            PhotoActionButton("🕒", "Zeit ändern", onPickTime)
+            if (loose) {
+                PhotoActionButton("📍", if (needsPlace) "Ort setzen" else "Ort ändern") {
+                    onAction(PhotoAction.PLACE)
+                }
             }
-        } else {
-            PhotoActionButton("↩", "Lösen") { onAction(PhotoAction.DETACH) }
+            if (timeChanged || placeChanged) {
+                PhotoActionButton("↺", "Zurücksetzen") { resetOpen = true }
+            }
         }
-        if (!isCover) {
-            PhotoActionButton("🖼", "Titelbild") { onAction(PhotoAction.COVER) }
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            PhotoActionButton("📝", "Neuer Eintrag") { onAction(PhotoAction.NEW_ENTRY) }
+            if (!loose) PhotoActionButton("↩", "Lösen") { onAction(PhotoAction.DETACH) }
+            if (!isCover) {
+                PhotoActionButton("🖼", "Titelbild") { onAction(PhotoAction.COVER) }
+            }
+            PhotoActionButton("🗑", "Löschen") { confirmDelete = true }
         }
-        PhotoActionButton("🗑", "Löschen") { confirmDelete = true }
+    }
+    val resetTo = original
+    if (resetOpen && resetTo != null) {
+        PhotoResetDialog(
+            original = resetTo,
+            timeChanged = timeChanged,
+            placeChanged = placeChanged,
+            inEntry = !loose,
+            viewModel = viewModel,
+            onResetTime = {
+                resetOpen = false
+                viewModel.resetPhotoTime(photo.id)
+            },
+            onResetPlace = {
+                resetOpen = false
+                viewModel.resetPhotoPlace(photo.id)
+            },
+            onDismiss = { resetOpen = false },
+        )
     }
     if (confirmDelete) {
         PaperAlertDialog(
@@ -972,6 +1003,58 @@ private fun PhotoActionBar(
             },
         )
     }
+}
+
+/** Zeit und Ort einzeln zurücksetzen; zeigt vorher, was danach gilt. */
+@Composable
+private fun PhotoResetDialog(
+    original: PhotoOriginal,
+    timeChanged: Boolean,
+    placeChanged: Boolean,
+    inEntry: Boolean,
+    viewModel: TripMapViewModel,
+    onResetTime: () -> Unit,
+    onResetPlace: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val place by produceState<String?>(initialValue = null, original) {
+        val lat = original.latitude
+        val lon = original.longitude
+        value = if (lat != null && lon != null) viewModel.placeName(lat, lon) else null
+    }
+    PaperAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Zurücksetzen") },
+        text = {
+            Column {
+                if (timeChanged) {
+                    Text(
+                        original.capturedAt?.let { "Zeit bei der Aufnahme: ${dateText(it)}" }
+                            ?: "Zu diesem Foto ist keine Aufnahmezeit bekannt. Es bekommt " +
+                                "wieder die Zeit, zu der du es eingefügt hast.",
+                    )
+                    TextButton(onClick = onResetTime) { Text("🕒  Zeit zurücksetzen") }
+                }
+                if (placeChanged) {
+                    if (timeChanged) Spacer(Modifier.height(8.dp))
+                    Text(
+                        when {
+                            !original.hasPlace ->
+                                "Zu diesem Foto ist kein Aufnahmeort bekannt. Dein " +
+                                    "gesetzter Ort wird entfernt und, wenn möglich, aus der " +
+                                    "Reise geschätzt."
+                            inEntry ->
+                                "Ort der Aufnahme: ${place ?: "auf der Karte"}. Nur dieses " +
+                                    "Foto zieht um, der Eintrag bleibt an seinem Ort."
+                            else -> "Ort der Aufnahme: ${place ?: "auf der Karte"}"
+                        },
+                    )
+                    TextButton(onClick = onResetPlace) { Text("📍  Ort zurücksetzen") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+    )
 }
 
 @Composable

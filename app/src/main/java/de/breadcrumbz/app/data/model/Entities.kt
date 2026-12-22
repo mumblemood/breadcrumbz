@@ -169,6 +169,10 @@ data class PhotoEntity(
     /** v17: Ort stammt nicht aus dem Foto, sondern wurde aus der Reise geschätzt. */
     @ColumnInfo(defaultValue = "0")
     val locationEstimated: Boolean = false,
+    /** v18: Zeit und Ort beim Import, damit man Änderungen zurücknehmen kann. */
+    val originalCapturedAt: Long? = null,
+    val originalLatitude: Double? = null,
+    val originalLongitude: Double? = null,
 )
 
 /**

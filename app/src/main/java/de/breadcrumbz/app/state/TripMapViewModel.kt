@@ -25,7 +25,9 @@ import de.breadcrumbz.app.domain.repository.BreadcrumbzRepository
 import de.breadcrumbz.app.domain.util.chronologicalStops
 import de.breadcrumbz.app.domain.util.clusterPhotos
 import de.breadcrumbz.app.domain.util.haversineMeters
+import de.breadcrumbz.app.domain.util.PhotoOriginal
 import de.breadcrumbz.app.domain.util.photoMatchesStop
+import de.breadcrumbz.app.domain.util.photoOriginal
 import de.breadcrumbz.app.domain.util.fittingTimeForNewStop
 import de.breadcrumbz.app.domain.util.segmentKey
 import de.breadcrumbz.app.domain.util.TimedPlace
@@ -686,6 +688,9 @@ class TripMapViewModel(
                     caption = "",
                     sortIndex = startIndex + index,
                     createdAt = now + index,
+                    originalCapturedAt = capturedAt,
+                    originalLatitude = latitude,
+                    originalLongitude = longitude,
                 )
                 try {
                     repository.insertPhoto(photo)
@@ -831,6 +836,9 @@ class TripMapViewModel(
                     caption = "",
                     sortIndex = startIndex + index,
                     createdAt = now + index,
+                    originalCapturedAt = capturedAt,
+                    originalLatitude = latitude,
+                    originalLongitude = longitude,
                 )
                 try {
                     repository.insertPhoto(photo)
@@ -946,10 +954,12 @@ class TripMapViewModel(
     private val fingerprints = ConcurrentHashMap<String, PhotoFingerprint>()
 
     private fun fingerprintOf(photo: Photo): PhotoFingerprint? {
-        fingerprints[photo.fileName]?.let { return it.copy(capturedAt = photo.capturedAt) }
+        // Doppelte erkennt man an der Aufnahmezeit, auch wenn sie geändert wurde.
+        val capturedAt = photo.originalCapturedAt ?: photo.capturedAt
+        fingerprints[photo.fileName]?.let { return it.copy(capturedAt = capturedAt) }
         val file = photoStore.fileFor(photo.fileName)
         if (!file.exists()) return null
-        val fingerprint = PhotoFingerprint.of(file, photo.capturedAt) ?: return null
+        val fingerprint = PhotoFingerprint.of(file, capturedAt) ?: return null
         fingerprints[photo.fileName] = fingerprint
         return fingerprint
     }
@@ -982,9 +992,16 @@ class TripMapViewModel(
                 stopId = null,
             )
         }
-        if (updated == current) return false
-        repository.updatePhoto(updated)
-        return true
+        val completed = updated != current
+        // Ursprüngliche Werte still nachtragen, falls sie noch fehlen.
+        if (updated.originalCapturedAt == null) {
+            updated = updated.copy(originalCapturedAt = capturedAt)
+        }
+        if (updated.originalLatitude == null || updated.originalLongitude == null) {
+            updated = updated.copy(originalLatitude = latitude, originalLongitude = longitude)
+        }
+        if (updated != current) repository.updatePhoto(updated)
+        return completed
     }
 
     /**
@@ -1405,32 +1422,139 @@ class TripMapViewModel(
      */
     fun placePhotoAt(photoId: String, latitude: Double, longitude: Double) {
         viewModelScope.launch(Dispatchers.IO) {
-            val photo = repository.observePhotos(tripId).first().firstOrNull { it.id == photoId }
-                ?: return@launch
-            val oldStopId = photo.stopId
-            repository.updatePhoto(
-                photo.copy(
-                    latitude = latitude,
-                    longitude = longitude,
-                    stopId = null,
-                    locationEstimated = false,
-                ),
-            )
+            placePhotoNow(photoId, latitude, longitude)
             _pendingPhotoId.value = null
+        }
+    }
 
-            if (oldStopId != null) {
-                // Nur leere Foto-Pins verschwinden – eigene Pins und Pins von
-                // Einträgen bleiben immer stehen.
-                val oldStop = repository.observeStops(tripId).first()
-                    .firstOrNull { it.id == oldStopId }
-                val stillUsed = repository.observePhotos(tripId).first().any { it.stopId == oldStopId }
-                if (!stillUsed && oldStop != null && oldStop.source == StopSource.PHOTO &&
-                    oldStop.entryId == null
-                ) {
-                    repository.deleteStop(oldStopId)
-                }
+    /** Loses Foto an einen Ort setzen; null = ohne Ort. */
+    private suspend fun placePhotoNow(photoId: String, latitude: Double?, longitude: Double?) {
+        val photo = repository.observePhotos(tripId).first().firstOrNull { it.id == photoId }
+            ?: return
+        val oldStopId = photo.stopId
+        repository.updatePhoto(
+            photo.copy(
+                latitude = latitude,
+                longitude = longitude,
+                stopId = null,
+                locationEstimated = false,
+            ),
+        )
+        if (oldStopId != null) {
+            // Nur leere Foto-Pins verschwinden – eigene Pins und Pins von
+            // Einträgen bleiben immer stehen.
+            val oldStop = repository.observeStops(tripId).first()
+                .firstOrNull { it.id == oldStopId }
+            val stillUsed = repository.observePhotos(tripId).first().any { it.stopId == oldStopId }
+            if (!stillUsed && oldStop != null && oldStop.source == StopSource.PHOTO &&
+                oldStop.entryId == null
+            ) {
+                repository.deleteStop(oldStopId)
             }
-            clusterUnassigned()
+        }
+        clusterUnassigned()
+    }
+
+    /** Zeit und Ort, wie sie beim Import aus der Aufnahme kamen. */
+    suspend fun originalOf(photo: Photo): PhotoOriginal = withContext(Dispatchers.IO) {
+        val file = runCatching { PhotoImporter.read(photoStore.fileFor(photo.fileName)) }.getOrNull()
+        photoOriginal(photo, file?.capturedAt, file?.latitude, file?.longitude)
+    }
+
+    /** Zeit eines Fotos ändern; es wandert in der Zeitleiste an die neue Stelle. */
+    fun setPhotoTime(photoId: String, time: Long?) {
+        viewModelScope.launch(Dispatchers.IO) { setPhotoTimeNow(photoId, time) }
+    }
+
+    /** Zeit des Fotos wieder wie bei der Aufnahme. */
+    fun resetPhotoTime(photoId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val photo = repository.observePhotos(tripId).first()
+                .firstOrNull { it.id == photoId } ?: return@launch
+            setPhotoTimeNow(photoId, originalOf(photo).capturedAt)
+        }
+    }
+
+    /**
+     * Ort des Fotos wieder wie bei der Aufnahme. Ein Foto im Eintrag bleibt
+     * dort; nur sein Platz auf der Karte ändert sich. Hat die Aufnahme keinen
+     * Ort, wird er wie beim Import aus der Reise geschätzt.
+     */
+    fun resetPhotoPlace(photoId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val photo = repository.observePhotos(tripId).first()
+                .firstOrNull { it.id == photoId } ?: return@launch
+            val original = originalOf(photo)
+            when {
+                photo.entryId == null -> {
+                    placePhotoNow(photoId, original.latitude, original.longitude)
+                    if (!original.hasPlace) estimateMissingPlaces(setOf(photoId))
+                }
+                original.hasPlace -> repository.updatePhoto(
+                    photo.copy(
+                        latitude = original.latitude,
+                        longitude = original.longitude,
+                        locationEstimated = false,
+                    ),
+                )
+            }
+        }
+    }
+
+    private suspend fun setPhotoTimeNow(photoId: String, time: Long?) {
+        val photo = repository.observePhotos(tripId).first().firstOrNull { it.id == photoId }
+            ?: return
+        val oldTime = photo.capturedAt
+        if (oldTime == time) return
+        repository.updatePhoto(photo.copy(capturedAt = time))
+        if (photo.entryId != null) {
+            followPhotoTime(photo.entryId, oldTime)
+            return
+        }
+        if (photo.locationEstimated) {
+            // Der Ort war nach der alten Zeit geschätzt: neu schätzen. Findet
+            // sich nichts Passendes, bleibt der bisherige stehen.
+            val moved = photo.copy(capturedAt = time)
+            repository.updatePhoto(moved.copy(latitude = null, longitude = null, stopId = null))
+            if (estimateMissingPlaces(setOf(photoId)) == 0) repository.updatePhoto(moved)
+            return
+        }
+        val stop = photo.stopId?.let { id ->
+            repository.observeStops(tripId).first().firstOrNull { it.id == id }
+        } ?: return
+        if (stop.source != StopSource.PHOTO || stop.entryId != null) return
+        val shared = repository.observePhotos(tripId).first()
+            .any { it.stopId == stop.id && it.id != photoId }
+        if (!shared) {
+            // Der Foto-Pin gehört nur zu diesem Foto und geht mit, solange
+            // seine Zeit nicht von Hand geändert wurde.
+            if (stop.visitedAt == oldTime) repository.updateStop(stop.copy(visitedAt = time))
+        } else if (time != null && !photoMatchesStop(
+                photo.latitude, photo.longitude, time,
+                stop.latitude, stop.longitude, stop.visitedAt,
+            )
+        ) {
+            // Passt zeitlich nicht mehr zur Gruppe: eigener oder anderer Foto-Pin.
+            placePhotoNow(photoId, photo.latitude, photo.longitude)
+        }
+    }
+
+    /**
+     * Kommt die Zeit eines Eintrags aus seinen Fotos, richtet sie sich nach dem
+     * jetzt frühesten Foto. Sein Pin geht mit, damit die Route dazu passt.
+     */
+    private suspend fun followPhotoTime(entryId: String, oldPhotoTime: Long?) {
+        flushEntryText(entryId)
+        val entry = repository.observeEntriesForTrip(tripId).first()
+            .firstOrNull { it.id == entryId } ?: return
+        if (!entry.timeFromPhoto) return
+        val earliest = repository.observePhotos(tripId).first()
+            .filter { it.entryId == entryId }.mapNotNull { it.capturedAt }.minOrNull() ?: return
+        repository.updateEntry(entry.copy(entryAt = earliest))
+        val stop = repository.observeStops(tripId).first()
+            .firstOrNull { it.id == entry.stopId } ?: return
+        if (stop.visitedAt == entry.entryAt || stop.visitedAt == oldPhotoTime) {
+            repository.updateStop(stop.copy(visitedAt = earliest))
         }
     }
 

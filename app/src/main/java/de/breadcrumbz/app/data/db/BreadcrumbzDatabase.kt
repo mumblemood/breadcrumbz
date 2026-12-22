@@ -24,7 +24,7 @@ import java.util.UUID
         RouteWaypointEntity::class,
         RouteSegmentModeEntity::class,
     ],
-    version = 17,
+    version = 18,
     exportSchema = true,
 )
 abstract class BreadcrumbzDatabase : RoomDatabase() {
@@ -416,5 +416,19 @@ val MIGRATION_16_17 = object : Migration(16, 17) {
         db.execSQL(
             "ALTER TABLE `photos` ADD COLUMN `locationEstimated` INTEGER NOT NULL DEFAULT 0",
         )
+    }
+}
+
+/**
+ * v18: Fotos merken sich Zeit und Ort vom Import (zum Zurücksetzen). Die Zeit
+ * war bisher nicht änderbar, also ist die vorhandene die ursprüngliche. Der Ort
+ * kann schon geändert worden sein: Er bleibt leer und kommt aus der Bilddatei.
+ */
+val MIGRATION_17_18 = object : Migration(17, 18) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `photos` ADD COLUMN `originalCapturedAt` INTEGER")
+        db.execSQL("ALTER TABLE `photos` ADD COLUMN `originalLatitude` REAL")
+        db.execSQL("ALTER TABLE `photos` ADD COLUMN `originalLongitude` REAL")
+        db.execSQL("UPDATE `photos` SET `originalCapturedAt` = `capturedAt`")
     }
 }

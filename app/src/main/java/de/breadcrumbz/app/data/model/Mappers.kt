@@ -152,6 +152,9 @@ fun PhotoEntity.toDomain() = Photo(
     sortIndex = sortIndex,
     createdAt = createdAt,
     locationEstimated = locationEstimated,
+    originalCapturedAt = originalCapturedAt,
+    originalLatitude = originalLatitude,
+    originalLongitude = originalLongitude,
 )
 
 fun Photo.toEntity() = PhotoEntity(
@@ -168,6 +171,9 @@ fun Photo.toEntity() = PhotoEntity(
     sortIndex = sortIndex,
     createdAt = createdAt,
     locationEstimated = locationEstimated,
+    originalCapturedAt = originalCapturedAt,
+    originalLatitude = originalLatitude,
+    originalLongitude = originalLongitude,
 )
 
 fun RouteSegmentModeEntity.toDomain() = SegmentMode(
