@@ -67,6 +67,7 @@ function buildTrip(t, stopRows, entryRows, photoRows, waypointRows, modeRows) {
     sortIndex: num(s.sortIndex) ?? 0, visitedAt: num(s.visitedAt),
     createdAt: num(s.createdAt) ?? 0, entryId: s.entryId ?? null,
     outer: !!s.isArrivalDeparture, inTimeline: s.showInTimeline !== false,
+    parking: !!s.isParking,
   }));
   const entries = entryRows.map((e) => ({
     id: str(e.id), stopId: e.stopId ?? null, at: num(e.entryAt),
@@ -120,19 +121,51 @@ function buildTrip(t, stopRows, entryRows, photoRows, waypointRows, modeRows) {
   }
 
   const times = [...stops.map((s) => s.time), ...photos.map((p) => p.time)].filter(Boolean);
+  const defaultMode = str(t.defaultTransportMode, 'CAR');
   return {
     id: str(t.id), title: str(t.title, 'Reise'), description: str(t.description),
     start: num(t.startDate) ?? (times.length ? Math.min(...times) : null),
     end: num(t.endDate) ?? (times.length ? Math.max(...times) : null),
     createdAt: num(t.createdAt) ?? 0, coverPhotoId: t.coverPhotoId ?? null,
-    defaultMode: str(t.defaultTransportMode, 'CAR'), routeMode: str(t.routeMode, 'AUTO'),
-    stops, entries, photos, modeOf, via,
+    defaultMode, routeMode: str(t.routeMode, 'AUTO'),
+    stops, entries, photos, modeOf, via, route: routeVisits(stops, modeOf, defaultMode),
   };
+}
+
+/**
+ * Reihenfolge der Linie wie in der App (ParkingRoute.kt): nach einer Wanderung
+ * ab einem Parkplatz führt sie dorthin zurück. Die Rückkehr ist kein Pin.
+ */
+function routeVisits(stops, modeOf, defaultMode) {
+  const walks = (i) => i >= 0 && i + 1 < stops.length
+    && (modeOf.get(`${stops[i].id}>${stops[i + 1].id}`)?.mode ?? defaultMode) === 'WALK';
+  const out = [];
+  for (let i = 0; i < stops.length; i++) {
+    const stop = stops[i];
+    out.push(stop);
+    if (!stop.parking || walks(i - 1) || !walks(i)) continue;
+    while (walks(i)) out.push(stops[++i]);
+    const end = stops[i];
+    const leaves = i === stops.length - 1 && end.outer;
+    if (!leaves && meters(end, stop) > 30) {
+      out.push({ ...stop, id: `${stop.id}#zurueck`, outer: false, returnTo: stop.id, returnFrom: end.id });
+    }
+  }
+  return out;
+}
+
+function meters(a, b) {
+  const rad = Math.PI / 180;
+  const h = Math.sin((b.lat - a.lat) * rad / 2) ** 2
+    + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin((b.lon - a.lon) * rad / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
 /** Verkehrsmittel und Routenwahl des Abschnitts a → b. */
 export function segmentInfo(trip, a, b) {
-  const s = trip.modeOf.get(`${a.id}>${b.id}`);
+  // Weiterfahrt vom Parkplatz: gespeichert ab dem letzten Fußpunkt.
+  const s = trip.modeOf.get(`${a.returnFrom ?? a.id}>${b.returnTo ?? b.id}`);
+  if (b.returnTo && !MODES[s?.mode]) return { mode: 'WALK', routing: s?.routing ?? null };
   return { mode: MODES[s?.mode] ? s.mode : (MODES[trip.defaultMode] ? trip.defaultMode : 'CAR'), routing: s?.routing ?? null };
 }
 
@@ -142,7 +175,7 @@ export function segmentInfo(trip, a, b) {
  * Spline durch Pins und selbst gesetzte Zwischenpunkte.
  */
 export function routeLines(trip) {
-  const s = trip.stops;
+  const s = trip.route;
   if (s.length < 2) return [];
   if (trip.routeMode === 'DIRECT') {
     const pts = [];

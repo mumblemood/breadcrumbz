@@ -9,6 +9,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import de.breadcrumbz.app.domain.model.RouteMode
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.TransportMode
+import de.breadcrumbz.app.domain.util.isParkingReturn
 import de.breadcrumbz.app.ui.map.RouteStyling
 import de.breadcrumbz.app.ui.map.TrackOverlay
 import de.breadcrumbz.app.ui.map.TrackPath
@@ -70,7 +71,7 @@ fun TripMiniMap(
                 ),
             )
             view.overlays.add(TrackOverlay(tracks))
-            view.overlays.add(StopDots(stops))
+            view.overlays.add(StopDots(stops.filterNot { it.isParkingReturn }))
             fit(view, stops, leaveRoomLeft)
             view.invalidate()
         },

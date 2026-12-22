@@ -762,6 +762,40 @@ fun FullscreenElement(
                                                 )
                                             }
                                         }
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable(enabled = !readOnly) {
+                                                    viewModel.setStopParking(stop.id, !stop.isParking)
+                                                }
+                                                .padding(end = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Checkbox(
+                                                checked = stop.isParking,
+                                                onCheckedChange = null,
+                                                enabled = !readOnly,
+                                                colors = CheckboxDefaults.colors(
+                                                    checkedColor = ink,
+                                                    uncheckedColor = ink,
+                                                    checkmarkColor = frame,
+                                                ),
+                                            )
+                                            Text(
+                                                "Parkplatz",
+                                                color = ink,
+                                                style = MetaTextStyle.copy(fontSize = 13.sp, lineHeight = 15.sp),
+                                            )
+                                        }
+                                        if (stop.isParking) {
+                                            Text(
+                                                "Gehst du von hier zu Fuß weiter, führt die Route " +
+                                                    "danach von selbst hierher zurück.",
+                                                color = ink.copy(alpha = 0.7f),
+                                                style = MetaTextStyle.copy(fontSize = 12.sp, lineHeight = 14.sp),
+                                            )
+                                        }
                                         // Pins haben kein Verkehrsmittel. Das
                                         // wird ausschließlich am Reiseabschnitt
                                         // eingestellt (Tippen auf die Linie).

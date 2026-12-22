@@ -60,6 +60,7 @@ import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.util.TimelineRow
 import de.breadcrumbz.app.domain.util.pairRows
 import de.breadcrumbz.app.domain.util.rowLegs
+import de.breadcrumbz.app.domain.util.isParkingReturn
 import de.breadcrumbz.app.domain.util.segmentKey
 import de.breadcrumbz.app.ui.theme.BodyFont
 import de.breadcrumbz.app.ui.theme.Copper
@@ -145,8 +146,15 @@ fun VerticalTimeline(
                             item = row.item,
                             above = lineOf(leg.above),
                             below = lineOf(leg.below),
-                            stamp = leg.below?.takeIf { leg.startsLeg }
-                                ?.let { segmentModes[keyOf(it)] },
+                            stamps = leg.below?.takeIf { leg.startsLeg }?.let { first ->
+                                // Der Parkplatz hat bei der Rückkehr keine eigene
+                                // Zeile: Rückweg und Weiterfahrt stehen untereinander.
+                                val next = (first + 1).takeIf {
+                                    stops[it].isParkingReturn && it < stops.lastIndex
+                                }
+                                listOfNotNull(first, next).mapNotNull { segmentModes[keyOf(it)] }
+                            }.orEmpty(),
+                            isParking = stops.any { it.isParking && it.id == row.item.stopId },
                             painter = painter,
                         ) {
                             when (row.item.kind) {
@@ -235,8 +243,9 @@ private fun ElementRow(
     item: TimelineItem,
     above: LegLine,
     below: LegLine,
-    /** Verkehrsmittel des Abschnitts, der an diesem Pin beginnt. */
-    stamp: TransportMode?,
+    /** Verkehrsmittel der Abschnitte, die an diesem Pin beginnen. */
+    stamps: List<TransportMode>,
+    isParking: Boolean,
     painter: LegPainter,
     content: @Composable () -> Unit,
 ) {
@@ -279,7 +288,9 @@ private fun ElementRow(
             )
         } else {
             Icon(
-                painter = painterResource(R.drawable.ic_stop_marker),
+                painter = painterResource(
+                    if (isParking) R.drawable.ic_parking_marker else R.drawable.ic_stop_marker,
+                ),
                 contentDescription = null,
                 tint = Color.Unspecified,
                 modifier = Modifier.offset(x = LineX - 17.dp, y = 6.dp).size(34.dp),
@@ -289,23 +300,23 @@ private fun ElementRow(
             modifier = Modifier
                 .fillMaxWidth()
                 // Mit Symbol braucht die Linie unter dem Pin etwas mehr Platz.
-                .heightIn(min = if (stamp != null) 88.dp else 48.dp)
+                .heightIn(min = if (stamps.isEmpty()) 48.dp else 52.dp + 36.dp * stamps.size)
                 .padding(start = ContentStart, end = 14.dp, top = 7.dp, bottom = 9.dp),
         ) {
             content()
         }
-        if (stamp != null) {
-            Box(
-                contentAlignment = Alignment.Center,
+        if (stamps.isNotEmpty()) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
                 modifier = Modifier.matchParentSize().padding(top = PinTip),
             ) {
-                ModeStamp(
-                    mode = stamp,
-                    heading = 90f,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .offset(x = LineX - (ModeStampSize.CIRCLE / 2f).dp),
-                )
+                stamps.forEach { mode ->
+                    ModeStamp(
+                        mode = mode,
+                        heading = 90f,
+                        modifier = Modifier.offset(x = LineX - (ModeStampSize.CIRCLE / 2f).dp),
+                    )
+                }
             }
         }
     }

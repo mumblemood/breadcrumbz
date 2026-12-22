@@ -24,7 +24,7 @@ import java.util.UUID
         RouteWaypointEntity::class,
         RouteSegmentModeEntity::class,
     ],
-    version = 18,
+    version = 19,
     exportSchema = true,
 )
 abstract class BreadcrumbzDatabase : RoomDatabase() {
@@ -430,5 +430,12 @@ val MIGRATION_17_18 = object : Migration(17, 18) {
         db.execSQL("ALTER TABLE `photos` ADD COLUMN `originalLatitude` REAL")
         db.execSQL("ALTER TABLE `photos` ADD COLUMN `originalLongitude` REAL")
         db.execSQL("UPDATE `photos` SET `originalCapturedAt` = `capturedAt`")
+    }
+}
+
+/** v19: Pins können Parkplatz sein. Alle vorhandenen Pins bleiben normale Pins. */
+val MIGRATION_18_19 = object : Migration(18, 19) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `stops` ADD COLUMN `isParking` INTEGER NOT NULL DEFAULT 0")
     }
 }

@@ -20,6 +20,7 @@ import de.breadcrumbz.app.data.db.TripDao
 import de.breadcrumbz.app.data.db.WaypointDao
 import de.breadcrumbz.app.data.photo.InternalPhotoStore
 import de.breadcrumbz.app.data.photo.PhotoImporter
+import de.breadcrumbz.app.domain.util.mapStopId
 import de.breadcrumbz.app.domain.util.segmentKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -396,7 +397,8 @@ class TripShareManager(
                     point.copy(
                         id = rid(point.id),
                         tripId = newTripId,
-                        afterStopId = stopRef(point.afterStopId),
+                        // Kann auch auf dem Rückweg zum Parkplatz liegen.
+                        afterStopId = point.afterStopId?.let { mapStopId(it, ::stopRef) },
                     ),
                 )
             }

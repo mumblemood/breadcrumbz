@@ -117,6 +117,11 @@ import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.model.TimelineKind
 import de.breadcrumbz.app.domain.util.chronologicalStops
 import de.breadcrumbz.app.domain.util.haversineMeters
+import de.breadcrumbz.app.domain.util.isParkingReturn
+import de.breadcrumbz.app.domain.util.legModes
+import de.breadcrumbz.app.domain.util.realStopId
+import de.breadcrumbz.app.domain.util.routeLegs
+import de.breadcrumbz.app.domain.util.routeVisits
 import de.breadcrumbz.app.domain.util.rowIndexFor
 import de.breadcrumbz.app.domain.util.segmentKey
 import de.breadcrumbz.app.domain.util.stopTimes
@@ -241,6 +246,9 @@ private data class RouteSegment(
     val key: String,
     val fromStopId: String,
     val arrivalStopId: String,
+    /** Pins, unter denen Verkehrsmittel und Routenführung gespeichert sind. */
+    val storedFromId: String,
+    val storedToId: String,
     val points: List<GeoPoint>,
 )
 
@@ -1070,6 +1078,15 @@ fun TripMapScreen(
     val orderedRouteStops = remember(stops, photos, allEntries) {
         chronologicalStops(stops, allEntries, photos)
     }
+    // Dasselbe mit den Rückwegen zum Parkplatz: danach richtet sich die Linie.
+    val storedModes = remember(storedSegmentModes) {
+        storedSegmentModes.associate { it.id to it.mode }
+    }
+    val tripDefaultMode = trip?.defaultTransportMode ?: TransportMode.CAR
+    val routeStations = remember(orderedRouteStops, storedModes, tripDefaultMode) {
+        routeVisits(orderedRouteStops, storedModes, tripDefaultMode)
+    }
+    val legs = remember(routeStations) { routeLegs(routeStations) }
 
     // Zieht eine Zeitänderung die Reihenfolge um, wandern Anreise und Abreise
     // mit an die neuen Endpunkte. Die Rollen werden eindeutig aus dem alten
@@ -1135,26 +1152,22 @@ fun TripMapScreen(
     // Jeder Abschnitt mit allen selbst gesetzten Zwischenpunkten in Fahrtrichtung.
     // Der Schlüssel enthält Start und Ziel – bei einer neuen Reihenfolge wird
     // deshalb eine völlig neue Route berechnet.
-    val routeSegments = remember(orderedRouteStops, waypoints) {
-        buildList<RouteSegment> {
-            for (index in 1 until orderedRouteStops.size) {
-                val from = orderedRouteStops[index - 1]
-                val to = orderedRouteStops[index]
-                val extra = waypoints.filter { it.afterStopId == to.id }
-                    .sortedBy { it.sortIndex }
-                add(
-                    RouteSegment(
-                        key = segmentKey(from.id, to.id),
-                        fromStopId = from.id,
-                        arrivalStopId = to.id,
-                        points = buildList {
-                            add(GeoPoint(from.latitude, from.longitude))
-                            extra.forEach { add(GeoPoint(it.latitude, it.longitude)) }
-                            add(GeoPoint(to.latitude, to.longitude))
-                        },
-                    ),
-                )
-            }
+    val routeSegments = remember(legs, waypoints) {
+        legs.map { leg ->
+            val extra = waypoints.filter { it.afterStopId == leg.to.id }
+                .sortedBy { it.sortIndex }
+            RouteSegment(
+                key = leg.key,
+                fromStopId = leg.from.id,
+                arrivalStopId = leg.to.id,
+                storedFromId = leg.storedFromId,
+                storedToId = leg.storedToId,
+                points = buildList {
+                    add(GeoPoint(leg.from.latitude, leg.from.longitude))
+                    extra.forEach { add(GeoPoint(it.latitude, it.longitude)) }
+                    add(GeoPoint(leg.to.latitude, leg.to.longitude))
+                },
+            )
         }
     }
 
@@ -1170,21 +1183,20 @@ fun TripMapScreen(
 
     // Modus pro Abschnitt – gespeichert unter Start>Ziel und nicht am Pin.
     // Der Key ist eine Zeichenkette, damit ein Moduswechsel sofort sichtbar wird.
-    val segmentModes = remember(routeSegments, storedSegmentModes, trip?.defaultTransportMode) {
-        val stored = storedSegmentModes.associate { it.id to it.mode }
-        routeSegments.associate { segment ->
-            segment.key to (
-                stored[segment.key]
-                    ?: trip?.defaultTransportMode
-                    ?: TransportMode.CAR
-                )
-        }
+    val segmentModes = remember(legs, storedModes, tripDefaultMode) {
+        legModes(legs, storedModes, tripDefaultMode)
     }
 
     // Symbole auf der Linie: von Hand gewählte Verkehrsmittel und jeder Flug.
     // Karte, zl und Liste zeigen genau diese.
-    val stampModes = remember(segmentModes, storedSegmentModes) {
-        val manual = storedSegmentModes.map { it.id }.toSet()
+    val stampModes = remember(legs, segmentModes, storedModes) {
+        val manual = buildSet {
+            legs.forEachIndexed { index, leg ->
+                // Der Rückweg zum Parkplatz gehört zur Wanderung davor.
+                val walk = legs.getOrNull(index - 1)?.takeIf { leg.to.isParkingReturn }
+                if (leg.storedKey in storedModes || walk?.storedKey in storedModes) add(leg.key)
+            }
+        }
         segmentModes.filter { (key, mode) -> key in manual || mode == TransportMode.PLANE }
     }
     // Linienart je Abschnitt, ebenfalls für alle drei Ansichten.
@@ -1205,13 +1217,13 @@ fun TripMapScreen(
 
     // Routenführung pro Abschnitt: eigenes Häkchen oder automatisch passend
     // zum Verkehrsmittel (Auto → Straßen, zu Fuß → alle Wege).
-    val segmentRouting = remember(routeSegments, storedSegmentModes, segmentModes) {
+    val segmentRouting = remember(legs, storedSegmentModes, segmentModes) {
         val stored = storedSegmentModes.associate { it.id to it.routing }
         buildMap {
-            routeSegments.forEach { segment ->
-                val mode = segmentModes[segment.key] ?: return@forEach
-                val choice = stored[segment.key] ?: mode.defaultRouteChoice()
-                if (choice != null) put(segment.key, choice)
+            legs.forEach { leg ->
+                val mode = segmentModes[leg.key] ?: return@forEach
+                val choice = stored[leg.storedKey] ?: mode.defaultRouteChoice()
+                if (choice != null) put(leg.key, choice)
             }
         }
     }
@@ -1275,7 +1287,7 @@ fun TripMapScreen(
     val trackPaths = remember { mutableListOf<TrackPath>() }
     val offroadLines = remember { mutableListOf<Polyline>() }
     val routeLines = remember(
-        orderedRouteStops, segmentModes, trip?.defaultTransportMode, trip?.routeMode,
+        routeStations, segmentModes, trip?.defaultTransportMode, trip?.routeMode,
         effectiveOnlinePoints, waypointPointsByStop, routeEditSegments, segmentRouting,
     ) {
         legPaths.clear()
@@ -1287,7 +1299,7 @@ fun TripMapScreen(
             offroadLines = offroadLines,
             segmentRouting = segmentRouting,
             mapView = mapView,
-            stops = orderedRouteStops,
+            stops = routeStations,
             defaultMode = trip?.defaultTransportMode ?: TransportMode.CAR,
             routeMode = trip?.routeMode ?: RouteMode.AUTO,
             segmentModes = segmentModes,
@@ -1333,8 +1345,11 @@ fun TripMapScreen(
                     viewModel.moveWaypoint(point, latitude, longitude)
                 }
             },
-            onCreate = { afterStopId, latitude, longitude ->
-                viewModel.addWaypoint(afterStopId, latitude, longitude)
+            onCreate = { key, latitude, longitude ->
+                // Das Overlay kennt den Abschnitt, gespeichert wird der Zielpin.
+                routeSegments.firstOrNull { it.key == key }?.let { segment ->
+                    viewModel.addWaypoint(segment.arrivalStopId, latitude, longitude)
+                }
             },
             onTapWaypoint = { waypointToDelete = it },
         )
@@ -1960,7 +1975,11 @@ fun TripMapScreen(
 
                             val icon = ContextCompat.getDrawable(
                                 context,
-                                R.drawable.ic_stop_marker,
+                                if (stop.isParking) {
+                                    R.drawable.ic_parking_marker
+                                } else {
+                                    R.drawable.ic_stop_marker
+                                },
                             )?.mutate()
                             icon?.let {
                                 // Ausgewählter Pin: 1,5× größer, Spitze bleibt auf dem Ort.
@@ -2227,7 +2246,7 @@ fun TripMapScreen(
                 ) {
                 AdventureTimeline(
                     items = timeline,
-                    stops = orderedRouteStops,
+                    stops = routeStations,
                     photosByEntry = photosByEntry,
                     entryBodies = allEntries.associate { it.id to it.body },
                     onItemClick = { item -> handleTimelineClick(item) },
@@ -2357,7 +2376,7 @@ fun TripMapScreen(
                 onItemClick = { item -> handleTimelineClick(item) },
                 onPhotoClick = { id -> focusPhoto(id, moveMap = true) },
                 onPhotoLongPress = { id -> if (!readOnly) photoMenuId = id },
-                stops = orderedRouteStops,
+                stops = routeStations,
                 segmentModes = stampModes,
                 segmentStyles = segmentStyles,
                 defaultStyle = defaultStyle,
@@ -2393,8 +2412,8 @@ fun TripMapScreen(
 
     // Verkehrsmittel und An-/Abreise für einen Abschnitt – nach Tap auf die Linie.
     fun segmentTitle(segment: RouteSegment): String {
-        val from = stops.firstOrNull { it.id == segment.fromStopId }
-        val to = stops.firstOrNull { it.id == segment.arrivalStopId }
+        val from = stops.firstOrNull { it.id == realStopId(segment.fromStopId) }
+        val to = stops.firstOrNull { it.id == realStopId(segment.arrivalStopId) }
         fun label(stop: Stop?) = stop?.title?.takeIf { it.isNotBlank() } ?: "Pin"
         return "Abschnitt: ${label(from)} → ${label(to)}"
     }
@@ -2428,8 +2447,8 @@ fun TripMapScreen(
             val lastStop = orderedRouteStops.lastOrNull()
             val segmentIndex = routeSegments.indexOfFirst { it.key == segment.key }
             val isCurrentSegment = segmentIndex >= 0 &&
-                orderedRouteStops.getOrNull(segmentIndex)?.id == segment.fromStopId &&
-                orderedRouteStops.getOrNull(segmentIndex + 1)?.id == segment.arrivalStopId
+                routeStations.getOrNull(segmentIndex)?.id == segment.fromStopId &&
+                routeStations.getOrNull(segmentIndex + 1)?.id == segment.arrivalStopId
             // Der Index der Strecke entscheidet – nicht nur ein einzelner Pin.
             // Bei zwei Pins ist derselbe Abschnitt erster und letzter und bekommt
             // deshalb zwei Häkchen in einem Pop-up.
@@ -2439,7 +2458,10 @@ fun TripMapScreen(
                         add(Triple(true, it.id, "Anreise: erster Pin zählt nicht mit"))
                     }
                 }
-                if (isCurrentSegment && segmentIndex == routeSegments.lastIndex) {
+                // Ein Rückweg zum Parkplatz am Ende ist keine Abreise.
+                if (isCurrentSegment && segmentIndex == routeSegments.lastIndex &&
+                    segment.arrivalStopId == lastStop?.id
+                ) {
                     lastStop?.takeIf { it.id != firstStop?.id }?.let {
                         add(Triple(false, it.id, "Abreise: letzter Pin zählt nicht mit"))
                     }
@@ -2471,7 +2493,9 @@ fun TripMapScreen(
                         // Routenführung per Häkchen. Flüge bleiben Bögen.
                         if (effectiveMode != TransportMode.PLANE) {
                             val ownChoice = storedSegmentModes
-                                .firstOrNull { it.id == segment.key }?.routing
+                                .firstOrNull {
+                                    it.id == segmentKey(segment.storedFromId, segment.storedToId)
+                                }?.routing
                             val shownChoice = ownChoice ?: effectiveMode.defaultRouteChoice()
                             Text(
                                 "Routenführung",
@@ -2485,8 +2509,8 @@ fun TripMapScreen(
                                         onCheckedChange = { checked ->
                                             // Häkchen weg = wieder automatisch.
                                             viewModel.setSegmentRouting(
-                                                segment.fromStopId,
-                                                segment.arrivalStopId,
+                                                segment.storedFromId,
+                                                segment.storedToId,
                                                 if (checked) choice else null,
                                                 effectiveMode,
                                             )
@@ -2516,6 +2540,15 @@ fun TripMapScreen(
                                     color = Color(0xFF6B5A48),
                                 )
                             }
+                        }
+                        if (segment.arrivalStopId != segment.storedToId) {
+                            Text(
+                                "Rückweg zum Parkplatz, automatisch ergänzt. Das Häkchen " +
+                                    "„Parkplatz“ am Pin schaltet ihn ab.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF6B5A48),
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
                         }
                         endpointRows.forEach { (isAnreise, endpointId, label) ->
                             val checked = stops.firstOrNull { it.id == endpointId }
@@ -2548,7 +2581,7 @@ fun TripMapScreen(
                         TransportMode.entries.forEach { mode ->
                             TextButton(onClick = {
                                 viewModel.setSegmentMode(
-                                    segment.fromStopId, segment.arrivalStopId, mode,
+                                    segment.storedFromId, segment.storedToId, mode,
                                 )
                                 // Direktmodus ignoriert Verkehrsmittel – einmal umstellen.
                                 if (trip?.routeMode == RouteMode.DIRECT) {
@@ -2562,7 +2595,7 @@ fun TripMapScreen(
                             }
                         }
                         TextButton(onClick = {
-                            viewModel.clearSegmentMode(segment.fromStopId, segment.arrivalStopId)
+                            viewModel.clearSegmentMode(segment.storedFromId, segment.storedToId)
                             if (trip?.routeMode == RouteMode.DIRECT) {
                                 viewModel.setRouteMode(RouteMode.AUTO)
                             }
