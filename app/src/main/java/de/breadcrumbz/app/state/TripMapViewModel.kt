@@ -6,6 +6,7 @@ import de.breadcrumbz.app.data.photo.ImportedPhoto
 import de.breadcrumbz.app.data.photo.InternalPhotoStore
 import de.breadcrumbz.app.data.photo.PhotoFingerprint
 import de.breadcrumbz.app.data.photo.PhotoImporter
+import de.breadcrumbz.app.data.place.PlaceHit
 import de.breadcrumbz.app.data.place.PlaceNameResolver
 import de.breadcrumbz.app.data.settings.SettingsStore
 import de.breadcrumbz.app.domain.model.Entry
@@ -469,6 +470,50 @@ class TripMapViewModel(
     fun cancelPlacement() {
         _pendingPhotoId.value = null
         _pendingEntryId.value = null
+    }
+
+    /** Adresse oder Ort suchen (für „Ort setzen/ändern“). */
+    suspend fun searchPlaces(query: String): List<PlaceHit> = placeNameResolver.search(query)
+
+    /**
+     * „Hier setzen“ im Ort-Modus: Das wartende Foto oder der wartende Eintrag
+     * bekommt genau diesen Ort.
+     */
+    fun confirmPlacement(latitude: Double, longitude: Double) {
+        val entryId = _pendingEntryId.value
+        val photoId = _pendingPhotoId.value
+        when {
+            entryId != null -> relocateEntry(entryId, latitude, longitude)
+            photoId != null -> placePhotoAt(photoId, latitude, longitude)
+        }
+        _pendingEntryId.value = null
+        _pendingPhotoId.value = null
+    }
+
+    /**
+     * Ort eines Eintrags setzen oder ändern: Hat er schon einen Pin, zieht der
+     * Pin samt Fotos um und bekommt den neuen Ortsnamen; sonst entsteht ein Pin.
+     */
+    fun relocateEntry(entryId: String, latitude: Double, longitude: Double) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val entry = repository.observeEntriesForTrip(tripId).first()
+                .firstOrNull { it.id == entryId } ?: return@launch
+            val stop = entry.stopId?.let { id ->
+                repository.observeStops(tripId).first().firstOrNull { it.id == id }
+            }
+            if (stop == null) {
+                placeEntryAt(entryId, latitude, longitude)
+                return@launch
+            }
+            moveStopNow(stop.id, latitude, longitude)
+            repository.observeEntriesForTrip(tripId).first().firstOrNull { it.id == entryId }
+                ?.let { repository.updateEntry(it.copy(placeFromPhoto = false)) }
+            val name = runCatching { placeNameResolver.resolve(latitude, longitude) }.getOrNull()
+            if (!name.isNullOrBlank()) {
+                repository.observeStops(tripId).first().firstOrNull { it.id == stop.id }
+                    ?.let { repository.updateStop(it.copy(title = name)) }
+            }
+        }
     }
 
     /** Langes Drücken: Foto platzieren, Eintrag verorten oder neuen Punkt setzen. */
@@ -1187,10 +1232,22 @@ class TripMapViewModel(
         moveLinkedContent: Boolean = true,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
+            moveStopNow(stopId, latitude, longitude, moveLinkedContent)
+        }
+    }
+
+    /** Wie [moveStop], aber wartet, bis alles gespeichert ist. */
+    private suspend fun moveStopNow(
+        stopId: String,
+        latitude: Double,
+        longitude: Double,
+        moveLinkedContent: Boolean = true,
+    ) {
+        run {
             val stopsNow = repository.observeStops(tripId).first()
-            val stop = stopsNow.firstOrNull { it.id == stopId } ?: return@launch
+            val stop = stopsNow.firstOrNull { it.id == stopId } ?: return
             repository.updateStop(stop.copy(latitude = latitude, longitude = longitude))
-            if (!moveLinkedContent) return@launch
+            if (!moveLinkedContent) return
 
             val entriesNow = repository.observeEntriesForTrip(tripId).first()
             val entryIds = entriesNow
@@ -1210,6 +1267,7 @@ class TripMapViewModel(
                             stopId = stopId,
                             latitude = latitude,
                             longitude = longitude,
+                            locationEstimated = false,
                         ),
                     )
                 }

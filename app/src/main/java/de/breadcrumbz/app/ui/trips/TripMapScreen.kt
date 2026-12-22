@@ -1051,6 +1051,22 @@ fun TripMapScreen(
     // ersten/letzten Pin gelesen und gemeinsam geschrieben – ohne Race und ohne
     // Sonderfall, der bei zwei Pins beide Häkchen auf denselben Pin setzte.
     var previousRouteIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    // Ort-Modus startet: Karte auf den bisherigen Ort des Fotos/Eintrags.
+    LaunchedEffect(pendingPhotoId, pendingEntryId) {
+        val point = when {
+            pendingPhotoId != null -> photos.firstOrNull { it.id == pendingPhotoId }?.let { photo ->
+                val lat = photo.latitude
+                val lon = photo.longitude
+                if (lat != null && lon != null) GeoPoint(lat, lon) else null
+            }
+            pendingEntryId != null -> allEntries.firstOrNull { it.id == pendingEntryId }
+                ?.stopId?.let { id -> stops.firstOrNull { it.id == id } }
+                ?.let { GeoPoint(it.latitude, it.longitude) }
+            else -> null
+        } ?: return@LaunchedEffect
+        mapView.controller.animateTo(point, maxOf(mapView.zoomLevelDouble, 15.0), 600L)
+    }
+
     LaunchedEffect(orderedRouteStops) {
         val ids = orderedRouteStops.map { it.id }
         val oldIds = previousRouteIds
@@ -1943,28 +1959,34 @@ fun TripMapScreen(
                 }
 
                 if (pendingPhotoId != null || pendingEntryId != null) {
-                    Card(
+                    // Ort-Modus: Nadel fest in der Kartenmitte, die Karte wird
+                    // darunter verschoben. Langes Drücken geht weiterhin auch.
+                    CenterNeedle(
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(8.dp),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                if (pendingEntryId != null) {
-                                    "Eintrag: jetzt lange auf die Karte drücken"
-                                } else {
-                                    "Foto: jetzt lange auf die Karte drücken"
-                                },
+                            .align(Alignment.Center)
+                            .offset(y = -NeedleHeight / 2),
+                    )
+                    PlacementPanel(
+                        label = if (pendingEntryId != null) {
+                            "Ort für den Eintrag"
+                        } else {
+                            "Ort für das Foto"
+                        },
+                        onSearch = { query -> viewModel.searchPlaces(query) },
+                        onGoTo = { latitude, longitude ->
+                            mapView.controller.animateTo(
+                                GeoPoint(latitude, longitude),
+                                maxOf(mapView.zoomLevelDouble, 15.0),
+                                600L,
                             )
-                            TextButton(onClick = { viewModel.cancelPlacement() }) {
-                                Text("Abbrechen")
-                            }
-                        }
-                    }
+                        },
+                        onConfirm = {
+                            val center = mapView.mapCenter
+                            viewModel.confirmPlacement(center.latitude, center.longitude)
+                        },
+                        onCancel = { viewModel.cancelPlacement() },
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
                 }
 
                 // „+“ immer unten rechts: Auswahl Neuer Eintrag oder Bild einfügen.
