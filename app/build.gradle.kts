@@ -33,6 +33,9 @@ android {
 
     buildTypes {
         debug {
+            // Diese APK geht so ans Handy. Als „debuggable“ dürfte Android sie
+            // nicht vorübersetzen, und Compose liefe spürbar langsamer.
+            isDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
