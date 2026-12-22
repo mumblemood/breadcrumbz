@@ -59,6 +59,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.key
@@ -124,6 +125,8 @@ import de.breadcrumbz.app.domain.util.legModes
 import de.breadcrumbz.app.domain.util.realStopId
 import de.breadcrumbz.app.domain.util.routeLegs
 import de.breadcrumbz.app.domain.util.routeVisits
+import de.breadcrumbz.app.domain.util.VisibleRow
+import de.breadcrumbz.app.domain.util.currentListKey
 import de.breadcrumbz.app.domain.util.rowIndexFor
 import de.breadcrumbz.app.domain.util.segmentKey
 import de.breadcrumbz.app.domain.util.stopTimes
@@ -478,6 +481,14 @@ fun TripMapScreen(
     /** Senkrechte Ansicht: alle Einträge untereinander, liegt über der Karte. */
     var listView by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    /** Letzte gemeldete Scrollposition der zl (0..1); löst kein Neuzeichnen aus. */
+    val timelineFraction = remember { floatArrayOf(0f) }
+    /** Stand der Liste, der schon zur zl passt (nach Öffnen oder Antippen). */
+    var listSyncedAt by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    /** Aus der Liste neu angelegter Eintrag, der nach dem Schließen gezeigt wird. */
+    var revealInList by remember { mutableStateOf<String?>(null) }
+    /** Höhe der klebenden Tagesüberschrift in der Liste. */
+    val listHeaderPx = with(LocalDensity.current) { 48.dp.roundToPx() }
 
     var didCenter by remember { mutableStateOf(false) }
     var mapZoom by remember { mutableStateOf(14f) }
@@ -903,6 +914,7 @@ fun TripMapScreen(
                 viewModel.createEntry(stopId)
             }
             fullscreenKey = "entry-${entry.id}"
+            if (listView) revealInList = "entry-${entry.id}"
         }
     }
 
@@ -1715,6 +1727,125 @@ fun TripMapScreen(
     val timelineHidden = (placing || timelineCollapsed) && timelineHeightPx > 0
     val listRows = remember(timeline) { timelineRows(timeline) }
 
+    // Zurück aus der Liste: zl, Regler und Karte gehen zu der Stelle, zu der
+    // man dort gescrollt hat. Wurde nicht gescrollt, bleibt alles, wie es war.
+    var listWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(listView) {
+        if (listView) {
+            listWasOpen = true
+            // Erst nach dem Aufbau steht fest, wo die Liste wirklich beginnt.
+            repeat(2) { withFrameNanos { } }
+            listSyncedAt = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+            return@LaunchedEffect
+        }
+        if (!listWasOpen) return@LaunchedEffect
+        listWasOpen = false
+        val position = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        if (position == listSyncedAt) return@LaunchedEffect
+        val key = currentListKey(
+            rows = listRows,
+            visible = listState.layoutInfo.visibleItemsInfo
+                .map { VisibleRow(it.index, it.offset + it.size) },
+            topPx = listHeaderPx + listHeaderPx / 6,
+            atEnd = !listState.canScrollForward && listState.canScrollBackward,
+        ) ?: return@LaunchedEffect
+        highlightedPhotoId = null
+        centerKey = key
+        focusKey = null
+        syncSeq += 1
+        syncTarget = SyncTarget(key, "jump", syncSeq)
+        val located = timeline.filter { geoFor(it) != null }
+        val index = located.indexOfFirst { it.id == key }
+        if (index >= 0) {
+            val fraction = if (located.size > 1) index / (located.size - 1f) else 0f
+            scrollSync = ScrollSync(fraction, "focus", syncSeq)
+        }
+        settleOn(key)
+    }
+
+    // Neuer Eintrag aus der Liste: nach dem Schließen dorthin scrollen, wo er
+    // einsortiert wurde – sonst sieht man ihn oft nicht. Leere Einträge werden
+    // kurz nach dem Schließen verworfen, deshalb das kleine Warten.
+    LaunchedEffect(revealInList, fullscreenKey, photoTargetEntryId, placing, listRows) {
+        val key = revealInList ?: return@LaunchedEffect
+        if (fullscreenKey != null || photoTargetEntryId != null || placing) return@LaunchedEffect
+        delay(300L)
+        val index = listRows.indexOfFirst { it.key == key }
+        val seen = listState.layoutInfo.visibleItemsInfo.any { it.key == key }
+        if (listView && index >= 0 && !seen) listState.animateScrollToItem(index, -listHeaderPx)
+        revealInList = null
+    }
+
+    // „+“ immer unten rechts, auf der Karte wie in der Liste: Auswahl Neuer
+    // Eintrag, Pin oder Bilder. Nur eine der beiden Ansichten zeigt ihn.
+    val addButton: @Composable (Modifier) -> Unit = { place ->
+        if (!readOnly && !placing) Box(
+            modifier = place.padding(16.dp),
+        ) {
+        FloatingActionButton(
+            onClick = { addMenuOpen = true },
+            // Rotes Siegel mit dunklerem Prägerand.
+            shape = CircleShape,
+            containerColor = SealRed,
+            contentColor = PaperCard,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .border(3.dp, SealRedDark, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_add),
+                    contentDescription = "Hinzufügen",
+                )
+            }
+        }
+        DropdownMenu(
+            expanded = addMenuOpen,
+            onDismissRequest = { addMenuOpen = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text("📝  Neuer Eintrag") },
+                onClick = {
+                    addMenuOpen = false
+                    openNewEntry()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("📍  Pin setzen") },
+                onClick = {
+                    addMenuOpen = false
+                    viewModel.beginNewStop()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("🖼  Bild einfügen") },
+                onClick = {
+                    addMenuOpen = false
+                    photoTargetEntryId = null
+                    pickLoosePhotos = true
+                    startGalleryPick()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("🗓  Fotos aus dem Reisezeitraum") },
+                onClick = {
+                    addMenuOpen = false
+                    startPeriodImport()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("📁  Fotos aus einem Ordner") },
+                onClick = {
+                    addMenuOpen = false
+                    startFolderImport()
+                },
+            )
+        }
+        }
+    }
+
     Scaffold(
         modifier = modifier,
         topBar = {
@@ -1767,17 +1898,24 @@ fun TripMapScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            listView = !listView
-                            if (listView) {
+                            if (!listView) {
                                 // Dort beginnen, wo die zl gerade steht. Platz
                                 // lassen für die Tagesüberschrift, die oben klebt.
-                                val index = rowIndexFor(listRows, centerKey, photosByEntry)
-                                val headerPx = (48 * context.resources.displayMetrics.density)
-                                    .roundToInt()
-                                if (index >= 0) scope.launch {
-                                    listState.scrollToItem(index, -headerPx)
+                                // An den Enden erreicht die Mitte der zl das erste
+                                // bzw. letzte Element nicht – dort zählt der Rand.
+                                val index = when {
+                                    timelineFraction[0] <= 0.001f -> 0
+                                    timelineFraction[0] >= 0.999f -> listRows.lastIndex
+                                    else -> rowIndexFor(listRows, centerKey, photosByEntry)
+                                }
+                                if (index >= 0) {
+                                    listState.requestScrollToItem(
+                                        index,
+                                        if (index == 0) 0 else -listHeaderPx,
+                                    )
                                 }
                             }
+                            listView = !listView
                         },
                     ) {
                         Icon(
@@ -2122,74 +2260,8 @@ fun TripMapScreen(
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
 
-                // „+“ immer unten rechts: Auswahl Neuer Eintrag, Pin oder Bilder.
-                if (!readOnly && !placing) Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(16.dp),
-                ) {
-                FloatingActionButton(
-                    onClick = { addMenuOpen = true },
-                    // Rotes Siegel mit dunklerem Prägerand.
-                    shape = CircleShape,
-                    containerColor = SealRed,
-                    contentColor = PaperCard,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .border(3.dp, SealRedDark, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_add),
-                            contentDescription = "Hinzufügen",
-                        )
-                    }
-                }
-                DropdownMenu(
-                    expanded = addMenuOpen,
-                    onDismissRequest = { addMenuOpen = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("📝  Neuer Eintrag") },
-                        onClick = {
-                            addMenuOpen = false
-                            openNewEntry()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("📍  Pin setzen") },
-                        onClick = {
-                            addMenuOpen = false
-                            viewModel.beginNewStop()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("🖼  Bild einfügen") },
-                        onClick = {
-                            addMenuOpen = false
-                            photoTargetEntryId = null
-                            pickLoosePhotos = true
-                            startGalleryPick()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("🗓  Fotos aus dem Reisezeitraum") },
-                        onClick = {
-                            addMenuOpen = false
-                            startPeriodImport()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("📁  Fotos aus einem Ordner") },
-                        onClick = {
-                            addMenuOpen = false
-                            startFolderImport()
-                        },
-                    )
-                }
-                }
+                // In der Liste sitzt derselbe Knopf an derselben Ecke (siehe unten).
+                if (!listView) addButton(Modifier.align(Alignment.BottomEnd))
             }
 
             // Sichtbarer Schieberegler genau zwischen Karte und Zeitleiste.
@@ -2279,6 +2351,7 @@ fun TripMapScreen(
                     // Fortlaufende Scrollposition: Karte und Regler folgen dem
                     // Finger während des Wischens, nicht erst beim Loslassen.
                     onScrollFraction = { fraction, fromUser ->
+                        timelineFraction[0] = fraction
                         if (!fromUser) return@AdventureTimeline
                         val now = System.currentTimeMillis()
                         if (now - lastTimelineMoveAt < 70L) return@AdventureTimeline
@@ -2375,8 +2448,18 @@ fun TripMapScreen(
                 photoPath = { id ->
                     photos.firstOrNull { it.id == id }?.let { viewModel.photoPath(it.fileName) }
                 },
-                onItemClick = { item -> handleTimelineClick(item) },
-                onPhotoClick = { id -> focusPhoto(id, moveMap = true) },
+                onItemClick = { item ->
+                    // zl und Karte springen dorthin – die Liste passt wieder dazu.
+                    listSyncedAt = listState.firstVisibleItemIndex to
+                        listState.firstVisibleItemScrollOffset
+                    handleTimelineClick(item)
+                },
+                onPhotoClick = { id ->
+                    // zl und Karte springen dorthin – die Liste passt wieder dazu.
+                    listSyncedAt = listState.firstVisibleItemIndex to
+                        listState.firstVisibleItemScrollOffset
+                    focusPhoto(id, moveMap = true)
+                },
                 onPhotoLongPress = { id -> if (!readOnly) photoMenuId = id },
                 stops = routeStations,
                 segmentModes = stampModes,
@@ -2384,6 +2467,9 @@ fun TripMapScreen(
                 defaultStyle = defaultStyle,
                 modifier = Modifier.fillMaxSize().padding(padding),
             )
+            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                addButton(Modifier.align(Alignment.BottomEnd))
+            }
         }
     }
 
