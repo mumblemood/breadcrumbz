@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -20,7 +21,11 @@ data class PhotoMetadata(
  * ausgelesene Datei selbst keine GPS-Daten mehr enthält.
  */
 data class ImportedPhoto(
-    val bytes: ByteArray,
+    /**
+     * Vorläufige Kopie im Cache-Ordner (siehe [PhotoStaging]). So liegen auch
+     * bei hunderten Fotos nie alle Bilder gleichzeitig im Arbeitsspeicher.
+     */
+    val file: File,
     val mimeType: String,
     val latitude: Double? = null,
     val longitude: Double? = null,
@@ -29,8 +34,12 @@ data class ImportedPhoto(
 
 /** Liest Aufnahmezeit und GPS aus den EXIF-Daten eines Fotos. */
 object PhotoImporter {
-    fun read(bytes: ByteArray): PhotoMetadata {
-        val exif = ExifInterface(ByteArrayInputStream(bytes))
+    fun read(bytes: ByteArray): PhotoMetadata = read(ExifInterface(ByteArrayInputStream(bytes)))
+
+    /** Wie oben, aber direkt aus der Datei – ohne sie ganz in den Speicher zu laden. */
+    fun read(file: File): PhotoMetadata = read(ExifInterface(file.absolutePath))
+
+    private fun read(exif: ExifInterface): PhotoMetadata {
         val position = FloatArray(2)
         val hasPosition = exif.getLatLong(position)
         val capturedAt = readDate(exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))

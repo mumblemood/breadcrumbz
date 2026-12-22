@@ -89,7 +89,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.breadcrumbz.app.R
 import de.breadcrumbz.app.data.photo.ImportedPhoto
 import de.breadcrumbz.app.data.photo.PhotoImporter
-import de.breadcrumbz.app.data.photo.PhotoSourceReader
+import de.breadcrumbz.app.data.photo.PhotoStaging
 import de.breadcrumbz.app.data.route.OnlineRoute
 import de.breadcrumbz.app.data.route.RoutingService
 import de.breadcrumbz.app.data.settings.SettingsStore
@@ -637,20 +637,18 @@ fun TripMapScreen(
             // und ihre Zeit kommen aus den Bilddaten.
             pickLoosePhotos = false
             if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            if (uris.size > 5) {
+                Toast.makeText(
+                    context,
+                    "${uris.size} Fotos werden übernommen …",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
             scope.launch(Dispatchers.IO) {
+                // Foto für Foto in den Cache – nie alle gleichzeitig im Speicher.
                 val imported = uris.mapNotNull { uri ->
                     try {
-                        val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
-                        if (!mimeType.startsWith("image/")) return@mapNotNull null
-                        val source = PhotoSourceReader.readWithMetadata(context, uri)
-                            ?: return@mapNotNull null
-                        ImportedPhoto(
-                            bytes = source.bytes,
-                            mimeType = mimeType,
-                            latitude = source.latitude,
-                            longitude = source.longitude,
-                            capturedAt = source.capturedAt,
-                        )
+                        PhotoStaging.stage(context, uri)
                     } catch (_: Throwable) {
                         null
                     }
@@ -671,19 +669,7 @@ fun TripMapScreen(
                 val imported = mutableListOf<ImportedPhoto>()
                 uris.forEach { uri ->
                     try {
-                        val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
-                        if (!mimeType.startsWith("image/")) return@forEach
-                        val source = PhotoSourceReader.readWithMetadata(context, uri)
-                            ?: return@forEach
-                        imported.add(
-                            ImportedPhoto(
-                                bytes = source.bytes,
-                                mimeType = mimeType,
-                                latitude = source.latitude,
-                                longitude = source.longitude,
-                                capturedAt = source.capturedAt,
-                            ),
-                        )
+                        PhotoStaging.stage(context, uri)?.let { imported.add(it) }
                     } catch (_: Throwable) {
                         // Dieses eine Foto überspringen – die App bleibt stabil.
                     }

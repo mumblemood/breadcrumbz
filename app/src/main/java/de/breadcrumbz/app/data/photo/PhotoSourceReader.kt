@@ -33,9 +33,8 @@ object PhotoSourceReader {
     fun read(context: Context, uri: Uri): ByteArray? = readWithMetadata(context, uri)?.bytes
 
     fun readWithMetadata(context: Context, uri: Uri): SourcePhoto? {
-        val originals = originalBytes(context, uri)
-        val exifBytes = originals.firstOrNull { hasLocation(it) }
-        val bytes = exifBytes ?: originals.firstOrNull() ?: plainBytes(context, uri) ?: return null
+        // Höchstens zwei Kopien gleichzeitig im Speicher (wichtig bei vielen Fotos).
+        val bytes = bestOriginal(context, uri) ?: plainBytes(context, uri) ?: return null
         val exif = metadataOf(bytes) ?: PhotoMetadata(null, null, null)
         val store = mediaMetadata(context, uri)
 
@@ -89,33 +88,43 @@ object PhotoSourceReader {
         null
     }
 
-    private fun originalBytes(context: Context, uri: Uri): List<ByteArray> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
+    /**
+     * Das unveränderte Original: das erste mit GPS, sonst das erste überhaupt.
+     * Hört auf, sobald ein Original mit GPS gefunden ist.
+     */
+    private fun bestOriginal(context: Context, uri: Uri): ByteArray? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         if (context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            return emptyList()
+            return null
         }
 
-        val result = mutableListOf<ByteArray>()
+        var fallback: ByteArray? = null
+        fun consider(bytes: ByteArray?): ByteArray? {
+            if (bytes == null || bytes.isEmpty()) return null
+            if (hasLocation(bytes)) return bytes
+            if (fallback == null) fallback = bytes
+            return null
+        }
         candidates(context, uri).distinct().forEach { candidate ->
-            try {
+            val bytes = try {
                 val original = MediaStore.setRequireOriginal(candidate)
-                val bytes = context.contentResolver.openInputStream(original)?.use { it.readBytes() }
-                if (bytes != null && bytes.isNotEmpty()) result.add(bytes)
+                context.contentResolver.openInputStream(original)?.use { it.readBytes() }
             } catch (_: Exception) {
-                // Nächste Möglichkeit probieren.
+                null // Nächste Möglichkeit probieren.
             }
+            consider(bytes)?.let { return it }
         }
         rawFile(context, uri)?.let { file ->
-            try {
-                val bytes = file.readBytes()
-                if (bytes.isNotEmpty()) result.add(bytes)
+            val bytes = try {
+                file.readBytes()
             } catch (_: Exception) {
-                // Kein direkter Dateizugriff möglich.
+                null // Kein direkter Dateizugriff möglich.
             }
+            consider(bytes)?.let { return it }
         }
-        return result
+        return fallback
     }
 
     private fun candidates(context: Context, uri: Uri): List<Uri> = buildList {
