@@ -46,7 +46,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.breadcrumbz.app.R
 import de.breadcrumbz.app.data.photo.PhotoImporter
-import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.state.TripOverview
 import de.breadcrumbz.app.ui.theme.BodyFont
 import de.breadcrumbz.app.ui.theme.HandFont
@@ -82,7 +81,6 @@ fun TripMapCard(
     coverPath: String?,
     onOpen: () -> Unit,
     onEdit: () -> Unit,
-    segmentModes: Map<String, TransportMode> = emptyMap(),
 ) {
     val shape = RoundedCornerShape(16.dp)
     val coverBitmap = remember(coverPath) {
@@ -103,9 +101,6 @@ fun TripMapCard(
             // Echte alte Papierkarte, auch hinter dem Etikett.
             TripMiniMap(
                 stops = overview.routeStops,
-                segmentModes = segmentModes,
-                defaultMode = overview.trip.defaultTransportMode,
-                routeMode = overview.trip.routeMode,
                 leaveRoomLeft = coverBitmap != null,
                 routeHeight = MAP_HEIGHT,
                 modifier = Modifier.matchParentSize(),

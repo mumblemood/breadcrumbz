@@ -286,7 +286,6 @@ fun TripsScreen(
                         TripMapCard(
                             overview = overview,
                             coverPath = coverPath,
-                            segmentModes = overview.routeModes,
                             onOpen = { onOpenTrip(overview.trip.id) },
                             onEdit = { openEditor(overview.trip) },
                         )
