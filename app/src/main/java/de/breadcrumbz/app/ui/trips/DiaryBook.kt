@@ -17,6 +17,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -692,6 +694,7 @@ private fun DrawScope.drawRules(s: Float, scroll: ScrollState) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DiaryPageContent(
     entry: Entry,
@@ -722,6 +725,7 @@ private fun DiaryPageContent(
         onDispose { viewModel.flushPendingTexts() }
     }
     var placePickerOpen by remember(entry.id) { mutableStateOf(false) }
+    var confirmDelete by remember(entry.id) { mutableStateOf(false) }
     val stopTitle = entry.stopId?.let { target -> stops.firstOrNull { it.id == target }?.title }
     val faintInk = bookInk.copy(alpha = 0.40f)
 
@@ -841,15 +845,16 @@ private fun DiaryPageContent(
                 // Tippen: direkt die Ortsauswahl (Vollbild-Karte mit Suche).
                 // Lange drücken: vorhandenen Pin aus der Liste wählen.
                 modifier = if (editable) {
-                    Modifier.pointerInput(entry.id) {
-                        detectTapGestures(
-                            onTap = {
-                                viewModel.beginEntryPlacement(entry.id)
-                                onClose()
-                            },
-                            onLongPress = { placePickerOpen = true },
-                        )
-                    }
+                    // Als echter Knopf, damit auch die Vorlesefunktion ihn findet.
+                    Modifier.combinedClickable(
+                        onClickLabel = "Ort auf der Karte wählen",
+                        onLongClickLabel = "Vorhandenen Pin wählen",
+                        onLongClick = { placePickerOpen = true },
+                        onClick = {
+                            viewModel.beginEntryPlacement(entry.id)
+                            onClose()
+                        },
+                    )
                 } else {
                     Modifier
                 },
@@ -929,10 +934,7 @@ private fun DiaryPageContent(
             }
             Box(
                 modifier = at(TRASH_X * s - pad, pageHeight - TRASH_TOP_FROM_BOTTOM * s - pad)
-                    .clickable(enabled = interactive) {
-                        viewModel.deleteEntry(entry.id)
-                        onClose()
-                    }
+                    .clickable(enabled = interactive) { confirmDelete = true }
                     .padding(dp(pad)),
             ) {
                 Image(
@@ -943,6 +945,34 @@ private fun DiaryPageContent(
                 )
             }
         }
+    }
+
+    if (confirmDelete) {
+        PaperAlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Eintrag löschen?") },
+            text = {
+                Text(
+                    "Titel und Text werden endgültig gelöscht." +
+                        if (entryPhotos.isEmpty()) {
+                            ""
+                        } else {
+                            " Die Fotos bleiben in der Reise und stehen danach einzeln " +
+                                "in der Zeitleiste."
+                        },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    viewModel.deleteEntry(entry.id)
+                    onClose()
+                }) { Text("Löschen") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("Abbrechen") }
+            },
+        )
     }
 
     if (placePickerOpen) {

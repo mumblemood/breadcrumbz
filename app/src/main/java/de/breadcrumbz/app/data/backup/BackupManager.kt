@@ -20,6 +20,7 @@ import de.breadcrumbz.app.data.model.StopEntity
 import de.breadcrumbz.app.data.model.TripEntity
 import de.breadcrumbz.app.data.photo.InternalPhotoStore
 import de.breadcrumbz.app.domain.util.segmentKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -51,7 +52,18 @@ class BackupManager(
     private val photoStore: InternalPhotoStore,
     private val appVersion: String,
 ) {
-    suspend fun exportTo(uri: Uri): String = withContext(Dispatchers.IO) {
+    suspend fun exportTo(uri: Uri): String = try {
+        writeBackup(uri)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        // Z. B. Speicher voll oder Cloud-Ordner nicht erreichbar.
+        "Backup fehlgeschlagen: Die Datei ist unvollständig, bitte lösche sie. " +
+            "Prüfe den freien Speicher und versuche es noch einmal. " +
+            "Deine Reisen sind unverändert."
+    }
+
+    private suspend fun writeBackup(uri: Uri): String = withContext(Dispatchers.IO) {
         // Empfangene Reisen gehören dem Absender: Sie kommen nie ins eigene
         // Backup, damit ihre Fotos die App auf diesem Weg nicht verlassen.
         val allTrips = tripDao.observeAll().first()
@@ -114,7 +126,13 @@ class BackupManager(
         }
         "Backup gespeichert: ${trips.size} Reisen, ${stops.size} Pins, " +
             "${entries.size} Einträge, $writtenImages Bilder, " +
-            "${waypoints.size} Routenpunkte, ${segmentModes.size} Abschnittsmodi."
+            "${waypoints.size} Routenpunkte, ${segmentModes.size} Abschnittsmodi." +
+            if (writtenImages < photos.size) {
+                " Achtung: ${photos.size - writtenImages} Bilddateien fehlen auf dem Handy " +
+                    "und sind nicht im Backup."
+            } else {
+                ""
+            }
     }
 
     /**
@@ -134,6 +152,11 @@ class BackupManager(
         val staging = File(context.cacheDir, "import-${System.currentTimeMillis()}")
         try {
             importStaged(uri, staging)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            "Import fehlgeschlagen. Deine vorhandenen Reisen sind unverändert. " +
+                "Prüfe den freien Speicher und versuche es noch einmal."
         } finally {
             staging.deleteRecursively()
         }

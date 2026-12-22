@@ -486,7 +486,7 @@ private fun SharpPhoto(
     (sharp ?: photoBitmap(photoId))?.let { bitmap ->
         Image(
             bitmap = bitmap,
-            contentDescription = null,
+            contentDescription = "Foto",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )

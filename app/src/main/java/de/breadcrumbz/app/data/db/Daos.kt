@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import de.breadcrumbz.app.data.model.EntryEntity
 import de.breadcrumbz.app.data.model.PhotoEntity
@@ -158,6 +159,32 @@ interface EntryDao {
 
     @Query("DELETE FROM entries WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("UPDATE photos SET entryId = NULL WHERE entryId = :id")
+    suspend fun releasePhotos(id: String)
+
+    @Query("UPDATE stops SET entryId = NULL WHERE entryId = :id")
+    suspend fun releaseStops(id: String)
+
+    /** Fotos und Pins gehören danach zu keinem Eintrag mehr und bleiben sichtbar. */
+    @Transaction
+    suspend fun deleteAndRelease(id: String) {
+        releasePhotos(id)
+        releaseStops(id)
+        deleteById(id)
+    }
+
+    @Query(
+        "UPDATE photos SET entryId = NULL WHERE tripId = :tripId AND entryId IS NOT NULL " +
+            "AND entryId NOT IN (SELECT id FROM entries)",
+    )
+    suspend fun releaseLostPhotos(tripId: String)
+
+    @Query(
+        "UPDATE stops SET entryId = NULL WHERE tripId = :tripId AND entryId IS NOT NULL " +
+            "AND entryId NOT IN (SELECT id FROM entries)",
+    )
+    suspend fun releaseLostStops(tripId: String)
 
     @Query("SELECT COALESCE(MAX(sortIndex), -1) + 1 FROM entries WHERE tripId = :tripId")
     suspend fun nextSortIndex(tripId: String): Int

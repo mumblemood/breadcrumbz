@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.compose.material3.LinearProgressIndicator
 import de.breadcrumbz.app.data.photo.BulkPhotoSource
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -87,14 +88,22 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
@@ -333,6 +342,15 @@ private fun RouteScrollbar(
             .height(44.dp)
             .padding(horizontal = 6.dp, vertical = 4.dp)
             .onGloballyPositioned { width = it.size.width.toFloat() }
+            // Für die Vorlesefunktion ein normaler Schieberegler.
+            .semantics {
+                contentDescription = "Position in der Reise"
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f)
+                setProgress { target ->
+                    onFraction(target.coerceIn(0f, 1f))
+                    true
+                }
+            }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures { change, _ ->
                     onFraction(fractionAt(change.position.x))
@@ -411,11 +429,36 @@ private fun RouteScrollbar(
     }
 }
 
+/** So viele Vorschaubilder kommen beim Laden auf einmal dazu. */
+private const val THUMBNAIL_BATCH = 24
+
+/**
+ * Vorschaubilder aller Fotos, je Foto-ID. Sie laden im Hintergrund: Bei einer
+ * Reise mit hunderten Fotos stand die App sonst beim Öffnen still.
+ */
 @Composable
-private fun rememberThumbnail(viewModel: TripMapViewModel, fileName: String): ImageBitmap? =
-    remember(fileName) {
-        PhotoImporter.decode(viewModel.photoPath(fileName), sampleSize = 8)?.asImageBitmap()
+private fun rememberThumbnails(
+    viewModel: TripMapViewModel,
+    photos: List<Photo>,
+): Map<String, ImageBitmap> {
+    var loaded by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
+    val files = remember(photos) { photos.associate { it.id to it.fileName } }
+    LaunchedEffect(files) {
+        // Gelöschte Fotos freigeben.
+        if (loaded.keys.any { it !in files }) loaded = loaded.filterKeys { it in files }
+        files.filterKeys { it !in loaded }.entries.chunked(THUMBNAIL_BATCH).forEach { batch ->
+            val fresh = withContext(Dispatchers.IO) {
+                batch.mapNotNull { (id, fileName) ->
+                    ensureActive()
+                    PhotoImporter.decode(viewModel.photoPath(fileName), sampleSize = 8)
+                        ?.let { id to it.asImageBitmap() }
+                }
+            }
+            loaded = loaded + fresh
+        }
     }
+    return loaded
+}
 
 @Composable
 private fun rememberFullImage(viewModel: TripMapViewModel, fileName: String): ImageBitmap? {
@@ -474,6 +517,7 @@ fun TripMapScreen(
     val placing = pendingPhotoId != null || pendingEntryId != null || pendingPin != null
 
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
 
     /** zl über die Lasche eingeklappt: Karte groß, Schieberegler bleibt. */
@@ -518,9 +562,10 @@ fun TripMapScreen(
     var coverPickerOpen by remember { mutableStateOf(false) }
     var segmentDialog by remember { mutableStateOf<SegmentDialog?>(null) }
     var defaultModePickerOpen by remember { mutableStateOf(false) }
-    var photoTargetEntryId by remember { mutableStateOf<String?>(null) }
+    // Überlebt auch, wenn Android die App während der Fotoauswahl beendet.
+    var photoTargetEntryId by rememberSaveable { mutableStateOf<String?>(null) }
     // „+“ → „Bild einfügen“: Auswahl landet als lose Fotos in der zl.
-    var pickLoosePhotos by remember { mutableStateOf(false) }
+    var pickLoosePhotos by rememberSaveable { mutableStateOf(false) }
     var addMenuOpen by remember { mutableStateOf(false) }
     // Loses Foto lang gedrückt (ohne Ziehen): kleines Menü dazu.
     var photoMenuId by remember { mutableStateOf<String?>(null) }
@@ -541,7 +586,7 @@ fun TripMapScreen(
     var appliedOverlayMode by remember { mutableStateOf<OverlayMode?>(null) }
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    val thumbnails = photos.map { it.id to rememberThumbnail(viewModel, it.fileName) }.toMap()
+    val thumbnails = rememberThumbnails(viewModel, photos)
     // Stabile Lambda: sonst wird die Zeitleiste bei jeder Recomposition neu vermessen.
     val bitmapForPhoto = remember(thumbnails) { { id: String -> thumbnails[id] } }
     val photosByEntry = remember(photos) {
@@ -708,7 +753,10 @@ fun TripMapScreen(
                     }
                 }
                 val message = try {
-                    looseImportMessage(viewModel.addLoosePhotos(imported))
+                    looseImportMessage(
+                        viewModel.addLoosePhotos(imported) +
+                            LooseImportResult(failed = uris.size - imported.size),
+                    )
                 } catch (_: Throwable) {
                     "Fotos konnten nicht gespeichert werden."
                 }
@@ -796,6 +844,7 @@ fun TripMapScreen(
                         }
                     }
                     if (staged.isNotEmpty()) total += viewModel.addLoosePhotos(staged)
+                    total += LooseImportResult(failed = chunk.size - staged.size)
                     done += chunk.size
                     bulkProgress = done to uris.size
                 }
@@ -1421,11 +1470,22 @@ fun TripMapScreen(
     }
 
     // Leere Reise: aktuelle Position in die Mitte, nicht die ganze Welt.
-    LaunchedEffect(stops.isEmpty(), photos.isEmpty()) {
-        if (stops.isEmpty() && photos.isEmpty() && !didRequestEmptyLocation) {
-            didRequestEmptyLocation = true
+    // Erst wenn alles geladen ist – vorher sieht jede Reise leer aus, und die
+    // Karte spränge auch bei gefüllten Reisen zum eigenen Standort.
+    LaunchedEffect(routeReady) {
+        if (!routeReady || didRequestEmptyLocation) return@LaunchedEffect
+        didRequestEmptyLocation = true
+        if (viewModel.stops.value.isEmpty() && viewModel.photos.value.isEmpty()) {
             zoomOutToCurrent = true
             showMyLocation()
+        } else if (
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            // Schon erlaubt: eigenen Punkt zeigen, die Karte bleibt stehen.
+            locationOverlay.enableMyLocation()
         }
     }
 
@@ -2225,6 +2285,29 @@ fun TripMapScreen(
                     }
                 }
 
+                // Die OpenStreetMap-Lizenz verlangt den Namen auf der Karte.
+                Text(
+                    text = if (trip?.overlayMode == OverlayMode.POSTER) {
+                        "© OpenStreetMap, HOT"
+                    } else {
+                        "© OpenStreetMap"
+                    },
+                    color = Ink,
+                    fontSize = 9.sp,
+                    lineHeight = 11.sp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        // Im Ort-Modus liegt oben das Suchfeld.
+                        .padding(start = 4.dp, top = if (placing) 72.dp else 4.dp)
+                        .background(PaperCard.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                        .clickable(onClickLabel = "Lizenz der Karte öffnen") {
+                            runCatching {
+                                uriHandler.openUri("https://www.openstreetmap.org/copyright")
+                            }
+                        }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+
                 if (placing) {
                     // Ort-Modus: Nadel fest in der Kartenmitte, die Karte wird
                     // darunter verschoben. Langes Drücken geht weiterhin auch.
@@ -2318,6 +2401,19 @@ fun TripMapScreen(
                         Modifier.fillMaxSize()
                     },
                 ) {
+                if (routeReady && timeline.isEmpty()) {
+                    Text(
+                        text = if (readOnly) {
+                            "Diese Reise hat noch keine Einträge."
+                        } else {
+                            "Hier entsteht deine Zeitleiste.\nTippe auf das rote „+“ für " +
+                                "Fotos, einen Eintrag oder einen Pin."
+                        },
+                        color = Sepia,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                    )
+                }
                 AdventureTimeline(
                     items = timeline,
                     stops = routeStations,
@@ -2710,8 +2806,8 @@ fun TripMapScreen(
             text = {
                 Column {
                     Text(
-                        "Ein Foto antippen. Es erscheint danach leicht sichtbar im " +
-                            "Hintergrund der Reisekarte auf der Startseite.",
+                        "Ein Foto antippen. Es liegt danach als Polaroid auf der " +
+                            "Karte dieser Reise in der Reiseliste.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Spacer(Modifier.height(10.dp))
@@ -3128,12 +3224,25 @@ private fun looseImportMessage(result: LooseImportResult): String {
         1 -> "1 Foto war schon in der Reise und wurde übersprungen."
         else -> "${result.duplicates} Fotos waren schon in der Reise und wurden übersprungen."
     }
-    if (result.added == 0) return skipped?.let { "Keine neuen Fotos. $it" } ?: "Kein lesbares Bild gefunden."
+    val unreadable = when (result.failed) {
+        0 -> null
+        1 -> "1 Bild war nicht lesbar und fehlt."
+        else -> "${result.failed} Bilder waren nicht lesbar und fehlen."
+    }
+    if (result.added == 0) {
+        val reasons = listOfNotNull(skipped, unreadable.takeIf { skipped != null })
+        return if (reasons.isEmpty()) {
+            "Kein lesbares Bild gefunden."
+        } else {
+            "Keine neuen Fotos. " + reasons.joinToString(" ")
+        }
+    }
     val parts = mutableListOf(
         if (result.added == 1) "1 Foto in die Zeitleiste übernommen."
         else "${result.added} Fotos in die Zeitleiste übernommen.",
     )
     skipped?.let { parts += it }
+    unreadable?.let { parts += it }
     if (result.estimated > 0) {
         parts += if (result.estimated == 1) "1 Ort aus der Reise geschätzt."
         else "${result.estimated} Orte aus der Reise geschätzt."
