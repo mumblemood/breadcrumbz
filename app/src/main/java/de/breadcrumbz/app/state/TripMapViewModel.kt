@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.breadcrumbz.app.data.photo.ImportedPhoto
 import de.breadcrumbz.app.data.photo.InternalPhotoStore
+import de.breadcrumbz.app.data.photo.PhotoFingerprint
 import de.breadcrumbz.app.data.photo.PhotoImporter
 import de.breadcrumbz.app.data.place.PlaceNameResolver
 import de.breadcrumbz.app.data.settings.SettingsStore
@@ -57,6 +58,12 @@ import java.util.concurrent.ConcurrentHashMap
 
 private const val TEXT_SAVE_DELAY_MS = 400L
 
+/** Doppelte Fotos einer Reise: welche gelöscht werden können, in wie vielen Gruppen. */
+data class DuplicateCleanup(
+    val photoIds: List<String>,
+    val groups: Int,
+)
+
 /** Ergebnis eines Foto-Imports ohne Eintrag (Teilen oder „Bild einfügen“). */
 data class LooseImportResult(
     val added: Int = 0,
@@ -64,11 +71,14 @@ data class LooseImportResult(
     val estimated: Int = 0,
     /** Davon: noch ganz ohne Ort. */
     val withoutPlace: Int = 0,
+    /** Schon in der Reise vorhanden und deshalb übersprungen. */
+    val duplicates: Int = 0,
 ) {
     operator fun plus(other: LooseImportResult) = LooseImportResult(
         added = added + other.added,
         estimated = estimated + other.estimated,
         withoutPlace = withoutPlace + other.withoutPlace,
+        duplicates = duplicates + other.duplicates,
     )
 }
 
@@ -607,8 +617,16 @@ class TripMapViewModel(
         withContext(Dispatchers.IO) {
             if (images.isEmpty()) return@withContext LooseImportResult()
             val now = System.currentTimeMillis()
-            val startIndex = repository.observePhotos(tripId).first().size
+            val existingPhotos = repository.observePhotos(tripId).first()
+            val startIndex = existingPhotos.size
+            // Fingerabdrücke aller Fotos der Reise – plus die dieses Imports,
+            // damit auch doppelte Fotos innerhalb einer Auswahl auffallen.
+            val known = existingPhotos.mapNotNull { photo ->
+                fingerprintOf(photo)?.let { photo to it }
+            }.toMutableList()
             val addedIds = mutableListOf<String>()
+            var duplicates = 0
+            var completed = 0
             images.forEachIndexed { index, item ->
                 // Ein einzelnes schlechtes Foto darf den ganzen Import nicht umbringen.
                 val metadata = try {
@@ -616,6 +634,22 @@ class TripMapViewModel(
                 } catch (_: Throwable) {
                     null
                 }
+                val capturedAt = item.capturedAt ?: metadata?.capturedAt
+                val latitude = item.latitude ?: metadata?.latitude
+                val longitude = item.longitude ?: metadata?.longitude
+
+                // Schon in der Reise? Dann nicht noch einmal kopieren – höchstens
+                // fehlende Zeit oder einen echten Ort beim vorhandenen Foto ergänzen.
+                val fingerprint = PhotoFingerprint.of(item.file, capturedAt)
+                val twin = fingerprint?.let { fp ->
+                    known.firstOrNull { (_, other) -> fp.sameAs(other) }?.first
+                }
+                if (twin != null) {
+                    duplicates++
+                    if (completeTwin(twin, capturedAt, latitude, longitude)) completed++
+                    return@forEachIndexed
+                }
+
                 val fileName = try {
                     photoStore.saveFrom(item.file, item.mimeType)
                 } catch (_: Throwable) {
@@ -628,9 +662,9 @@ class TripMapViewModel(
                     entryId = null,
                     fileName = fileName,
                     mimeType = item.mimeType,
-                    capturedAt = item.capturedAt ?: metadata?.capturedAt,
-                    latitude = item.latitude ?: metadata?.latitude,
-                    longitude = item.longitude ?: metadata?.longitude,
+                    capturedAt = capturedAt,
+                    latitude = latitude,
+                    longitude = longitude,
                     caption = "",
                     sortIndex = startIndex + index,
                     createdAt = now + index,
@@ -638,13 +672,19 @@ class TripMapViewModel(
                 try {
                     repository.insertPhoto(photo)
                     addedIds.add(photo.id)
+                    if (fingerprint != null) {
+                        fingerprints[fileName] = fingerprint
+                        known.add(photo to fingerprint)
+                    }
                 } catch (_: Throwable) {
                     // Dieses Bild überspringen, den Rest trotzdem übernehmen.
                 }
             }
             // Vorläufige Kopien sind jetzt im Foto-Ordner – aufräumen.
             images.forEach { runCatching { it.file.delete() } }
-            if (addedIds.isEmpty()) return@withContext LooseImportResult()
+            if (addedIds.isEmpty() && completed == 0) {
+                return@withContext LooseImportResult(duplicates = duplicates)
+            }
             // Fotos mit Ort an Foto-Pins hängen (bestehende oder neue).
             runCatching { clusterUnassigned() }
             // Danach erst schätzen: so zählen auch die neuen Fotos mit GPS mit.
@@ -657,8 +697,132 @@ class TripMapViewModel(
                 added = addedIds.size,
                 estimated = estimated,
                 withoutPlace = withoutPlace,
+                duplicates = duplicates,
             )
         }
+
+    /**
+     * Sucht Fotos, die mehrfach in der Reise sind. Pro Gruppe bleibt das
+     * „beste“ Foto (im Eintrag, mit Titel, Titelbild, echtem Ort, größte
+     * Datei). Zum Löschen vorgeschlagen werden nur lose Fotos ohne Titel –
+     * Fotos in Einträgen oder mit Titel bleiben immer.
+     */
+    suspend fun findDuplicates(): DuplicateCleanup = withContext(Dispatchers.IO) {
+        val all = repository.observePhotos(tripId).first()
+        val coverId = repository.observeTrips().first().firstOrNull { it.id == tripId }?.coverPhotoId
+        val withPrints = all.mapNotNull { photo -> fingerprintOf(photo)?.let { photo to it } }
+        val group = IntArray(withPrints.size) { it }
+        fun root(i: Int): Int {
+            var r = i
+            while (group[r] != r) r = group[r]
+            return r
+        }
+        for (i in withPrints.indices) {
+            for (j in i + 1 until withPrints.size) {
+                if (withPrints[i].second.sameAs(withPrints[j].second)) {
+                    group[root(j)] = root(i)
+                }
+            }
+        }
+        fun score(photo: Photo): Long {
+            var points = 0L
+            if (photo.id == coverId) points += 16
+            if (photo.entryId != null) points += 8
+            if (photo.caption.isNotBlank()) points += 4
+            if (photo.latitude != null && !photo.locationEstimated) points += 2
+            if (photo.capturedAt != null) points += 1
+            // Bei Gleichstand gewinnt die größere (meist bessere) Datei.
+            return points * 1_000_000_000L +
+                photoStore.fileFor(photo.fileName).length().coerceAtMost(999_999_999L)
+        }
+        val removable = mutableListOf<String>()
+        var groups = 0
+        withPrints.indices.groupBy { root(it) }.values
+            .filter { it.size > 1 }
+            .forEach { members ->
+                val photos = members.map { withPrints[it].first }
+                val keeper = photos.maxByOrNull { score(it) } ?: return@forEach
+                val extra = photos.filter {
+                    it.id != keeper.id && it.entryId == null && it.caption.isBlank() &&
+                        it.id != coverId
+                }
+                if (extra.isNotEmpty()) {
+                    groups++
+                    removable += extra.map { it.id }
+                }
+            }
+        DuplicateCleanup(photoIds = removable, groups = groups)
+    }
+
+    /** Löscht die gefundenen Doppelten und danach leer gewordene Foto-Pins. */
+    suspend fun removeDuplicates(cleanup: DuplicateCleanup): Int = withContext(Dispatchers.IO) {
+        var removed = 0
+        val photosNow = repository.observePhotos(tripId).first()
+        cleanup.photoIds.forEach { id ->
+            val photo = photosNow.firstOrNull { it.id == id } ?: return@forEach
+            // Sicherheitsnetz: nur lose Fotos ohne Titel.
+            if (photo.entryId != null || photo.caption.isNotBlank()) return@forEach
+            runCatching { repository.deletePhoto(id) }.onSuccess {
+                fingerprints.remove(photo.fileName)
+                removed++
+            }
+        }
+        val remaining = repository.observePhotos(tripId).first()
+        val entries = repository.observeEntriesForTrip(tripId).first()
+        repository.observeStops(tripId).first()
+            .filter { stop ->
+                stop.source == StopSource.PHOTO && stop.entryId == null &&
+                    remaining.none { it.stopId == stop.id } &&
+                    entries.none { it.stopId == stop.id }
+            }
+            .forEach { runCatching { repository.deleteStop(it.id) } }
+        removed
+    }
+
+    /** Fingerabdrücke gespeicherter Fotos – einmal berechnet, dann gemerkt. */
+    private val fingerprints = ConcurrentHashMap<String, PhotoFingerprint>()
+
+    private fun fingerprintOf(photo: Photo): PhotoFingerprint? {
+        fingerprints[photo.fileName]?.let { return it.copy(capturedAt = photo.capturedAt) }
+        val file = photoStore.fileFor(photo.fileName)
+        if (!file.exists()) return null
+        val fingerprint = PhotoFingerprint.of(file, photo.capturedAt) ?: return null
+        fingerprints[photo.fileName] = fingerprint
+        return fingerprint
+    }
+
+    /**
+     * Ein doppelt importiertes Foto kann mehr wissen als das vorhandene (z. B.
+     * GPS aus dem Original statt einer Google-Fotos-Kopie ohne Ort). Dann
+     * übernimmt das vorhandene lose Foto diese Angaben. true = ergänzt.
+     */
+    private suspend fun completeTwin(
+        twin: Photo,
+        capturedAt: Long?,
+        latitude: Double?,
+        longitude: Double?,
+    ): Boolean {
+        val current = repository.observePhotos(tripId).first().firstOrNull { it.id == twin.id }
+            ?: return false
+        var updated = current
+        if (updated.capturedAt == null && capturedAt != null) {
+            updated = updated.copy(capturedAt = capturedAt)
+        }
+        val needsPlace = updated.latitude == null || updated.longitude == null ||
+            updated.locationEstimated
+        // Fotos in Einträgen folgen dem Ort ihres Eintrags – die bleiben, wie sie sind.
+        if (needsPlace && updated.entryId == null && latitude != null && longitude != null) {
+            updated = updated.copy(
+                latitude = latitude,
+                longitude = longitude,
+                locationEstimated = false,
+                stopId = null,
+            )
+        }
+        if (updated == current) return false
+        repository.updatePhoto(updated)
+        return true
+    }
 
     /**
      * Fotos ohne GPS, aber mit Zeit: Ort vom zeitlich nächsten bekannten

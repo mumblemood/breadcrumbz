@@ -79,6 +79,7 @@ object BulkPhotoSource {
                 arrayOf(
                     DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                     DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                 ),
                 null,
                 null,
@@ -92,6 +93,8 @@ object BulkPhotoSource {
             while (cursor.moveToNext()) {
                 val id = cursor.getString(0) ?: continue
                 val mime = cursor.getString(1).orEmpty()
+                // Versteckte Ordner wie „.thumbnails“ enthalten nur Vorschaubilder.
+                if (cursor.getString(2).orEmpty().startsWith(".")) continue
                 when {
                     mime == DocumentsContract.Document.MIME_TYPE_DIR -> folders.add(id)
                     mime.startsWith("image/") ->
