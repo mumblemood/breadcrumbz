@@ -387,7 +387,11 @@ fun AdventureTimeline(
         return measured.coerceIn(with(density) { minDp.dp.toPx() }, maxPx)
     }
 
-    /** Ein Bild nimmt fast die ganze Eintragshöhe ein – zugeschnitten auf 4:3. */
+    /**
+     * Breite eines Fotos bei gegebener Höhe – im echten Seitenverhältnis des
+     * Fotos. Früher wurde nur die Breite mit dem Kartenzoom gestreckt, die
+     * Höhe aber nicht: Das Bild wirkte dann zu breit oder zu schmal.
+     */
     fun photoWidthPx(photoId: String, heightPx: Float = photoHeightPx): Float {
         val bitmap = photoBitmap(photoId)
         // Gleiches Format wie auf der Karte und im Notizbuch (PolaroidFormat).
@@ -396,8 +400,8 @@ fun AdventureTimeline(
         } else {
             PolaroidFormat.DEFAULT_ASPECT
         }
-        return (heightPx * ratio * zoomFactor)
-            .coerceIn(with(density) { 56.dp.toPx() }, with(density) { 250.dp.toPx() })
+        return (heightPx * ratio)
+            .coerceIn(with(density) { 40.dp.toPx() }, with(density) { 420.dp.toPx() })
     }
     // Beim Ziehen wird der Eintrag hervorgehoben, auf den man zusteuert.
     var dragTargetEntryId by remember { mutableStateOf<String?>(null) }

@@ -2690,6 +2690,40 @@ fun TripMapScreen(
                 onAddEntry = { stopId -> openNewEntry(stopId) },
                 onAdoptPhotoLocation = { id -> viewModel.adoptPhotoLocation(id) },
                 readOnly = readOnly,
+                coverPhotoId = trip?.coverPhotoId,
+                onPhotoAction = { id, action ->
+                    when (action) {
+                        PhotoAction.NEW_ENTRY -> scope.launch {
+                            val entry = viewModel.createEntryFromPhoto(id)
+                            diaryUnderKey = null
+                            fullscreenKey = entry?.let { "entry-${it.id}" }
+                        }
+                        PhotoAction.PLACE -> {
+                            // Detail schließen, dann lange auf die Karte drücken.
+                            diaryUnderKey = null
+                            fullscreenKey = null
+                            viewModel.beginPlacement(id)
+                        }
+                        PhotoAction.COVER -> {
+                            viewModel.setCoverPhoto(id)
+                            Toast.makeText(context, "Als Titelbild gesetzt.", Toast.LENGTH_SHORT).show()
+                        }
+                        PhotoAction.DETACH -> {
+                            viewModel.assignElementToEntry("photo-$id", null)
+                            Toast.makeText(
+                                context,
+                                "Foto aus dem Eintrag gelöst – es liegt jetzt lose in der Zeitleiste.",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                        PhotoAction.DELETE -> {
+                            val under = diaryUnderKey
+                            fullscreenKey = under
+                            diaryUnderKey = null
+                            viewModel.deletePhoto(id)
+                        }
+                    }
+                },
             )
         }
     }
