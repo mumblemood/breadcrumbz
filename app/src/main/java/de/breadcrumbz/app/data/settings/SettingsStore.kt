@@ -54,6 +54,13 @@ class SettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_UPDATE_INSTALL_PENDING, value).commit()
         }
 
+    /** Einmalige Datenumstellungen (je Reise), damit sie nie doppelt laufen. */
+    fun isDone(key: String): Boolean = prefs.getBoolean("done_$key", false)
+
+    fun markDone(key: String) {
+        prefs.edit().putBoolean("done_$key", true).apply()
+    }
+
     private companion object {
         const val KEY_ONLINE_ROUTING = "online_routing"
         const val KEY_SENDER_NAME = "sender_name"

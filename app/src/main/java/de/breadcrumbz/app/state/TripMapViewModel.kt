@@ -1089,9 +1089,12 @@ class TripMapViewModel(
                         photo.copy(
                             entryId = entryId,
                             stopId = targetStop?.id ?: photo.stopId,
-                            latitude = targetStop?.latitude ?: photo.latitude,
-                            longitude = targetStop?.longitude ?: photo.longitude,
-                            locationEstimated = photo.locationEstimated && targetStop == null,
+                            // Eigener Ort bleibt: Fotos liegen auf der Karte
+                            // unabhängig vom Eintrag dort, wo sie entstanden.
+                            latitude = ownOr(photo, targetStop?.latitude) { it.latitude },
+                            longitude = ownOr(photo, targetStop?.longitude) { it.longitude },
+                            locationEstimated = photo.locationEstimated &&
+                                (targetStop == null || hasOwnPlace(photo)),
                         ),
                     )
                 }
@@ -1187,14 +1190,7 @@ class TripMapViewModel(
             repository.observePhotos(tripId).first()
                 .filter { it.entryId == entry.id }
                 .forEach { child ->
-                    repository.updatePhoto(
-                        child.copy(
-                            stopId = stop.id,
-                            latitude = latitude,
-                            longitude = longitude,
-                            locationEstimated = false,
-                        ),
-                    )
+                    repository.updatePhoto(keepOwnPlace(child, stop.id, latitude, longitude))
                 }
         }
     }
@@ -1383,6 +1379,8 @@ class TripMapViewModel(
             val stop = stopsNow.firstOrNull { it.id == stopId } ?: return
             repository.updateStop(stop.copy(latitude = latitude, longitude = longitude))
             if (!moveLinkedContent) return
+            val oldLatitude = stop.latitude
+            val oldLongitude = stop.longitude
 
             val entriesNow = repository.observeEntriesForTrip(tripId).first()
             val entryIds = entriesNow
@@ -1394,16 +1392,26 @@ class TripMapViewModel(
                     ?.takeIf { it.stopId != stopId }
                     ?.let { repository.updateEntry(it.copy(stopId = stopId)) }
             }
+            // Fotos mit eigenem Ort bleiben, wo sie aufgenommen wurden. Nur
+            // Fotos, die auf dem Pin saßen oder keinen eigenen Ort haben, ziehen mit.
             repository.observePhotos(tripId).first()
                 .filter { it.stopId == stopId || it.entryId in entryIds }
                 .forEach { photo ->
+                    val follows = !hasOwnPlace(photo) ||
+                        haversineMeters(
+                            photo.latitude!!, photo.longitude!!, oldLatitude, oldLongitude,
+                        ) < SAME_PLACE_METERS
                     repository.updatePhoto(
-                        photo.copy(
-                            stopId = stopId,
-                            latitude = latitude,
-                            longitude = longitude,
-                            locationEstimated = false,
-                        ),
+                        if (follows) {
+                            photo.copy(
+                                stopId = stopId,
+                                latitude = latitude,
+                                longitude = longitude,
+                                locationEstimated = false,
+                            )
+                        } else {
+                            photo.copy(stopId = stopId)
+                        },
                     )
                 }
         }
@@ -1422,7 +1430,16 @@ class TripMapViewModel(
      */
     fun placePhotoAt(photoId: String, latitude: Double, longitude: Double) {
         viewModelScope.launch(Dispatchers.IO) {
-            placePhotoNow(photoId, latitude, longitude)
+            val photo = repository.observePhotos(tripId).first().firstOrNull { it.id == photoId }
+            if (photo?.entryId != null) {
+                // Foto im Eintrag: nur sein eigener Platz auf der Karte ändert
+                // sich, Eintrag und Pin bleiben, wo sie sind.
+                repository.updatePhoto(
+                    photo.copy(latitude = latitude, longitude = longitude, locationEstimated = false),
+                )
+            } else {
+                placePhotoNow(photoId, latitude, longitude)
+            }
             _pendingPhotoId.value = null
         }
     }
@@ -1453,6 +1470,64 @@ class TripMapViewModel(
             }
         }
         clusterUnassigned()
+    }
+
+    /** Hat das Foto einen eigenen (nicht geschätzten) Ort? */
+    private fun hasOwnPlace(photo: Photo): Boolean =
+        photo.latitude != null && photo.longitude != null && !photo.locationEstimated
+
+    private inline fun ownOr(photo: Photo, fallback: Double?, value: (Photo) -> Double?): Double? =
+        if (hasOwnPlace(photo)) value(photo) else fallback ?: value(photo)
+
+    /**
+     * Foto gehört zu einem Pin/Eintrag. Seinen eigenen Ort behält es – auf der
+     * Karte liegt es unabhängig vom Eintrag dort, wo es aufgenommen wurde, und
+     * stapelt sich nur, wenn es sich beim aktuellen Zoom mit anderen überdeckt.
+     * Nur ein Foto ohne eigenen Ort bekommt den Ort des Pins.
+     */
+    private fun keepOwnPlace(photo: Photo, stopId: String, latitude: Double, longitude: Double): Photo =
+        if (hasOwnPlace(photo)) {
+            photo.copy(stopId = stopId)
+        } else {
+            photo.copy(stopId = stopId, latitude = latitude, longitude = longitude, locationEstimated = false)
+        }
+
+    /**
+     * Einmal je Reise: Fotos in Einträgen, die früher auf den Pin des Eintrags
+     * gesetzt wurden, kehren an ihren Aufnahmeort zurück (aus dem Import bzw.
+     * dem EXIF der Datei). Fotos ohne Aufnahmeort bleiben auf dem Pin.
+     * Nichts wird gelöscht; der Eintrag und seine Zuordnung bleiben.
+     */
+    private suspend fun releaseEntryPhotosOnce() {
+        val key = "entry_photos_own_place_$tripId"
+        if (settingsStore.isDone(key)) return
+        val stopsById = repository.observeStops(tripId).first().associateBy { it.id }
+        val entries = repository.observeEntriesForTrip(tripId).first().associateBy { it.id }
+        repository.observePhotos(tripId).first()
+            .filter { it.entryId != null && it.latitude != null && it.longitude != null }
+            .forEach { photo ->
+                val stop = (photo.stopId ?: entries[photo.entryId]?.stopId)
+                    ?.let { stopsById[it] } ?: return@forEach
+                val onPin = haversineMeters(
+                    photo.latitude!!, photo.longitude!!, stop.latitude, stop.longitude,
+                ) < SAME_PLACE_METERS
+                if (!onPin) return@forEach
+                val original = runCatching { originalOf(photo) }.getOrNull() ?: return@forEach
+                if (!original.hasPlace) return@forEach
+                val away = haversineMeters(
+                    original.latitude!!, original.longitude!!, stop.latitude, stop.longitude,
+                ) >= SAME_PLACE_METERS
+                if (away) {
+                    repository.updatePhoto(
+                        photo.copy(
+                            latitude = original.latitude,
+                            longitude = original.longitude,
+                            locationEstimated = false,
+                        ),
+                    )
+                }
+            }
+        settingsStore.markDone(key)
     }
 
     /** Zeit und Ort, wie sie beim Import aus der Aufnahme kamen. */
@@ -1590,16 +1665,7 @@ class TripMapViewModel(
             repository.updateStop(stop.copy(entryId = entryId))
             repository.observePhotos(tripId).first()
                 .filter { it.entryId == entryId }
-                .forEach { photo ->
-                    repository.updatePhoto(
-                        photo.copy(
-                            stopId = stop.id,
-                            latitude = latitude,
-                            longitude = longitude,
-                            locationEstimated = false,
-                        ),
-                    )
-                }
+                .forEach { photo -> repository.updatePhoto(keepOwnPlace(photo, stop.id, latitude, longitude)) }
             _pendingEntryId.value = null
         }
     }
@@ -1617,14 +1683,7 @@ class TripMapViewModel(
             repository.observePhotos(tripId).first()
                 .filter { it.entryId == entryId }
                 .forEach { photo ->
-                    repository.updatePhoto(
-                        photo.copy(
-                            stopId = stop.id,
-                            latitude = stop.latitude,
-                            longitude = stop.longitude,
-                            locationEstimated = false,
-                        ),
-                    )
+                    repository.updatePhoto(keepOwnPlace(photo, stop.id, stop.latitude, stop.longitude))
                 }
         }
     }
@@ -1723,4 +1782,13 @@ class TripMapViewModel(
         viewModelScope.launch(Dispatchers.IO) { repository.deleteWaypoint(id) }
     }
 
+    // Ganz am Ende: alle Felder sind gesetzt, bevor die Umstellung startet.
+    init {
+        viewModelScope.launch(Dispatchers.IO) { runCatching { releaseEntryPhotosOnce() } }
+    }
+
+    private companion object {
+        /** Bis zu diesem Abstand gilt ein Foto als „auf dem Pin“. */
+        const val SAME_PLACE_METERS = 5.0
+    }
 }
