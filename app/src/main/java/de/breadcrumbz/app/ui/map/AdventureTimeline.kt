@@ -54,9 +54,10 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -79,8 +80,7 @@ import de.breadcrumbz.app.ui.theme.BodyFont
 import de.breadcrumbz.app.ui.theme.HandFont
 import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.util.segmentKey
-import de.breadcrumbz.app.ui.theme.iconRes
-import androidx.compose.foundation.shape.CircleShape
+import de.breadcrumbz.app.domain.util.stopPositions
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.TimelineItem
 import de.breadcrumbz.app.domain.model.TimelineKind
@@ -140,6 +140,15 @@ private data class TimelinePoint(
     val cardContentPx: Float = 0f,
     /** Höhe auf der Welle: -1 = oben, 1 = unten. */
     val wave: Float = 0f,
+)
+
+/** Fertig berechnetes Stück der Linie in einer Linienart. */
+private class TimelineRun(
+    val xs: FloatArray,
+    val ys: FloatArray,
+    val style: TrackStyle,
+    /** An-/Abreise: blasser. */
+    val subtle: Boolean,
 )
 
 /** Klickbereich für einen Reiseabschnitt auf der gezeichneten Zeitleiste. */
@@ -324,8 +333,12 @@ fun AdventureTimeline(
     onCenterBetween: (String, String, Float) -> Unit = { _, _, _ -> },
     /** Die zl ist auf einem Element eingerastet. */
     onSettleKey: (String) -> Unit = {},
-    /** Von Hand gewählte Verkehrsmittel je Abschnitt (Start>Ziel) – als Symbol auf der Linie. */
+    /** Symbole auf der Linie je Abschnitt (Start>Ziel) – dieselben wie auf der Karte. */
     segmentModes: Map<String, TransportMode> = emptyMap(),
+    /** Linienart je Abschnitt (Start>Ziel) – dieselbe wie auf der Karte. */
+    segmentStyles: Map<String, TrackStyle> = emptyMap(),
+    /** Linienart, solange es noch keinen Abschnitt gibt. */
+    defaultStyle: TrackStyle = TrackStyle.DASHED,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -657,32 +670,114 @@ fun AdventureTimeline(
     val anreiseEndX = 0f
     val abreiseEndX = contentWidthPx
 
-    // Die Abschnitte der Karte auf die gezeichnete Zeitleiste abbilden. Ein
-    // markierter Endpin hat keinen eigenen Punkt mehr; dann grenzt der nächste
-    // sichtbare Punkt den Abschnitt ab.
-    val segmentHits = remember(stops, points, startPx, contentWidthPx, anreiseEndX, abreiseEndX) {
-        fun xFor(stop: Stop): Float? = points.firstOrNull { point ->
-            point.item?.stopId == stop.id ||
-                (stop.entryId != null && point.entryId == stop.entryId) ||
-                (point.item?.entryId != null && point.item?.entryId == stop.entryId)
-        }?.x
-        val xs = stops.map(::xFor)
-        // Gleiche Enden wie die gezeichnete An-/Abreise-Linie.
-        val leftFallback = anreiseEndX
-        val rightFallback = abreiseEndX
-        val minWidth = with(density) { 8.dp.toPx() }
-        stops.zipWithNext().mapIndexed { index, (from, to) ->
-            val fromX = xs[index] ?: xs.getOrNull(index - 1) ?: leftFallback
-            val toX = xs[index + 1] ?: xs.getOrNull(index + 2) ?: rightFallback
-            val left = minOf(fromX, toX)
-            val right = maxOf(fromX, toX)
-            if (right - left >= minWidth) {
-                TimelineSegmentHit(from.id, to.id, left, right)
-            } else {
-                null
-            }
-        }.filterNotNull()
+    // Die Abschnitte der Karte auf die gezeichnete Zeitleiste abbilden. Pins
+    // ohne eigenen Punkt (An-/Abreise, ausgeblendet) bekommen eine Lage
+    // dazwischen, damit auch ihr Abschnitt Linie, Symbol und Klickfläche hat.
+    val lineStartX = if (hasAnreiseLine) anreiseEndX else points.firstOrNull()?.x ?: startPx
+    val lineEndX = if (hasAbreiseLine) abreiseEndX else points.lastOrNull()?.x ?: startPx
+    val stopXs = remember(stops, points, lineStartX, lineEndX) {
+        stopPositions(
+            known = stops.map { stop ->
+                points.firstOrNull { point ->
+                    point.item?.stopId == stop.id ||
+                        (stop.entryId != null && point.entryId == stop.entryId) ||
+                        (point.item?.entryId != null && point.item?.entryId == stop.entryId)
+                }?.x
+            },
+            start = lineStartX,
+            end = lineEndX,
+        )
     }
+    val segmentHits = remember(stops, stopXs) {
+        val minWidth = with(density) { 8.dp.toPx() }
+        stops.zipWithNext().mapIndexedNotNull { index, (from, to) ->
+            TimelineSegmentHit(from.id, to.id, stopXs[index], stopXs[index + 1])
+                .takeIf { it.right - it.left >= minWidth }
+        }
+    }
+
+    // Die ganze Linie als feine Punktfolge: weiche S-Kurven von Punkt zu Punkt,
+    // außen die An- und Abreise bis zum Rand.
+    val linePoints = remember(points, lineStartX, lineEndX, baseY, waveAmpPx) {
+        val nodes = buildList {
+            if (points.isNotEmpty() && lineStartX < points.first().x) add(Offset(lineStartX, baseY))
+            points.forEachIndexed { index, point -> add(Offset(point.x, pointY(index))) }
+            if (points.isNotEmpty() && lineEndX > points.last().x) add(Offset(lineEndX, baseY))
+        }
+        buildList {
+            nodes.firstOrNull()?.let(::add)
+            nodes.zipWithNext().forEach { (from, to) ->
+                val steps = 32
+                for (step in 1..steps) {
+                    val t = step / steps.toFloat()
+                    val u = 1f - t
+                    val mid = (from.x + to.x) / 2f
+                    // Waagerecht aus dem einen Punkt heraus und in den nächsten hinein.
+                    add(
+                        Offset(
+                            u * u * u * from.x + 3f * u * t * mid + t * t * t * to.x,
+                            from.y * (u * u * u + 3f * u * u * t) +
+                                to.y * (3f * u * t * t + t * t * t),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+    /** Höhe der gezeichneten Linie an der Stelle [x], auch auf An- und Abreise. */
+    fun lineYAt(x: Float): Float {
+        if (linePoints.isEmpty()) return baseY
+        val found = linePoints.binarySearchBy(x) { it.x }
+        if (found >= 0) return linePoints[found].y
+        val next = -found - 1
+        if (next == 0) return linePoints.first().y
+        if (next > linePoints.lastIndex) return linePoints.last().y
+        val a = linePoints[next - 1]
+        val b = linePoints[next]
+        return a.y + (b.y - a.y) * ((x - a.x) / (b.x - a.x).coerceAtLeast(0.001f))
+    }
+
+    // Jeder Abschnitt in seiner Linienart. Gleiche Nachbarn werden zu einem
+    // Stück, damit am Pin keine Naht entsteht. Vor dem ersten und nach dem
+    // letzten Pin läuft die Linienart des Nachbarn weiter.
+    val runs = remember(linePoints, stops, stopXs, segmentStyles, defaultStyle) {
+        data class Span(val right: Float, val style: TrackStyle, val subtle: Boolean)
+        val spans = mutableListOf<Span>()
+        fun addSpan(right: Float, style: TrackStyle, subtle: Boolean) {
+            val last = spans.lastOrNull()
+            if (right <= (last?.right ?: lineStartX)) return
+            if (last != null && last.style == style && last.subtle == subtle) {
+                spans[spans.lastIndex] = last.copy(right = right)
+            } else {
+                spans.add(Span(right, style, subtle))
+            }
+        }
+        val styles = stops.zipWithNext().map { (from, to) ->
+            segmentStyles[segmentKey(from.id, to.id)] ?: defaultStyle
+        }
+        stopXs.firstOrNull()?.let { addSpan(it, styles.firstOrNull() ?: defaultStyle, false) }
+        styles.forEachIndexed { index, style ->
+            val subtle = (index == 0 && hasAnreiseLine) ||
+                (index == styles.lastIndex && hasAbreiseLine)
+            addSpan(stopXs[index + 1], style, subtle)
+        }
+        addSpan(lineEndX, styles.lastOrNull() ?: defaultStyle, false)
+
+        var left = lineStartX
+        spans.map { span ->
+            val inside = linePoints.filter { it.x > left && it.x < span.right }
+            val all = listOf(Offset(left, lineYAt(left))) + inside +
+                Offset(span.right, lineYAt(span.right))
+            left = span.right
+            TimelineRun(
+                xs = FloatArray(all.size) { all[it].x },
+                ys = FloatArray(all.size) { all[it].y },
+                style = span.style,
+                subtle = span.subtle,
+            )
+        }
+    }
+    val legPainter = remember { LegPainter() }
     val viewportPx = if (timelineBounds.width > 0f) {
         timelineBounds.width
     } else {
@@ -1033,83 +1128,15 @@ fun AdventureTimeline(
                     if (points.isEmpty()) return@Canvas
 
                     val yAt = { index: Int -> pointY(index) }
-                    // Identische Werte wie auf der Karte (RouteStyling).
-                    val path = Path()
-                    path.moveTo(points.first().x, yAt(0))
-                    for (index in 1 until points.size) {
-                        // Weiche S-Kurve: waagerecht aus dem einen Punkt
-                        // heraus, waagerecht in den nächsten hinein.
-                        val middle = (points[index - 1].x + points[index].x) / 2
-                        path.cubicTo(
-                            middle, yAt(index - 1),
-                            middle, yAt(index),
-                            points[index].x, yAt(index),
-                        )
-                    }
-                    // An- und Abreise: eigene, dezente Stücke links und rechts.
-                    val outerPaths = buildList {
-                        if (hasAnreiseLine) {
-                            val middle = (anreiseEndX + points.first().x) / 2
-                            add(
-                                Path().apply {
-                                    moveTo(anreiseEndX, baseY)
-                                    cubicTo(middle, baseY, middle, yAt(0), points.first().x, yAt(0))
-                                },
-                            )
-                        }
-                        if (hasAbreiseLine) {
-                            val lastIndex = points.lastIndex
-                            val middle = (points.last().x + abreiseEndX) / 2
-                            add(
-                                Path().apply {
-                                    moveTo(points.last().x, yAt(lastIndex))
-                                    cubicTo(
-                                        middle, yAt(lastIndex),
-                                        middle, baseY,
-                                        abreiseEndX, baseY,
-                                    )
-                                },
+                    // Derselbe Stift wie auf der Karte und in der Liste.
+                    drawIntoCanvas { canvas ->
+                        runs.forEach { run ->
+                            legPainter.draw(
+                                canvas.nativeCanvas, run.xs, run.ys,
+                                run.style, run.subtle, this.density,
                             )
                         }
                     }
-                    val subtleDash = PathEffect.dashPathEffect(
-                        floatArrayOf(
-                            with(density) { (RouteStyling.DASH_DP / 2f).dp.toPx() },
-                            with(density) { (RouteStyling.GAP_DP / 2f).dp.toPx() },
-                        ),
-                        0f,
-                    )
-                    outerPaths.forEach { outer ->
-                        drawPath(
-                            outer, Color(RouteStyling.SUBTLE_UNDER_COLOR),
-                            style = Stroke(width = RouteStyling.SUBTLE_UNDER_WIDTH),
-                        )
-                        drawPath(
-                            outer, Color(RouteStyling.SUBTLE_LINE_COLOR),
-                            style = Stroke(
-                                width = RouteStyling.SUBTLE_LINE_WIDTH,
-                                pathEffect = subtleDash,
-                            ),
-                        )
-                    }
-                    // Weißer Unterzug, darüber die gestrichelte Spline-Linie –
-                    // exakt wie auf der Karte. Die Striche sind etwa einen
-                    // halben Pin lang.
-                    drawPath(
-                        path, Color(RouteStyling.UNDER_COLOR),
-                        style = Stroke(width = RouteStyling.UNDER_WIDTH),
-                    )
-                    val dash = PathEffect.dashPathEffect(
-                        floatArrayOf(
-                            with(density) { RouteStyling.DASH_DP.dp.toPx() },
-                            with(density) { RouteStyling.GAP_DP.dp.toPx() },
-                        ),
-                        0f,
-                    )
-                    drawPath(
-                        path, Color(RouteStyling.LINE_COLOR),
-                        style = Stroke(width = RouteStyling.LINE_WIDTH, pathEffect = dash),
-                    )
 
                     val centerIndex = points.indexOfFirst { it.key == centerKey }
                     if (centerIndex >= 0) {
@@ -1150,7 +1177,7 @@ fun AdventureTimeline(
                     }
                 }
 
-                // Von Hand gewählte Verkehrsmittel: kleines Stempel-Symbol mitten
+                // Verkehrsmittel: dasselbe Stempel-Symbol wie auf der Karte, mitten
                 // auf dem Abschnitt, genau auf der Linie.
                 // Je nach Länge des Abschnitts mehrfach: etwa alle 140 dp ein
                 // Stempel, mit Abstand zu den Pins an beiden Enden.
@@ -1167,23 +1194,15 @@ fun AdventureTimeline(
                     } else {
                         hit.left + stampEndGapPx + usable * stampIndex / (count - 1)
                     }
-                    val lineY = with(density) { curveY(centerX).toDp() }
-                    val x = with(density) { centerX.toDp() }
-                    Box(
-                        modifier = Modifier
-                            .offset(x = x - 12.dp, y = lineY - 12.dp)
-                            .size(24.dp)
-                            .background(paper, CircleShape)
-                            .border(1.5.dp, ink, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(mode.iconRes()),
-                            contentDescription = mode.label,
-                            tint = ink,
-                            modifier = Modifier.size(15.dp),
-                        )
-                    }
+                    val half = (ModeStampSize.CIRCLE / 2f).dp
+                    ModeStamp(
+                        mode = mode,
+                        heading = 0f,
+                        modifier = Modifier.offset(
+                            x = with(density) { centerX.toDp() } - half,
+                            y = with(density) { lineYAt(centerX).toDp() } - half,
+                        ),
+                    )
                     }
                 }
 

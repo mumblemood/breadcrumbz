@@ -4,20 +4,25 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.drawable.Drawable
+import de.breadcrumbz.app.domain.model.TransportMode
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Overlay
 import kotlin.math.atan2
 import kotlin.math.hypot
 
+/** Ein Abschnitt, auf dem das Symbol seines Verkehrsmittels sitzt. */
+data class StampPath(val points: List<GeoPoint>, val mode: TransportMode)
+
 /**
- * Ein kleines Flugzeug sitzt auf jedem Flug-Abschnitt der Linie: immer in der
- * Mitte des Stücks, das gerade auf dem Bildschirm zu sehen ist. Die Nase zeigt
- * in Flugrichtung. Es bewegt sich nur, wenn man die Karte verschiebt.
+ * Verkehrsmittel-Stempel auf der Linie, gleich groß wie in zl und Liste
+ * ([ModeStamp]): immer in der Mitte des Stücks, das gerade auf dem Bildschirm
+ * zu sehen ist. Die Nase des Flugzeugs zeigt in Flugrichtung, alle anderen
+ * Symbole bleiben aufrecht.
  */
-class PlaneOverlay(
-    private val paths: List<List<GeoPoint>>,
-    private val icon: Drawable?,
+class ModeStampOverlay(
+    private val paths: List<StampPath>,
+    private val iconOf: (TransportMode) -> Drawable?,
 ) : Overlay() {
 
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -29,18 +34,23 @@ class PlaneOverlay(
     }
 
     override fun draw(canvas: Canvas, mapView: MapView, shadow: Boolean) {
-        if (shadow || paths.isEmpty() || icon == null) return
+        if (shadow || paths.isEmpty()) return
         val density = mapView.resources.displayMetrics.density
         val projection = mapView.projection
-        val iconSize = (24f * density).toInt()
-        ringPaint.strokeWidth = 1.5f * density
+        val iconSize = (ModeStampSize.ICON * density).toInt()
+        val stampSize = ModeStampSize.CIRCLE * density
+        ringPaint.strokeWidth = ModeStampSize.RING * density
+        // Der Rahmen liegt wie in zl und Liste innen am Papierkreis.
+        val ringRadius = (stampSize - ringPaint.strokeWidth) / 2f
 
         val screen = projection.intrinsicScreenRect
-        val margin = iconSize.toFloat()
+        val margin = stampSize
 
         val drawn = mutableListOf<Pair<Float, Float>>()
-        paths.forEach { path ->
+        paths.forEach { stamp ->
+            val path = stamp.points
             if (path.size < 2) return@forEach
+            val icon = iconOf(stamp.mode) ?: return@forEach
             val pixels = path.map { projection.toPixels(it, null) }
             val lengths = FloatArray(pixels.size - 1) { index ->
                 hypot(
@@ -94,29 +104,30 @@ class PlaneOverlay(
             }
             if (bestStart < 0) return@forEach
             // Weit herausgezoomt ist der sichtbare Bogen nur ein Strich: dann
-            // blendet das Flugzeug weich aus, statt über Pins zu zappeln.
+            // blendet das Symbol weich aus, statt über Pins zu zappeln.
             val visibleLength = total * bestLength / samples
-            val fade = ((visibleLength - iconSize * 3f) / (iconSize * 2f)).coerceIn(0f, 1f)
+            val fade = ((visibleLength - stampSize * 2.5f) / (stampSize * 1.5f)).coerceIn(0f, 1f)
             if (fade <= 0f) return@forEach
             val middle = (bestStart + bestLength / 2).coerceIn(1, samples - 1)
             val x = xs[middle]
             val y = ys[middle]
-            // Liegen zwei Flüge übereinander, reicht ein Flugzeug.
-            if (drawn.any { hypot(it.first - x, it.second - y) < iconSize * 1.6f }) return@forEach
+            // Liegen zwei Abschnitte übereinander, reicht ein Symbol.
+            if (drawn.any { hypot(it.first - x, it.second - y) < stampSize * 1.3f }) return@forEach
             drawn.add(x to y)
             val alpha = (fade * 255).toInt()
             haloPaint.alpha = alpha
             ringPaint.alpha = alpha
             icon.alpha = alpha
-            val angle = Math.toDegrees(
+            val heading = Math.toDegrees(
                 atan2(
                     (ys[middle + 1] - ys[middle - 1]).toDouble(),
                     (xs[middle + 1] - xs[middle - 1]).toDouble(),
                 ),
-            ).toFloat() + 90f
+            ).toFloat()
+            val angle = if (stamp.mode == TransportMode.PLANE) heading + 90f else 0f
 
-            canvas.drawCircle(x, y, iconSize * 0.62f, haloPaint)
-            canvas.drawCircle(x, y, iconSize * 0.62f, ringPaint)
+            canvas.drawCircle(x, y, stampSize / 2f, haloPaint)
+            canvas.drawCircle(x, y, ringRadius, ringPaint)
             canvas.save()
             canvas.rotate(angle, x, y)
             icon.setBounds(

@@ -17,10 +17,10 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * Die Linie auf der Karte sieht genauso aus wie in der Zeitleiste:
- * weißer Untergrund, schwarze gestrichelte Spline-Linie darüber. Die schwarzen
- * Striche sind etwa einen halben Pin lang. Das Verkehrsmittel bestimmt nur,
- * wie die Punkte geführt werden – nicht die Farbe.
+ * Die Linie auf der Karte sieht genauso aus wie in der zl und in der Liste:
+ * Das Verkehrsmittel bestimmt die Linienart ([trackStyle]) und wie die Punkte
+ * geführt werden. Gestrichelte Linien haben einen weißen Unterzug; ihre
+ * schwarzen Striche sind etwa einen halben Pin lang.
  *
  * Ein Tippen auf die Linie öffnet die Verkehrsmittel-Auswahl des Abschnitts.
  */
@@ -35,6 +35,14 @@ object RouteStyling {
     /** Etwa die Hälfte eines Pins – in dp, damit es auf allen Geräten passt. */
     const val DASH_DP = 18f
     const val GAP_DP = 10f
+
+    /** Linienart zum Verkehrsmittel – gilt für Karte, zl und Liste. */
+    fun trackStyle(mode: TransportMode, routeMode: RouteMode): TrackStyle = when {
+        routeMode == RouteMode.DIRECT -> TrackStyle.DASHED
+        mode == TransportMode.WALK -> TrackStyle.FOOTPRINTS
+        mode == TransportMode.CAR || mode == TransportMode.CAMPER -> TrackStyle.ROAD
+        else -> TrackStyle.DASHED
+    }
 
     fun build(
         mapView: MapView,
@@ -59,8 +67,8 @@ object RouteStyling {
         /** Selbst gesetzte Punkte pro Abschnitt – auch offline sichtbar. */
         waypoints: Map<String, List<GeoPoint>> = emptyMap(),
         onLineClick: (GeoPoint) -> Unit = {},
-        /** Hier landen die Punkte aller Flug-Abschnitte (für das mitfliegende Flugzeug). */
-        planePaths: MutableList<List<GeoPoint>>? = null,
+        /** Hier landen die Punkte jedes Abschnitts (für die Symbole auf der Linie). */
+        legPaths: MutableMap<String, List<GeoPoint>>? = null,
         /**
          * Hier landen Fuß- und Autoabschnitte: sie bekommen statt der
          * gestrichelten Linie Fußspuren bzw. eine Reifenspur ([TrackOverlay]).
@@ -75,11 +83,21 @@ object RouteStyling {
 
         if (routeMode == RouteMode.DIRECT) {
             val via = mutableListOf<GeoPoint>()
+            val stopAt = mutableListOf<Int>()
             ordered.forEachIndexed { index, stop ->
                 if (index > 0) waypoints[stop.id].orEmpty().forEach { via.add(it) }
+                stopAt.add(via.size)
                 via.add(GeoPoint(stop.latitude, stop.longitude))
             }
             val points = smooth(via)
+            // smooth() macht aus jedem Teilstück gleich viele Punkte.
+            val perStep = (points.size - 1) / (via.size - 1)
+            for (index in 1 until ordered.size) {
+                legPaths?.put(
+                    segmentKey(ordered[index - 1].id, ordered[index].id),
+                    points.subList(stopAt[index - 1] * perStep, stopAt[index] * perStep + 1),
+                )
+            }
             return listOf(
                 underLine(mapView, points),
                 topLine(mapView, points) { _, _, point ->
@@ -134,16 +152,12 @@ object RouteStyling {
                         ),
                     )
                 }
-                if (mode == TransportMode.PLANE) planePaths?.add(points)
+                legPaths?.put(key, points)
                 // An- und Abreise sind nur Rahmen der Reise: dünner und blasser.
                 val subtle = (index == 1 && from.isArrivalDeparture) ||
                     (index == ordered.lastIndex && to.isArrivalDeparture)
-                val track = when (mode) {
-                    TransportMode.WALK -> TrackStyle.FOOTPRINTS
-                    TransportMode.CAR, TransportMode.CAMPER -> TrackStyle.ROAD
-                    else -> null
-                }
-                if (track != null && trackPaths != null) {
+                val track = trackStyle(mode, routeMode)
+                if (track != TrackStyle.DASHED && trackPaths != null) {
                     if (pieces != null && pieces.any { it.offroad } && offroadLines != null) {
                         // Straße – Luftlinie – Straße: Spur nur, wo es Weg gibt,
                         // dazwischen die normale gestrichelte Linie.

@@ -78,6 +78,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
@@ -127,7 +128,8 @@ import de.breadcrumbz.app.state.LooseImportResult
 import de.breadcrumbz.app.state.TripMapViewModel
 import de.breadcrumbz.app.ui.map.AdventureTimeline
 import de.breadcrumbz.app.ui.map.PinInteractionOverlay
-import de.breadcrumbz.app.ui.map.PlaneOverlay
+import de.breadcrumbz.app.ui.map.ModeStampOverlay
+import de.breadcrumbz.app.ui.map.StampPath
 import de.breadcrumbz.app.ui.map.PolaroidMotion
 import de.breadcrumbz.app.ui.map.PolaroidOverlay
 import de.breadcrumbz.app.ui.map.RouteEditOverlay
@@ -146,6 +148,7 @@ import de.breadcrumbz.app.ui.theme.SealRed
 import de.breadcrumbz.app.ui.theme.SealRedDark
 import de.breadcrumbz.app.ui.theme.Sepia
 import de.breadcrumbz.app.ui.theme.TransportIcon
+import de.breadcrumbz.app.ui.theme.iconRes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1178,9 +1181,20 @@ fun TripMapScreen(
         }
     }
 
-    val manualSegmentModes = remember(storedSegmentModes) {
-        storedSegmentModes.associate { it.id to it.mode }
+    // Symbole auf der Linie: von Hand gewählte Verkehrsmittel und jeder Flug.
+    // Karte, zl und Liste zeigen genau diese.
+    val stampModes = remember(segmentModes, storedSegmentModes) {
+        val manual = storedSegmentModes.map { it.id }.toSet()
+        segmentModes.filter { (key, mode) -> key in manual || mode == TransportMode.PLANE }
     }
+    // Linienart je Abschnitt, ebenfalls für alle drei Ansichten.
+    val routeMode = trip?.routeMode ?: RouteMode.AUTO
+    val segmentStyles = remember(segmentModes, routeMode) {
+        segmentModes.mapValues { (_, mode) -> RouteStyling.trackStyle(mode, routeMode) }
+    }
+    val defaultStyle = RouteStyling.trackStyle(
+        trip?.defaultTransportMode ?: TransportMode.CAR, routeMode,
+    )
 
     // Dieselben Zwischenpunkte ein mal als GeoPoint – für Linie und Griff-Overlay.
     val waypointPointsByStop = remember(waypoints) {
@@ -1257,18 +1271,18 @@ fun TripMapScreen(
 
     // Nur neu bauen, wenn sich Pins oder Verkehrsmittel ändern – nicht bei
     // jeder Kartenbewegung. So bleiben die Striche der Reiselinie stabil.
-    val planePaths = remember { mutableListOf<List<GeoPoint>>() }
+    val legPaths = remember { mutableMapOf<String, List<GeoPoint>>() }
     val trackPaths = remember { mutableListOf<TrackPath>() }
     val offroadLines = remember { mutableListOf<Polyline>() }
     val routeLines = remember(
         orderedRouteStops, segmentModes, trip?.defaultTransportMode, trip?.routeMode,
         effectiveOnlinePoints, waypointPointsByStop, routeEditSegments, segmentRouting,
     ) {
-        planePaths.clear()
+        legPaths.clear()
         trackPaths.clear()
         offroadLines.clear()
         RouteStyling.build(
-            planePaths = planePaths,
+            legPaths = legPaths,
             trackPaths = trackPaths,
             offroadLines = offroadLines,
             segmentRouting = segmentRouting,
@@ -1295,10 +1309,16 @@ fun TripMapScreen(
     }
 
     val trackOverlay = remember(routeLines) { TrackOverlay(trackPaths.toList()) }
-    val planeOverlay = remember(routeLines) {
-        PlaneOverlay(
-            paths = planePaths.toList(),
-            icon = ContextCompat.getDrawable(context, R.drawable.ic_mode_plane)?.mutate(),
+    val stampOverlay = remember(routeLines, stampModes) {
+        val icons = stampModes.values.toSet().associateWith { mode ->
+            ContextCompat.getDrawable(context, mode.iconRes())?.mutate()
+                ?.apply { setTint(Ink.toArgb()) }
+        }
+        ModeStampOverlay(
+            paths = stampModes.mapNotNull { (key, mode) ->
+                legPaths[key]?.let { StampPath(it, mode) }
+            },
+            iconOf = { icons[it] },
         )
     }
 
@@ -1923,8 +1943,8 @@ fun TripMapScreen(
                         offroadLines.forEach { view.overlays.add(it) }
                         // Fußspuren und Reifenspuren statt gestrichelter Linie.
                         view.overlays.add(trackOverlay)
-                        // Kleines Flugzeug fliegt auf Flug-Abschnitten mit.
-                        view.overlays.add(planeOverlay)
+                        // Verkehrsmittel-Symbole, wie in zl und Liste.
+                        view.overlays.add(stampOverlay)
 
                         // Polaroids bleiben auch in der Gesamtansicht sichtbar.
                         // Sie werden nur kleiner, niemals durch Clustering ersetzt.
@@ -2252,8 +2272,9 @@ fun TripMapScreen(
                         followRoute(previousKey, nextKey, part)
                     },
                     onSettleKey = { key -> settleOn(key) },
-                    // Nur von Hand gewählte Verkehrsmittel bekommen ein Symbol.
-                    segmentModes = manualSegmentModes,
+                    segmentModes = stampModes,
+                    segmentStyles = segmentStyles,
+                    defaultStyle = defaultStyle,
                     // Das mittlere Element dient nur noch der Markierung.
                     onUserCenterKey = { key -> centerKey = key },
                     onDropElement = { source, entryId ->
@@ -2336,6 +2357,10 @@ fun TripMapScreen(
                 onItemClick = { item -> handleTimelineClick(item) },
                 onPhotoClick = { id -> focusPhoto(id, moveMap = true) },
                 onPhotoLongPress = { id -> if (!readOnly) photoMenuId = id },
+                stops = orderedRouteStops,
+                segmentModes = stampModes,
+                segmentStyles = segmentStyles,
+                defaultStyle = defaultStyle,
                 modifier = Modifier.fillMaxSize().padding(padding),
             )
         }
