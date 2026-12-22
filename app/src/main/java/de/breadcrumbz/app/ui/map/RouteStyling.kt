@@ -129,7 +129,10 @@ object RouteStyling {
                 val pieces = online?.pieces?.map { piece ->
                     when {
                         piece.offroad -> piece.copy(points = listOf(piece.points.first(), piece.points.last()))
-                        choice == RouteChoice.ROADS -> piece.copy(points = sketchLine(piece.points))
+                        choice == RouteChoice.ROADS -> piece.copy(
+                            points = piece.sketch
+                                ?: sketchLine(piece.points).also { piece.sketch = it },
+                        )
                         else -> piece
                     }
                 }

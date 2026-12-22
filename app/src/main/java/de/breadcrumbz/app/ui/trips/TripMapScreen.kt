@@ -103,7 +103,9 @@ import de.breadcrumbz.app.data.photo.ImportedPhoto
 import de.breadcrumbz.app.data.photo.PhotoImporter
 import de.breadcrumbz.app.data.photo.PhotoStaging
 import de.breadcrumbz.app.data.route.OnlineRoute
+import de.breadcrumbz.app.data.route.RouteRequest
 import de.breadcrumbz.app.data.route.RoutingService
+import de.breadcrumbz.app.data.route.loadRoutes
 import de.breadcrumbz.app.data.settings.SettingsStore
 import de.breadcrumbz.app.data.share.TripShareManager
 import de.breadcrumbz.app.domain.model.Photo
@@ -459,6 +461,7 @@ fun TripMapScreen(
     val waypoints by viewModel.waypoints.collectAsStateWithLifecycle()
     val storedSegmentModes by viewModel.segmentModes.collectAsStateWithLifecycle()
     val onlineRouting by viewModel.onlineRouting.collectAsStateWithLifecycle()
+    val routeReady by viewModel.routeReady.collectAsStateWithLifecycle()
     val activeStopId by viewModel.selectedStopId.collectAsStateWithLifecycle()
     val pendingPhotoId by viewModel.pendingPhotoId.collectAsStateWithLifecycle()
     val pendingEntryId by viewModel.pendingEntryId.collectAsStateWithLifecycle()
@@ -1075,8 +1078,9 @@ fun TripMapScreen(
 
     // Die Linie fährt die Pins in der Reihenfolge ihrer Zeiten ab. Ändert sich
     // Datum oder Uhrzeit, wandert der Pin und damit der ganze Abschnitt sofort.
-    val orderedRouteStops = remember(stops, photos, allEntries) {
-        chronologicalStops(stops, allEntries, photos)
+    // Beim Öffnen erst, wenn alles geladen ist: sonst wechselt die Reihenfolge.
+    val orderedRouteStops = remember(routeReady, stops, photos, allEntries) {
+        if (routeReady) chronologicalStops(stops, allEntries, photos) else emptyList()
     }
     // Dasselbe mit den Rückwegen zum Parkplatz: danach richtet sich die Linie.
     val storedModes = remember(storedSegmentModes) {
@@ -1234,44 +1238,41 @@ fun TripMapScreen(
         else -> null
     }
 
-    var onlinePoints by remember {
-        mutableStateOf<Map<String, Pair<RoutingService.Profile, OnlineRoute>>>(emptyMap())
-    }
+    // null = gespeicherte Routen noch nicht nachgesehen; bis dahin keine Linie,
+    // damit sie beim Öffnen nicht erst vereinfacht erscheint und dann springt.
+    var onlinePoints by remember { mutableStateOf<Map<String, OnlineRoute>?>(null) }
     LaunchedEffect(
-        routeSegments, segmentModes, segmentRouting, onlineRouting, trip?.routeMode,
+        routeReady, routeSegments, segmentModes, segmentRouting, onlineRouting, routeMode,
     ) {
-        if (!onlineRouting || trip?.routeMode == RouteMode.DIRECT) {
+        if (!routeReady) return@LaunchedEffect
+        if (!onlineRouting || routeMode == RouteMode.DIRECT) {
             onlinePoints = emptyMap()
             return@LaunchedEffect
         }
-        // Alte Straßenpunkte sofort entfernen, statt sie bis zum neuen
-        // Routing-Ergebnis weiter zu zeigen.
-        onlinePoints = emptyMap()
-        val fresh = mutableMapOf<String, Pair<RoutingService.Profile, OnlineRoute>>()
-        routeSegments.forEach { segment ->
-            if (segmentModes[segment.key] == TransportMode.PLANE) return@forEach
-            val profile = profileFor(segmentRouting[segment.key]) ?: return@forEach
-            routingService.route(segment.points, profile)?.let {
-                fresh[segment.key] = profile to it
-            }
-        }
-        onlinePoints = fresh
+        loadRoutes(
+            requests = routeSegments.mapNotNull { segment ->
+                if (segmentModes[segment.key] == TransportMode.PLANE) return@mapNotNull null
+                profileFor(segmentRouting[segment.key])?.let { profile ->
+                    RouteRequest(segment.key, segment.points, profile)
+                }
+            },
+            shown = onlinePoints.orEmpty(),
+            stored = { routingService.stored(it.points, it.profile) },
+            fetch = { routingService.route(it.points, it.profile) },
+            publish = { onlinePoints = it },
+        )
     }
 
-    // Nur Online-Routen verwenden, die zur gerade geltenden Routenführung
-    // passen – doppelter Schutz gegen veraltete Antworten.
-    val effectiveOnlinePoints = remember(onlinePoints, segmentModes, segmentRouting, routeSegments) {
-        val allowed = routeSegments.map { it.key }.toSet()
-        buildMap {
-            onlinePoints.forEach { (key, value) ->
-                val (profile, route) = value
-                if (key in allowed && segmentModes[key] != TransportMode.PLANE &&
-                    profileFor(segmentRouting[key]) == profile
-                ) {
-                    put(key, route)
-                }
-            }
-        }
+    // Nur Abschnitte, die gerade eine Online-Route haben sollen. Wer auf Flug
+    // oder Luftlinie umstellt, sieht die alte Straße sofort nicht mehr.
+    val effectiveOnlinePoints: Map<String, OnlineRoute> = remember(
+        onlinePoints, segmentModes, segmentRouting, routeSegments, onlineRouting, routeMode,
+    ) {
+        if (!onlineRouting || routeMode == RouteMode.DIRECT) return@remember emptyMap()
+        val allowed = routeSegments.map { it.key }.filter { key ->
+            segmentModes[key] != TransportMode.PLANE && profileFor(segmentRouting[key]) != null
+        }.toSet()
+        onlinePoints.orEmpty().filterKeys { it in allowed }
     }
 
     // Zum Antippen zählt die gezeichnete Linie, nicht die gerade Verbindung.
@@ -1286,8 +1287,9 @@ fun TripMapScreen(
     val legPaths = remember { mutableMapOf<String, List<GeoPoint>>() }
     val trackPaths = remember { mutableListOf<TrackPath>() }
     val offroadLines = remember { mutableListOf<Polyline>() }
+    val storedRoutesChecked = onlinePoints != null
     val routeLines = remember(
-        routeStations, segmentModes, trip?.defaultTransportMode, trip?.routeMode,
+        storedRoutesChecked, routeStations, segmentModes, trip?.defaultTransportMode, trip?.routeMode,
         effectiveOnlinePoints, waypointPointsByStop, routeEditSegments, segmentRouting,
     ) {
         legPaths.clear()
@@ -1299,7 +1301,7 @@ fun TripMapScreen(
             offroadLines = offroadLines,
             segmentRouting = segmentRouting,
             mapView = mapView,
-            stops = routeStations,
+            stops = if (storedRoutesChecked) routeStations else emptyList(),
             defaultMode = trip?.defaultTransportMode ?: TransportMode.CAR,
             routeMode = trip?.routeMode ?: RouteMode.AUTO,
             segmentModes = segmentModes,

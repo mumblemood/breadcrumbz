@@ -9,7 +9,10 @@ import org.osmdroid.util.GeoPoint
 data class RoutePiece(
     val points: List<GeoPoint>,
     val offroad: Boolean,
-)
+) {
+    /** Einmal berechnete Zeichenlinie – andere Abschnitte ändern daran nichts. */
+    var sketch: List<GeoPoint>? = null
+}
 
 /** Fertige Online-Route eines Abschnitts: Straße – Luftlinie – Straße … */
 data class OnlineRoute(val pieces: List<RoutePiece>) {
