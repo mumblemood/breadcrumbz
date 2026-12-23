@@ -79,4 +79,26 @@ class RouteLegsTest {
             rowLegs(rows, stops),
         )
     }
+
+    @Test
+    fun eingeklapptePinsZaehlenZurZeileIhresEintrags() {
+        // b hängt am Eintrag und ist eingeklappt: danach gilt der Abschnitt b → c.
+        val stops = listOf(stop("a", entryId = "e"), stop("b"), stop("c"))
+        val rows = listOf(row("e", stopId = "a", entryId = "e"), row("c", stopId = "c"))
+        assertEquals(
+            listOf(RowLegs(0, 1, startsLeg = true), RowLegs(1, 1, startsLeg = false)),
+            rowLegs(rows, stops, hosts = mapOf("b" to "e")),
+        )
+        // Ausgeklappt hat b seine eigene Zeile, auch wenn er dem Eintrag zugeordnet ist.
+        val linked = listOf(stop("a", entryId = "e"), stop("b", entryId = "e"), stop("c"))
+        val open = listOf(rows[0], row("b", stopId = "b"), rows[1])
+        assertEquals(
+            listOf(
+                RowLegs(0, 0, startsLeg = true),
+                RowLegs(0, 1, startsLeg = true),
+                RowLegs(1, 1, startsLeg = false),
+            ),
+            rowLegs(open, linked, hosts = mapOf("b" to "e")),
+        )
+    }
 }

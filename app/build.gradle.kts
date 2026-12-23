@@ -17,8 +17,8 @@ android {
         targetSdk = 35
         // versionCode zählt still mit (nötig fürs Update über die bestehende
         // Installation). Sichtbar ist nur versionName: jeder Build +0.01.
-        versionCode = 83
-        versionName = "0.66"
+        versionCode = 84
+        versionName = "0.67"
     }
 
     // Fester Test-Schlüssel: jeder Build bekommt dadurch dieselbe Signatur.

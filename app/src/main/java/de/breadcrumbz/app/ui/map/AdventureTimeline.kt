@@ -357,6 +357,13 @@ fun AdventureTimeline(
     segmentStyles: Map<String, TrackStyle> = emptyMap(),
     /** Linienart, solange es noch keinen Abschnitt gibt. */
     defaultStyle: TrackStyle = TrackStyle.DASHED,
+    /** Alle Elemente samt eingeklappter Pins: hält die Tagesnummern fest. */
+    allItems: List<TimelineItem> = items,
+    /** Zwischenstationen je Pin: Pin-ID → Eintrag-ID. */
+    pinHosts: Map<String, String> = emptyMap(),
+    /** Einträge, deren Pins gerade ausgeklappt sind. */
+    openPinEntries: List<String> = emptyList(),
+    onTogglePins: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -487,15 +494,19 @@ fun AdventureTimeline(
     val totalKm = stopKm.values.maxOrNull() ?: 0.0
 
     // Die Tage werden fortlaufend nummeriert – oben links im Tagesrahmen.
-    val dayLabels = remember(items) {
+    val dayLabels = remember(allItems) {
         val format = SimpleDateFormat("yyyy-MM-dd", Locale.GERMANY)
-        items.map { format.format(Date(it.time)) }.distinct().sorted()
+        allItems.map { format.format(Date(it.time)) }.distinct().sorted()
             .mapIndexed { index, key -> key to "Tag ${index + 1}" }
             .toMap()
     }
 
+    val pinCounts = remember(pinHosts) { pinHosts.values.groupingBy { it }.eachCount() }
+    // Gerade ein-/ausgeklappt: dieser Eintrag bleibt dabei auf der Stelle stehen.
+    var toggledKey by remember { mutableStateOf<String?>(null) }
+
     val points = remember(
-        items, dayLabels, photosByEntry, entryBodies, photoBitmap, stopKm,
+        items, pinCounts, dayLabels, photosByEntry, entryBodies, photoBitmap, stopKm,
         photoHeightPx, photoCaptionHeightPx, startPx,
         typography, textMeasurer, itemGapPx, photoVisualExtraPx,
     ) {
@@ -581,7 +592,13 @@ fun AdventureTimeline(
                     TimelineKind.STOP -> iconPx + padPx
                     TimelineKind.ENTRY -> textWidth +
                         (if (stripWidth > 0f && textWidth > 0f) innerGapPx else 0f) +
-                        stripWidth + padPx
+                        stripWidth + padPx +
+                        // Immer gleich breit, ob die Pins ein- oder ausgeklappt sind.
+                        (if (item.entryId in pinCounts) {
+                            innerGapPx + with(density) { PinToggleWidth.toPx() }
+                        } else {
+                            0f
+                        })
                     // Polaroid: Bild plus 4 dp Rand links und rechts. Die
                     // Bildunterschrift steht darunter und macht es nicht breiter.
                     TimelineKind.PHOTO -> (photoWidths.firstOrNull()
@@ -699,14 +716,15 @@ fun AdventureTimeline(
     // Endet die Reise mit dem Rückweg zum Parkplatz, läuft er ebenso hinaus.
     val endsAtParking = stops.lastOrNull()?.isParkingReturn == true
     val lineEndX = if (hasAbreiseLine || endsAtParking) abreiseEndX else points.lastOrNull()?.x ?: startPx
-    val stopXs = remember(stops, points, lineStartX, lineEndX) {
+    // Eingeklappte Pins liegen am Eintrag: Davor und danach läuft die Linie so
+    // weiter, wie man beim ersten Pin ankommt und vom letzten wegfährt.
+    val stopXs = remember(stops, points, pinHosts, lineStartX, lineEndX) {
         stopPositions(
             known = stops.map { stop ->
-                points.firstOrNull { point ->
-                    point.item?.stopId == stop.id ||
-                        (stop.entryId != null && point.entryId == stop.entryId) ||
-                        (point.item?.entryId != null && point.item?.entryId == stop.entryId)
-                }?.x
+                val entryId = pinHosts[stop.id] ?: stop.entryId
+                val point = points.firstOrNull { it.item?.stopId == stop.id }
+                    ?: entryId?.let { id -> points.firstOrNull { it.entryId == id } }
+                point?.x
             },
             start = lineStartX,
             end = lineEndX,
@@ -818,11 +836,13 @@ fun AdventureTimeline(
         val old = anchorLayout
         val fresh = points.associate { it.key to it.x }
         anchorLayout = fresh
+        val toggled = toggledKey
+        toggledKey = null
         if (old.isEmpty() || userTouching) return@LaunchedEffect
         // Ganz am Anfang bleibt die zl am Anfang, auch wenn Bilder nachladen.
         if (scrollState.value == 0) return@LaunchedEffect
         val center = scrollState.value + viewportPx / 2f
-        val anchorKey = old.entries
+        val anchorKey = toggled?.takeIf { it in fresh && it in old } ?: old.entries
             .filter { it.key in fresh }
             .minByOrNull { abs(it.value - center) }?.key ?: return@LaunchedEffect
         val delta = (fresh[anchorKey] ?: return@LaunchedEffect) - (old[anchorKey] ?: return@LaunchedEffect)
@@ -1079,8 +1099,15 @@ fun AdventureTimeline(
                 points.filter { it.kind == 2 && it.item?.entryId != null }
                     .mapNotNull { entry ->
                         val id = entry.item?.entryId ?: return@mapNotNull null
-                        val children = points.filter { it.entryId == id }
-                        if (children.isEmpty()) return@mapNotNull null
+                        // Ausgeklappte Pins direkt davor und dahinter stehen mit im Rahmen.
+                        val at = points.indexOf(entry)
+                        fun isGuest(index: Int) =
+                            points.getOrNull(index)?.item?.hostEntryId == id
+                        var first = at
+                        while (isGuest(first - 1)) first--
+                        var last = at
+                        while (isGuest(last + 1)) last++
+                        val children = points.subList(first, last + 1)
                         val left = children.minOf { it.x - it.visibleHalf() } - entryPad
                         val right = children.maxOf { it.x + it.visibleHalf() } + entryPad
                         if (right <= left + 4f) return@mapNotNull null
@@ -1903,6 +1930,22 @@ fun AdventureTimeline(
                                                 }
                                             }
                                         }
+                                    }
+                                    val pinCount = entryId?.let { pinCounts[it] } ?: 0
+                                    if (entryId != null && pinCount > 0) {
+                                        // Rechtsbündig, damit Text und Bilder stehen bleiben.
+                                        Spacer(Modifier.weight(1f))
+                                        EntryPinToggle(
+                                            open = entryId in openPinEntries,
+                                            count = pinCount,
+                                            onToggle = {
+                                                toggledKey = point.key
+                                                onTogglePins(entryId)
+                                            },
+                                            modifier = Modifier
+                                                .width(PinToggleWidth)
+                                                .height(with(density) { photoHeightPx.toDp() }),
+                                        )
                                     }
                                 }
                             }

@@ -59,4 +59,11 @@ class TimelineRowsTest {
         assertEquals("c", currentListKey(rows, listOf(VisibleRow(3, 48), VisibleRow(4, 400)), 56, false))
         assertEquals(null, currentListKey(rows, emptyList(), 56, false))
     }
+
+    @Test
+    fun eingeklapptePinsAendernDieTagesnummernNicht() {
+        val all = listOf(item("a", at(1, 8)), item("pin", at(2, 8)), item("c", at(3, 8)))
+        val rows = timelineRows(all.filter { it.id != "pin" }, all)
+        assertEquals(listOf(1, 3), rows.filterIsInstance<TimelineRow.Day>().map { it.number })
+    }
 }
