@@ -17,4 +17,6 @@ data class TimelineItem(
     val photoCount: Int = 0,
     /** Anzahl Pins, die an diesem Eintrag hängen. */
     val pinCount: Int = 0,
+    /** Pin ist Zwischenstation dieses Eintrags und dort ein-/ausklappbar. */
+    val hostEntryId: String? = null,
 )

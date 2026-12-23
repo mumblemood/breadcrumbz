@@ -46,18 +46,26 @@ data class RowLegs(
     val startsLeg: Boolean,
 )
 
-/** Ordnet jeder Zeile der senkrechten zl die Abschnitte der Route zu. */
-fun rowLegs(rows: List<TimelineRow>, stops: List<Stop>): List<RowLegs> {
+/**
+ * Ordnet jeder Zeile der senkrechten zl die Abschnitte der Route zu.
+ * [hosts]: eingeklappte Pins (Pin-ID → Eintrag-ID) zählen zur Zeile ihres Eintrags.
+ */
+fun rowLegs(
+    rows: List<TimelineRow>,
+    stops: List<Stop>,
+    hosts: Map<String, String> = emptyMap(),
+): List<RowLegs> {
     val lastLeg = stops.size - 2
     if (lastLeg < 0) return rows.map { RowLegs(null, null, startsLeg = false) }
     // Jeder Pin gehört zur ersten Zeile, die ihn zeigt – wie in der zl.
     val stopsOfRow = stops.indices.groupBy { index ->
         val stop = stops[index]
-        rows.indexOfFirst { row ->
-            row is TimelineRow.Element && (
-                row.item.stopId == stop.id ||
-                    (row.item.entryId != null && row.item.entryId == stop.entryId)
-                )
+        val own = rows.indexOfFirst { it is TimelineRow.Element && it.item.stopId == stop.id }
+        val entryId = hosts[stop.id] ?: stop.entryId
+        if (own >= 0 || entryId == null) {
+            own
+        } else {
+            rows.indexOfFirst { it is TimelineRow.Element && it.item.entryId == entryId }
         }
     }
     var current = 0

@@ -116,10 +116,15 @@ fun VerticalTimeline(
     segmentModes: Map<String, TransportMode>,
     segmentStyles: Map<String, TrackStyle>,
     defaultStyle: TrackStyle,
+    /** Zwischenstationen je Pin (Pin-ID → Eintrag-ID), wie in der zl. */
+    pinHosts: Map<String, String>,
+    openPinEntries: List<String>,
+    onTogglePins: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val pinCounts = remember(pinHosts) { pinHosts.values.groupingBy { it }.eachCount() }
     val painter = remember { LegPainter() }
-    val legs = remember(rows, stops) { rowLegs(rows, stops) }
+    val legs = remember(rows, stops, pinHosts) { rowLegs(rows, stops, pinHosts) }
     fun keyOf(leg: Int) = segmentKey(stops[leg].id, stops[leg + 1].id)
     fun lineOf(leg: Int?) = LegLine(
         style = leg?.let { segmentStyles[keyOf(it)] } ?: defaultStyle,
@@ -170,6 +175,9 @@ fun VerticalTimeline(
                                     photoPath = photoPath,
                                     onItemClick = onItemClick,
                                     onPhotoClick = onPhotoClick,
+                                    pinCount = pinCounts[row.item.entryId] ?: 0,
+                                    pinsOpen = row.item.entryId in openPinEntries,
+                                    onTogglePins = { row.item.entryId?.let(onTogglePins) },
                                 )
                                 TimelineKind.PHOTO -> row.item.photoId?.let { id ->
                                     LoosePhoto(
@@ -353,6 +361,9 @@ private fun EntryCard(
     photoPath: (String) -> String?,
     onItemClick: (TimelineItem) -> Unit,
     onPhotoClick: (String) -> Unit,
+    pinCount: Int,
+    pinsOpen: Boolean,
+    onTogglePins: () -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
     Column(
@@ -425,6 +436,15 @@ private fun EntryCard(
                     }
                 }
             }
+        }
+        if (pinCount > 0) {
+            EntryPinToggle(
+                open = pinsOpen,
+                count = pinCount,
+                onToggle = onTogglePins,
+                vertical = true,
+                modifier = Modifier.fillMaxWidth().height(40.dp),
+            )
         }
     }
 }

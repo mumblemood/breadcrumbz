@@ -28,6 +28,7 @@ import de.breadcrumbz.app.domain.util.haversineMeters
 import de.breadcrumbz.app.domain.util.PhotoOriginal
 import de.breadcrumbz.app.domain.util.photoMatchesStop
 import de.breadcrumbz.app.domain.util.photoOriginal
+import de.breadcrumbz.app.domain.util.pinHosts
 import de.breadcrumbz.app.domain.util.fittingTimeForNewStop
 import de.breadcrumbz.app.domain.util.routeVisits
 import de.breadcrumbz.app.domain.util.segmentKey
@@ -208,6 +209,8 @@ class TripMapViewModel(
                 entry.entryAt ?: entry.createdAt
             }
         }
+        val innerEntries = allEntries.filterNot { it.id in outerEntryIds }
+        val hosts = pinHosts(allStops, innerEntries, allPhotos)
         buildList {
             // Pins in Einträgen erscheinen nur im Eintrag, nicht noch einmal allein.
             // Ausgeblendete Pins (Häkchen aus) bleiben auf der Karte, fehlen aber hier.
@@ -225,10 +228,11 @@ class TripMapViewModel(
                         entryId = null,
                         photoId = null,
                         hasLocation = true,
+                        hostEntryId = hosts[stop.id],
                     ),
                 )
             }
-            allEntries.filterNot { it.id in outerEntryIds }.forEach { entry ->
+            innerEntries.forEach { entry ->
                 add(
                     TimelineItem(
                         id = "entry-${entry.id}",
@@ -243,6 +247,26 @@ class TripMapViewModel(
                         hasLocation = entry.stopId != null,
                         photoCount = allPhotos.count { it.entryId == entry.id },
                         pinCount = allStops.count { it.entryId == entry.id },
+                    ),
+                )
+            }
+            // Dem Eintrag zugeordnete Pins, die nicht sein Ort sind: nur zu
+            // sehen, wenn seine Pins ausgeklappt sind.
+            val entriesById = innerEntries.associateBy { it.id }
+            allStops.filter { it.entryId != null && it.id in hosts }.forEach { stop ->
+                val entry = entriesById[stop.entryId] ?: return@forEach
+                add(
+                    TimelineItem(
+                        id = "stop-${stop.id}",
+                        time = stop.visitedAt ?: entrySortTime(entry),
+                        kind = TimelineKind.STOP,
+                        title = stop.title,
+                        subtitle = "Station",
+                        stopId = stop.id,
+                        entryId = null,
+                        photoId = null,
+                        hasLocation = true,
+                        hostEntryId = entry.id,
                     ),
                 )
             }

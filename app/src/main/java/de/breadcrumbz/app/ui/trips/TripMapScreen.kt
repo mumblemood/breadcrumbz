@@ -518,7 +518,22 @@ fun TripMapScreen(
     val photos by viewModel.photos.collectAsStateWithLifecycle()
     val entries by viewModel.entries.collectAsStateWithLifecycle()
     val allEntries by viewModel.allEntries.collectAsStateWithLifecycle()
-    val timeline by viewModel.timeline.collectAsStateWithLifecycle()
+    val allTimeline by viewModel.timeline.collectAsStateWithLifecycle()
+    /** Einträge, deren Zwischenstationen (Pins) gerade ausgeklappt sind. */
+    var openPinEntries by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    // Eingeklappte Pins fehlen in zl und Liste; Karte und Route behalten sie.
+    val timeline = remember(allTimeline, openPinEntries) {
+        allTimeline.filter { it.hostEntryId == null || it.hostEntryId in openPinEntries }
+    }
+    val pinHosts = remember(allTimeline) {
+        buildMap {
+            allTimeline.forEach { item ->
+                val stopId = item.stopId
+                val hostId = item.hostEntryId
+                if (stopId != null && hostId != null) put(stopId, hostId)
+            }
+        }
+    }
     val waypoints by viewModel.waypoints.collectAsStateWithLifecycle()
     val storedSegmentModes by viewModel.segmentModes.collectAsStateWithLifecycle()
     val onlineRouting by viewModel.onlineRouting.collectAsStateWithLifecycle()
@@ -1201,11 +1216,31 @@ fun TripMapScreen(
         mapView.controller.animateTo(point, maxOf(mapView.zoomLevelDouble, 15.0), 600L)
     }
 
+    /** Pins eines Eintrags zeigen oder verbergen; zl und Karte bleiben dabei stehen. */
+    fun togglePins(entryId: String) {
+        openPinEntries = if (entryId in openPinEntries) {
+            openPinEntries - entryId
+        } else {
+            openPinEntries + entryId
+        }
+        syncSeq += 1
+        scrollSync = ScrollSync(timelineFraction[0], "focus", syncSeq)
+    }
+
+    // Ein neu gesetzter Pin soll nie gleich eingeklappt verschwinden.
+    var revealPinId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(revealPinId, pinHosts) {
+        val hostId = pinHosts[revealPinId ?: return@LaunchedEffect] ?: return@LaunchedEffect
+        revealPinId = null
+        if (hostId !in openPinEntries) openPinEntries = openPinEntries + hostId
+    }
+
     // Neuer Pin gespeichert: sein Fenster zeigt Zeit und Ort zum Anpassen.
     LaunchedEffect(createdStopId, stops) {
         val id = createdStopId ?: return@LaunchedEffect
         if (stops.none { it.id == id }) return@LaunchedEffect
         viewModel.createdStopShown()
+        revealPinId = id
         viewModel.selectStop(id)
         fullscreenKey = "stop-$id"
     }
@@ -1826,7 +1861,7 @@ fun TripMapScreen(
 
     var timelineHeightPx by remember { mutableStateOf(0) }
     val timelineHidden = (placing || timelineCollapsed) && timelineHeightPx > 0
-    val listRows = remember(timeline) { timelineRows(timeline) }
+    val listRows = remember(timeline, allTimeline) { timelineRows(timeline, allTimeline) }
 
     // Zurück aus der Liste: zl, Regler und Karte gehen zu der Stelle, zu der
     // man dort gescrollt hat. Wurde nicht gescrollt, bleibt alles, wie es war.
@@ -2427,6 +2462,10 @@ fun TripMapScreen(
                 }
                 AdventureTimeline(
                     items = timeline,
+                    allItems = allTimeline,
+                    pinHosts = pinHosts,
+                    openPinEntries = openPinEntries,
+                    onTogglePins = { togglePins(it) },
                     stops = routeStations,
                     photosByEntry = photosByEntry,
                     entryBodies = entryBodies,
@@ -2566,6 +2605,9 @@ fun TripMapScreen(
                 segmentModes = stampModes,
                 segmentStyles = segmentStyles,
                 defaultStyle = defaultStyle,
+                pinHosts = pinHosts,
+                openPinEntries = openPinEntries,
+                onTogglePins = { togglePins(it) },
                 modifier = Modifier.fillMaxSize().padding(padding),
             )
             Box(modifier = Modifier.fillMaxSize().padding(padding)) {

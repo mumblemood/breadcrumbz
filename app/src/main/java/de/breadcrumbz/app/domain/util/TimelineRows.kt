@@ -18,19 +18,23 @@ sealed interface TimelineRow {
 
 /**
  * Alle Elemente von früh nach spät, vor jedem neuen Tag eine Überschrift.
- * Gezählt wird wie in der waagerechten zl: nur Tage mit Inhalt.
+ * Gezählt wird wie in der waagerechten zl: nur Tage mit Inhalt. [allItems]
+ * enthält auch eingeklappte Pins, damit sich die Tagesnummern nie ändern.
  */
-fun timelineRows(items: List<TimelineItem>): List<TimelineRow> {
+fun timelineRows(
+    items: List<TimelineItem>,
+    allItems: List<TimelineItem> = items,
+): List<TimelineRow> {
     val format = SimpleDateFormat("yyyy-MM-dd", Locale.GERMANY)
     var previousDay: String? = null
-    var number = 0
+    val numbers = allItems.map { format.format(Date(it.time)) }.distinct().sorted()
+        .withIndex().associate { (index, day) -> day to index + 1 }
     return buildList {
         items.sortedBy { it.time }.forEach { item ->
             val day = format.format(Date(item.time))
             if (day != previousDay) {
                 previousDay = day
-                number++
-                add(TimelineRow.Day("day-$day", number, item.time))
+                add(TimelineRow.Day("day-$day", numbers[day] ?: 0, item.time))
             }
             add(TimelineRow.Element(item))
         }
