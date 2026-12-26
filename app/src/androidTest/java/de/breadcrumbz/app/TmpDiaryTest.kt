@@ -64,7 +64,15 @@ class TmpDiaryTest {
         tap(By.desc("Seite gestalten: Sticker und Text")); shot("04-gestalten")
         tap(By.desc("Sonne")); shot("05-sonne")
         val w = dev.displayWidth; val h = dev.displayHeight
-        dev.swipe((w * .4).toInt(), (h * .33).toInt(), (w * .7).toInt(), (h * .2).toInt(), 20); shot("06-geschoben")
+suspend fun sun() = PageDecor.decode(repo.observeAllEntries().first().single { it.id == e1.id }.pageDecor).items.first { it.sticker == "sun" }
+        val s0 = sun()
+        dev.swipe((w * .4).toInt(), (h * .267).toInt(), (w * .7).toInt(), (h * .4).toInt(), 30); Thread.sleep(600)
+        val s1 = sun(); assertTrue("ziehen $s0 $s1", s1.x > s0.x + .2f && s1.y > s0.y + .1f)
+        fun p(x: Double, y: Double) = Point((w * x).toInt(), (h * y).toInt())
+        // Zwei Finger daneben: wirkt auf das Ausgewählte.
+        dev.findObject(UiSelector().text("Vulkan")).performTwoPointerGesture(p(.3, .3), p(.5, .3), p(.25, .27), p(.6, .36), 30); Thread.sleep(600)
+        val s2 = sun(); assertTrue("zwei Finger $s1 $s2", s2.size > s1.size * 1.3f && s2.rotation > s1.rotation + 5f)
+        shot("06-geschoben")
         tap(By.text("Weitere")); tap(By.desc("Berge")); tap(By.desc("Größer")); tap(By.desc("Größer"))
         tap(By.text("Weitere")); tap(By.desc("Text hinzufügen"))
         dev.findObject(By.clazz("android.widget.EditText").focusable(true).enabled(true).text(""))?.let { it.click() }

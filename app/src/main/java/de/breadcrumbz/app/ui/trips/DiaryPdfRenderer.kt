@@ -214,7 +214,9 @@ internal class DiaryPdfRenderer(
     private fun bodyLines(text: String): List<String> {
         if (text.isBlank()) return emptyList()
         val layout = StaticLayout.Builder
-            .obtain(text, 0, text.length, bodyPaint, (TEXT_RIGHT - TEXT_X).toInt())
+            // Etwas Luft: Auf dem Handy passt durch Runden manchmal ein Wort mehr
+            // in die Zeile, und die Sticker sollen über demselben Text liegen.
+            .obtain(text, 0, text.length, bodyPaint, (TEXT_RIGHT - TEXT_X).toInt() + 10)
             .build()
         return (0 until layout.lineCount).map { line ->
             text.substring(layout.getLineStart(line), layout.getLineEnd(line)).trimEnd()
