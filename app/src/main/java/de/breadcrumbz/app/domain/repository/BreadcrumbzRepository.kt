@@ -75,7 +75,10 @@ interface BreadcrumbzRepository {
     fun observeAllEntries(): Flow<List<Entry>>
 
     suspend fun addEntry(tripId: String, stopId: String?, title: String, body: String): Entry
+    /** Ändert alles außer den Stickern – dafür gibt es [setPageDecor]. */
     suspend fun updateEntry(entry: Entry)
+    /** Sticker und freie Texte einer Tagebuchseite speichern. */
+    suspend fun setPageDecor(entryId: String, decor: String)
     /** Fotos und Pins des Eintrags bleiben erhalten und stehen danach für sich. */
     suspend fun deleteEntry(id: String)
     /** Fotos und Pins, deren Eintrag es nicht mehr gibt, wieder sichtbar machen. */

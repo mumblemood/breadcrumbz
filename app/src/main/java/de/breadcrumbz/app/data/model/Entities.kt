@@ -136,6 +136,9 @@ data class EntryEntity(
     val timeFromPhoto: Boolean = false,
     @ColumnInfo(defaultValue = "0")
     val placeFromPhoto: Boolean = false,
+    /** v20: Sticker und freie Texte auf der Seite (JSON, siehe PageDecor). */
+    @ColumnInfo(defaultValue = "")
+    val pageDecor: String = "",
 )
 
 @Entity(

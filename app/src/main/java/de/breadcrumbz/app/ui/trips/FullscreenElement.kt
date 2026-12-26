@@ -110,6 +110,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.FileProvider
 import de.breadcrumbz.app.R
 import de.breadcrumbz.app.domain.model.Entry
+import de.breadcrumbz.app.domain.model.PageDecor
 import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.util.PhotoOriginal
@@ -429,12 +430,17 @@ fun FullscreenElement(
     var photoPan by remember(detailPhoto?.id) { mutableStateOf(Offset.Zero) }
     var photoRotation by remember(detailPhoto?.id) { mutableStateOf(0f) }
     // Blättern im Notizbuch: vorheriger und nächster Eintrag der Reise.
-    val orderedEntries = remember(entries) {
-        entries.sortedWith(compareBy<Entry>({ it.entryAt ?: Long.MAX_VALUE }, { it.createdAt }))
+    val orderedEntries = remember(entries) { diaryOrder(entries) }
+    // „Seite gestalten“: bleibt nach „Fertig“ bestehen, bis eine andere Seite kommt.
+    var decorSession by remember(elementKey) { mutableStateOf<DecorSession?>(null) }
+    // Zurück-Taste und Tippen daneben beenden erst das Gestalten, dann das Buch.
+    val closeStep = {
+        val session = decorSession
+        if (session?.active == true) session.finish() else onClose()
     }
 
     Dialog(
-        onDismissRequest = onClose,
+        onDismissRequest = closeStep,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             dismissOnBackPress = true,
@@ -460,7 +466,7 @@ fun FullscreenElement(
                 .then(
                     if (photoOnly || entryOnly) Modifier else Modifier.padding(20.dp),
                 )
-                .clickable { onClose() }
+                .clickable { closeStep() }
                 .then(
                     if (photoOnly) {
                         Modifier.pointerInput(detailPhoto?.id) {
@@ -506,7 +512,33 @@ fun FullscreenElement(
                         .fillMaxWidth()
                         .padding(top = 12.dp)
                         .fillMaxHeight(0.7f),
+                    decorSession = decorSession,
+                    onDecorate = {
+                        val running = decorSession
+                        if (running != null) {
+                            running.resume()
+                        } else {
+                            entries.firstOrNull { it.id == diaryEntryId }?.let { entry ->
+                                decorSession = DecorSession(
+                                    entryId = entry.id,
+                                    initial = PageDecor.decode(entry.pageDecor),
+                                    save = { viewModel.setPageDecor(entry.id, it) },
+                                )
+                            }
+                        }
+                    },
                 )
+                decorSession?.takeIf { it.active }?.let { session ->
+                    PageDecorPanel(
+                        session = session,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.27f),
+                    )
+                }
             } else DetailSurface(
                 plain = false,
                 // Keine runden Ecken mehr – das Detailfenster ist eine flache Fläche.

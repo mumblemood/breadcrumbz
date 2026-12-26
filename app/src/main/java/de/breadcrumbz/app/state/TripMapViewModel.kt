@@ -11,6 +11,7 @@ import de.breadcrumbz.app.data.place.PlaceNameResolver
 import de.breadcrumbz.app.data.settings.SettingsStore
 import de.breadcrumbz.app.domain.model.Entry
 import de.breadcrumbz.app.domain.model.OverlayMode
+import de.breadcrumbz.app.domain.model.PageDecor
 import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.model.RouteMode
 import de.breadcrumbz.app.domain.model.RouteWaypoint
@@ -121,6 +122,7 @@ class TripMapViewModel(
     private val textSaveJobs = mutableMapOf<String, Job>()
     private val pendingEntryTexts = ConcurrentHashMap<String, Pair<String, String>>()
     private val pendingCaptions = ConcurrentHashMap<String, String>()
+    private val pendingDecor = ConcurrentHashMap<String, String>()
 
     /** Teile der Reise, aus denen die Route entsteht. */
     private enum class RoutePart { TRIP, STOPS, PHOTOS, ENTRIES, WAYPOINTS, MODES }
@@ -430,12 +432,14 @@ class TripMapViewModel(
     private suspend fun discardEntryIfEmpty(entryId: String) {
         // Erst den zuletzt getippten Text schreiben, dann prüfen.
         flushEntryText(entryId)
+        flushPageDecor(entryId)
         val entry = repository.observeEntriesForTrip(tripId).first()
             .firstOrNull { it.id == entryId } ?: return
         val hasPhotos = repository.observePhotos(tripId).first().any { it.entryId == entryId }
         val hasPins = repository.observeStops(tripId).first().any { it.entryId == entryId }
         val isEmpty = entry.title.isBlank() && entry.body.isBlank() &&
-            entry.stopId == null && entry.entryAt == null && !hasPhotos && !hasPins
+            entry.stopId == null && entry.entryAt == null && !hasPhotos && !hasPins &&
+            entry.pageDecor.isBlank()
         if (isEmpty) repository.deleteEntry(entryId)
     }
 
@@ -446,6 +450,17 @@ class TripMapViewModel(
         // So kann ein älterer Speichervorgang nie den neueren überholen.
         pendingEntryTexts[entryId] = title to body
         scheduleTextSave("entry-$entryId") { flushEntryText(entryId) }
+    }
+
+    /** Sticker und freie Texte einer Seite speichern; der neueste Stand gewinnt. */
+    fun setPageDecor(entryId: String, decor: PageDecor) {
+        pendingDecor[entryId] = decor.encode()
+        saveScope.launch { flushPageDecor(entryId) }
+    }
+
+    private suspend fun flushPageDecor(entryId: String): Unit = textWriteLock.withLock {
+        pendingDecor.remove(entryId)?.let { repository.setPageDecor(entryId, it) }
+        Unit
     }
 
     /** Wartende Texte sofort speichern, z. B. beim Schließen des Detailfensters. */

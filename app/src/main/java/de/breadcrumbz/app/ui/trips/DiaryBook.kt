@@ -121,40 +121,43 @@ import kotlin.math.sin
 // Höhe: oberer und unterer Teil bleiben unverzerrt, die Mitte dehnt sich.
 // ---------------------------------------------------------------------------
 
-private const val SRC_W = 800f
-private const val SRC_H = 1265f
+internal const val SRC_W = 800f
+internal const val SRC_H = 1265f
 /** Ab hier bzw. bis hier dehnt sich das Buch in der Höhe (Vorlagen-Pixel). */
-private const val STRETCH_TOP = 300f
-private const val STRETCH_BOTTOM = 1000f
+internal const val STRETCH_TOP = 300f
+internal const val STRETCH_BOTTOM = 1000f
 /** Lage der rechten (blätternden) Seite in der Vorlage. */
 private const val PAGE_X0 = 82f
-private const val PAGE_Y0 = 27f
+internal const val PAGE_Y0 = 27f
 private const val PAGE_X1 = 749f
-private const val PAGE_Y1 = 1209f
-private const val PAGE_H = PAGE_Y1 - PAGE_Y0
+internal const val PAGE_Y1 = 1209f
+internal const val PAGE_H = PAGE_Y1 - PAGE_Y0
 
 // Seiteninhalt, gemessen in der Vorlage, relativ zur Seite (oben links).
-private const val TEXT_X = 38f            // linker Textrand
-private const val TEXT_RIGHT = 623f       // Ende der Linien
-private const val LABEL_X = 26f
-private const val LABEL_Y = 13f
-private const val TITLE_BASELINE = 133f
-private const val TITLE_SIZE = 56f
-private const val META_CENTER = 175f
-private const val META_SIZE = 24f
-private const val FIRST_RULE = 189.5f     // Linie unter der Zeitzeile
-private const val BODY_BASELINE = 240f    // Grundlinie der ersten Textzeile
-private const val BODY_SIZE = 33f
-private const val RULE_STEP = 54.55f      // Linienabstand = Zeilenhöhe
-private const val RULE_BELOW_BASELINE = 4f
-private const val LAST_RULE_FROM_BOTTOM = 66.4f
-private const val PHOTOS_BOTTOM_FROM_BOTTOM = 94f
-private const val PHOTOS_HEIGHT = 330f
-private const val PHOTOS_WIDTH = 470f
+internal const val TEXT_X = 38f            // linker Textrand
+internal const val TEXT_RIGHT = 623f       // Ende der Linien
+internal const val LABEL_X = 26f
+internal const val LABEL_Y = 13f
+internal const val TITLE_BASELINE = 133f
+internal const val TITLE_SIZE = 56f
+internal const val META_CENTER = 175f
+internal const val META_SIZE = 24f
+internal const val FIRST_RULE = 189.5f     // Linie unter der Zeitzeile
+internal const val BODY_BASELINE = 240f    // Grundlinie der ersten Textzeile
+internal const val BODY_SIZE = 33f
+internal const val RULE_STEP = 54.55f      // Linienabstand = Zeilenhöhe
+internal const val RULE_BELOW_BASELINE = 4f
+internal const val LAST_RULE_FROM_BOTTOM = 66.4f
+internal const val PHOTOS_BOTTOM_FROM_BOTTOM = 94f
+internal const val PHOTOS_HEIGHT = 330f
+internal const val PHOTOS_WIDTH = 470f
 private const val ADD_X = 471f
 private const val ADD_TOP_FROM_BOTTOM = 109f
 private const val TRASH_X = 572f
 private const val TRASH_TOP_FROM_BOTTOM = 95f
+private const val DECORATE_X = 388f
+private const val DECORATE_TOP_FROM_BOTTOM = 92f
+private const val DECORATE_SIZE = 62f
 private const val RIBBON_X = 660f         // im Buch, nicht auf der Seite
 private const val RIBBON_Y = 4f
 
@@ -297,8 +300,14 @@ internal fun DiaryBook(
     onAddPhotos: (String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Läuft gerade „Seite gestalten“ für [entryId]? */
+    decorSession: DecorSession? = null,
+    onDecorate: () -> Unit = {},
 ) {
     val sprites = rememberDiarySprites()
+    val appContext = LocalContext.current.applicationContext
+    val decorPainter = remember(appContext) { PageDecorPainter(appContext) }
+    val decorating by rememberUpdatedState(decorSession?.active == true)
     val index = orderedEntries.indexOfFirst { it.id == entryId }
     val entry = orderedEntries.getOrNull(index)
     val next = if (index >= 0) orderedEntries.getOrNull(index + 1) else null
@@ -412,7 +421,8 @@ internal fun DiaryBook(
                     onDragEnd = { settle(tracker.calculateVelocity().x) },
                     onDragCancel = { settle(0f) },
                 ) { change, amount ->
-                    if (animating) return@detectHorizontalDragGestures
+                    // Beim Gestalten bleibt die Seite liegen.
+                    if (animating || decorating) return@detectHorizontalDragGestures
                     change.consume()
                     tracker.addPosition(change.uptimeMillis, change.position)
                     drag += amount
@@ -461,7 +471,10 @@ internal fun DiaryBook(
                     sprites = sprites,
                     viewModel = viewModel,
                     readOnly = readOnly,
-                    interactive = isOver && activeFlip == null,
+                    interactive = isOver && activeFlip == null && !decorating,
+                    decorSession = decorSession?.takeIf { it.entryId == pageEntry?.id },
+                    decorPainter = decorPainter,
+                    onDecorate = onDecorate,
                     onOpenElement = onOpenElement,
                     onAddPhotos = onAddPhotos,
                     onClose = onClose,
@@ -639,6 +652,9 @@ private fun DiaryPage(
     viewModel: TripMapViewModel,
     readOnly: Boolean,
     interactive: Boolean,
+    decorSession: DecorSession?,
+    decorPainter: PageDecorPainter,
+    onDecorate: () -> Unit,
     onOpenElement: (String) -> Unit,
     onAddPhotos: (String) -> Unit,
     onClose: () -> Unit,
@@ -667,11 +683,15 @@ private fun DiaryPage(
                     readOnly = readOnly,
                     interactive = interactive,
                     bodyScroll = bodyScroll,
+                    // Beim Gestalten sind die Symbole der Seite ausgeblendet.
+                    showTools = !readOnly && decorSession?.active != true,
+                    onDecorate = onDecorate,
                     onOpenElement = onOpenElement,
                     onAddPhotos = onAddPhotos,
                     onClose = onClose,
                 )
             }
+            PageDecorOverlay(entry.pageDecor, decorSession, decorPainter)
         }
     }
 }
@@ -708,6 +728,8 @@ private fun DiaryPageContent(
     readOnly: Boolean,
     interactive: Boolean,
     bodyScroll: ScrollState,
+    showTools: Boolean,
+    onDecorate: () -> Unit,
     onOpenElement: (String) -> Unit,
     onAddPhotos: (String) -> Unit,
     onClose: () -> Unit,
@@ -917,9 +939,20 @@ private fun DiaryPageContent(
             }
         }
 
-        if (!readOnly) {
+        if (showTools) {
             // Symbole aus der Vorlage; die Tippfläche ist etwas größer als das Bild.
             val pad = 12f * s
+            Box(
+                modifier = at(DECORATE_X * s - pad, pageHeight - DECORATE_TOP_FROM_BOTTOM * s - pad)
+                    .clickable(enabled = interactive) { onDecorate() }
+                    .padding(dp(pad)),
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_diary_decorate),
+                    contentDescription = "Seite gestalten: Sticker und Text",
+                    modifier = Modifier.size(dp(DECORATE_SIZE * s)),
+                )
+            }
             Box(
                 modifier = at(ADD_X * s - pad, iconsTop - pad)
                     .clickable(enabled = interactive) { onAddPhotos(entry.id) }

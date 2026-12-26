@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tagebuch-Sticker, erzeugt mit tools/stickers/build_stickers.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <path
+        android:pathData="M4,40l3,4l-3,4l3,4l-3,4l3,4H93l3,-4l-3,-4l3,-4l-3,-4l3,-4z"
+        android:fillColor="#D9F0D08A" />
+    <path
+        android:pathData="M10,60l10,-20M22,60l10,-20M34,60l10,-20M46,60l10,-20M58,60l10,-20M70,60l10,-20M82,60l10,-20"
+        android:strokeColor="#B3E2A53F"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

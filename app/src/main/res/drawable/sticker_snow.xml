@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tagebuch-Sticker, erzeugt mit tools/stickers/build_stickers.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <path
+        android:pathData="M50,50L50,14M42.22,17.22L50,25L57.78,17.22M50,50L81.18,32M74.5,26.87L71.65,37.5L82.28,40.35M50,50L81.18,68M82.28,59.65L71.65,62.5L74.5,73.13M50,50L50,86M57.78,82.78L50,75L42.22,82.78M50,50L18.82,68M25.5,73.13L28.35,62.5L17.72,59.65M50,50L18.82,32M17.72,40.35L28.35,37.5L25.5,26.87"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="16"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M50,50L50,14M42.22,17.22L50,25L57.78,17.22M50,50L81.18,32M74.5,26.87L71.65,37.5L82.28,40.35M50,50L81.18,68M82.28,59.65L71.65,62.5L74.5,73.13M50,50L50,86M57.78,82.78L50,75L42.22,82.78M50,50L18.82,68M25.5,73.13L28.35,62.5L17.72,59.65M50,50L18.82,32M17.72,40.35L28.35,37.5L25.5,26.87"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="12.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M50,50L50,14M42.22,17.22L50,25L57.78,17.22M50,50L81.18,32M74.5,26.87L71.65,37.5L82.28,40.35M50,50L81.18,68M82.28,59.65L71.65,62.5L74.5,73.13M50,50L50,86M57.78,82.78L50,75L42.22,82.78M50,50L18.82,68M25.5,73.13L28.35,62.5L17.72,59.65M50,50L18.82,32M17.72,40.35L28.35,37.5L25.5,26.87"
+        android:strokeColor="#3B2B20"
+        android:strokeWidth="8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M50,50L50,14M42.22,17.22L50,25L57.78,17.22M50,50L81.18,32M74.5,26.87L71.65,37.5L82.28,40.35M50,50L81.18,68M82.28,59.65L71.65,62.5L74.5,73.13M50,50L50,86M57.78,82.78L50,75L42.22,82.78M50,50L18.82,68M25.5,73.13L28.35,62.5L17.72,59.65M50,50L18.82,32M17.72,40.35L28.35,37.5L25.5,26.87"
+        android:strokeColor="#8FC0D0"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

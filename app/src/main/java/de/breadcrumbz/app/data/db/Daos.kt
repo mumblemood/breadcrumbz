@@ -157,6 +157,22 @@ interface EntryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entry: EntryEntity)
 
+    @Query("SELECT pageDecor FROM entries WHERE id = :id")
+    suspend fun pageDecorOf(id: String): String?
+
+    @Query("UPDATE entries SET pageDecor = :decor, updatedAt = :now WHERE id = :id")
+    suspend fun setPageDecor(id: String, decor: String, now: Long)
+
+    /**
+     * Speichert Titel, Text, Zeit und Ort. Die Sticker bleiben, wie sie gerade
+     * in der Datenbank stehen: Ein paralleler, älterer Stand des Eintrags kann
+     * frisch geklebte Sticker so nie überschreiben.
+     */
+    @Transaction
+    suspend fun upsertKeepingDecor(entry: EntryEntity) {
+        upsert(entry.copy(pageDecor = pageDecorOf(entry.id) ?: entry.pageDecor))
+    }
+
     @Query("DELETE FROM entries WHERE id = :id")
     suspend fun deleteById(id: String)
 

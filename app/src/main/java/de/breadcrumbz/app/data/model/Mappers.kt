@@ -124,6 +124,7 @@ fun EntryEntity.toDomain() = Entry(
     updatedAt = updatedAt,
     timeFromPhoto = timeFromPhoto,
     placeFromPhoto = placeFromPhoto,
+    pageDecor = pageDecor,
 )
 
 fun Entry.toEntity() = EntryEntity(
@@ -138,6 +139,7 @@ fun Entry.toEntity() = EntryEntity(
     updatedAt = updatedAt,
     timeFromPhoto = timeFromPhoto,
     placeFromPhoto = placeFromPhoto,
+    pageDecor = pageDecor,
 )
 
 fun PhotoEntity.toDomain() = Photo(
