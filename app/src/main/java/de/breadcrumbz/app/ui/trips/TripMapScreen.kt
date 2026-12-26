@@ -120,6 +120,7 @@ import de.breadcrumbz.app.data.route.RouteRequest
 import de.breadcrumbz.app.data.route.RoutingService
 import de.breadcrumbz.app.data.route.loadRoutes
 import de.breadcrumbz.app.data.settings.SettingsStore
+import de.breadcrumbz.app.data.share.NearbySync
 import de.breadcrumbz.app.data.share.TripShareManager
 import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.model.Stop
@@ -2096,6 +2097,12 @@ fun TripMapScreen(
                                     tripMenuExpanded = false
                                     shareDialogOpen = true
                                 },
+                            )
+                            // Platzhalter, siehe NearbySync: noch ohne Funktion.
+                            DropdownMenuItem(
+                                text = { Text("Abgleichen (kommt später)") },
+                                enabled = NearbySync.AVAILABLE,
+                                onClick = {},
                             )
                             DropdownMenuItem(
                                 text = {
