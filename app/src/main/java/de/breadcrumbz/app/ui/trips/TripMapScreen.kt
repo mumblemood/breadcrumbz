@@ -1170,6 +1170,7 @@ fun TripMapScreen(
             },
             stopIdOf = { photo -> photo.stopId ?: photo.entryId?.let { entryStopIds[it] } },
             captionTypeface = captionTypeface,
+            captionVariation = ActiveFonts.captionVariation,
         )
     }
 

@@ -95,6 +95,8 @@ class FontSet(
     val diaryTitleAscent: Float,
     /** Titelschrift für die Polaroids auf der Karte. */
     @FontRes val captionRes: Int,
+    /** Strichstärke dazu; Nunito wäre ohne Angabe hauchdünn. */
+    val captionVariation: String? = null,
 )
 
 private val fontSets: Map<FontChoice, FontSet> = FontChoice.entries.associateWith { choice ->
@@ -110,7 +112,10 @@ private val fontSets: Map<FontChoice, FontSet> = FontChoice.entries.associateWit
                 CourierPrime, 0.72f, CourierPrime, 0.92f, CourierPrime, 0.7f, 0.781f,
                 R.font.courier_prime_bold,
             )
-        FontChoice.SCHLICHT -> FontSet(Nunito, 0.76f, Nunito, 1f, Nunito, 0.74f, 1.011f, R.font.nunito)
+        FontChoice.SCHLICHT -> FontSet(
+            Nunito, 0.76f, Nunito, 1f, Nunito, 0.74f, 1.011f,
+            R.font.nunito, "'wght' 600",
+        )
     }
 }
 
