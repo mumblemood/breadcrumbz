@@ -50,6 +50,11 @@ veröffentlicht.
   legst du Einträge mit Titel und Text an. Mehrere Einträge pro Tag sind möglich.
   Datum und Ort kommen auf Wunsch aus dem ersten Foto; was du selbst einträgst,
   bleibt erhalten.
+- **Reise-Rückblick:** Die letzte Seite im Tagebuch zeigt die Reise in Zahlen:
+  Tage, Orte, Fotos, Einträge und Kilometer je Verkehrsmittel. Du erreichst sie
+  durch Blättern oder über das Reise-Menü.
+- **Weltkarte:** Der Globus auf der Startseite zeigt alle eigenen Reisen auf
+  einer Weltkarte, besuchte Länder sind eingefärbt. Das geht ohne Internet.
 - **Zeitleiste nutzen:** Der Bereich unter der Karte ordnet alles nach Tagen und
   Uhrzeiten. Die Tage sind nummeriert, das Datum steht am Rand. Unten liegt eine
   Scrollbar zum Springen und Ziehen. Mit längerem Halten kannst du Fotos und

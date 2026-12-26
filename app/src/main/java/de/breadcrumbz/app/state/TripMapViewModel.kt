@@ -31,6 +31,8 @@ import de.breadcrumbz.app.domain.util.photoOriginal
 import de.breadcrumbz.app.domain.util.pinHosts
 import de.breadcrumbz.app.domain.util.fittingTimeForNewStop
 import de.breadcrumbz.app.domain.util.routeVisits
+import de.breadcrumbz.app.domain.util.TripRecap
+import de.breadcrumbz.app.domain.util.tripRecap
 import de.breadcrumbz.app.domain.util.segmentKey
 import de.breadcrumbz.app.domain.util.TimedPlace
 import de.breadcrumbz.app.domain.util.estimatePlace
@@ -316,6 +318,15 @@ class TripMapViewModel(
         }
         meters / 1_000.0
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0.0)
+
+    /** Zahlen für die Rückblick-Seite am Ende des Tagebuchs. */
+    val recap: StateFlow<TripRecap?> = combine(
+        stops, allEntries, photos, segmentModes, trip,
+    ) { stopList, entryList, photoList, modes, currentTrip ->
+        currentTrip?.let {
+            tripRecap(it, stopList, entryList, photoList, modes.associate { mode -> mode.id to mode.mode })
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _pendingPhotoId = MutableStateFlow<String?>(null)
     val pendingPhotoId: StateFlow<String?> = _pendingPhotoId.asStateFlow()
