@@ -9,7 +9,7 @@ class JpegPdfWriterTest {
     private fun pdf(pages: Int): String {
         val out = ByteArrayOutputStream()
         JpegPdfWriter(out, "Äpfel").use { pdf ->
-            repeat(pages) { pdf.addPage(byteArrayOf(-1, -40, it.toByte(), -39 + 0), 10, 20, 419.53f, 750f) }
+            repeat(pages) { pdf.addPage(byteArrayOf(-1, -40, it.toByte(), -39), 10, 20, 419.53f, 750f) }
             pdf.finish()
         }
         return out.toString(Charsets.ISO_8859_1.name())
