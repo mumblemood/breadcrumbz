@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Wetter-Symbol fürs Tagebuch, Strich-Symbol in Tinte; die Farbe setzt der Code über tint. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M7,15H17.5A4,4 0 0 0 18,7.03A6,6 0 0 0 6.6,7.52A3.75,3.75 0 0 0 7,15ZM8.5,18L7.5,21M12.5,18L11.5,21M16.5,18L15.5,21"
+        android:strokeColor="#FF3B2B20"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

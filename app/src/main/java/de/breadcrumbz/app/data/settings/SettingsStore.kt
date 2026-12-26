@@ -21,6 +21,15 @@ class SettingsStore(context: Context) {
         _onlineRouting.value = enabled
     }
 
+    private val _weather = MutableStateFlow(prefs.getBoolean(KEY_WEATHER, true))
+    /** Wetter in Tagebucheinträgen zeigen und bei Bedarf laden. */
+    val weather: StateFlow<Boolean> = _weather.asStateFlow()
+
+    fun setWeather(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WEATHER, enabled).apply()
+        _weather.value = enabled
+    }
+
     /** Name, mit dem verschickte Reisen beim Empfänger angezeigt werden. */
     var senderName: String
         get() = prefs.getString(KEY_SENDER_NAME, "").orEmpty()
@@ -63,6 +72,7 @@ class SettingsStore(context: Context) {
 
     private companion object {
         const val KEY_ONLINE_ROUTING = "online_routing"
+        const val KEY_WEATHER = "diary_weather"
         const val KEY_SENDER_NAME = "sender_name"
         const val KEY_AUTO_UPDATE_CHECK = "auto_update_check"
         const val KEY_LAST_UPDATE_CHECK = "last_update_check"

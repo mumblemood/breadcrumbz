@@ -31,6 +31,8 @@ import de.breadcrumbz.app.data.settings.SettingsStore
 import de.breadcrumbz.app.data.update.AppUpdater
 import de.breadcrumbz.app.data.place.PlaceNameRefresher
 import de.breadcrumbz.app.data.place.PlaceNameResolver
+import de.breadcrumbz.app.data.weather.WeatherService
+import de.breadcrumbz.app.data.weather.WeatherStore
 import de.breadcrumbz.app.data.repository.RoomBreadcrumbzRepository
 import de.breadcrumbz.app.domain.repository.BreadcrumbzRepository
 import kotlinx.coroutines.CoroutineScope
@@ -143,6 +145,11 @@ class AppContainer(context: Context) {
     val routingService = RoutingService(
         // Bleibt nach einem Neustart erhalten, landet aber in keinem Backup.
         RouteStore(File(appContext.noBackupFilesDir, "routes")),
+    )
+
+    /** Wetter fürs Tagebuch; gespeichert auf dem Handy, aber in keinem Backup. */
+    val weatherService = WeatherService(
+        WeatherStore(File(appContext.noBackupFilesDir, "weather.txt")),
     )
 
     private val placeRefresher = PlaceNameRefresher(stopDao, tripDao, placeNameResolver)

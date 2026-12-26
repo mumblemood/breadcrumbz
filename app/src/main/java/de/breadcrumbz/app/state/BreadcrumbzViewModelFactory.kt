@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import de.breadcrumbz.app.data.photo.InternalPhotoStore
 import de.breadcrumbz.app.data.place.PlaceNameResolver
 import de.breadcrumbz.app.data.settings.SettingsStore
+import de.breadcrumbz.app.data.weather.WeatherService
 import de.breadcrumbz.app.domain.repository.BreadcrumbzRepository
 
 class BreadcrumbzViewModelFactory(
@@ -12,6 +13,7 @@ class BreadcrumbzViewModelFactory(
     private val photoStore: InternalPhotoStore,
     private val placeNameResolver: PlaceNameResolver,
     private val settingsStore: SettingsStore,
+    private val weatherService: WeatherService,
     private val tripId: String? = null,
 ) : ViewModelProvider.Factory {
 
@@ -24,7 +26,8 @@ class BreadcrumbzViewModelFactory(
             modelClass.isAssignableFrom(TripMapViewModel::class.java) && tripId != null ->
                 return TripMapViewModel(
                     // Empfangene Reisen: alle Änderungen werden hier abgefangen.
-                    ReceivedTripGuard(repository, tripId), photoStore, placeNameResolver, settingsStore, tripId,
+                    ReceivedTripGuard(repository, tripId), photoStore, placeNameResolver, settingsStore,
+                    weatherService, tripId,
                 ) as T
         }
         throw IllegalArgumentException("Unbekanntes ViewModel: $modelClass")
