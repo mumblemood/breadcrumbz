@@ -39,6 +39,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import de.breadcrumbz.app.ui.theme.InkIconTint
 import de.breadcrumbz.app.ui.theme.Sepia
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.runtime.getValue
@@ -62,8 +63,8 @@ import de.breadcrumbz.app.data.update.AppUpdater
 import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.model.Trip
 import de.breadcrumbz.app.state.TripsViewModel
-import de.breadcrumbz.app.ui.theme.PaperCard
 import de.breadcrumbz.app.ui.theme.PaperAlertDialog
+import de.breadcrumbz.app.ui.theme.PaperCard
 import de.breadcrumbz.app.ui.theme.SealRed
 import de.breadcrumbz.app.ui.theme.SealRedDark
 import kotlinx.coroutines.Dispatchers
@@ -92,11 +93,13 @@ fun TripsScreen(
     settingsStore: SettingsStore,
     updater: AppUpdater,
     showUpdates: Boolean,
+    onOpenWorldMap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val overviews by viewModel.overviews.collectAsStateWithLifecycle()
     val onlineRouting by settingsStore.onlineRouting.collectAsStateWithLifecycle()
     val weather by settingsStore.weather.collectAsStateWithLifecycle()
+    val appLook by settingsStore.look.collectAsStateWithLifecycle()
     val autoUpdateCheck by settingsStore.autoUpdateCheck.collectAsStateWithLifecycle()
     val sortedTrips = remember(overviews) {
         // Neueste Reise zuerst, nach dem Reisedatum. Leere Reisen: wann angelegt.
@@ -111,6 +114,7 @@ fun TripsScreen(
     var backupRunning by remember { mutableStateOf(false) }
     var importRunning by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(false) }
+    var showLook by remember { mutableStateOf(false) }
     var showEditor by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var titleInput by rememberSaveable { mutableStateOf("") }
@@ -173,13 +177,19 @@ fun TripsScreen(
                     Icon(
                         painter = painterResource(R.drawable.ic_compass),
                         contentDescription = null,
-                        tint = Color.Unspecified,
+                        tint = InkIconTint,
                         modifier = Modifier
                             .padding(start = 12.dp, end = 4.dp)
                             .size(34.dp),
                     )
                 },
                 actions = {
+                    IconButton(onClick = onOpenWorldMap) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_globe),
+                            contentDescription = "Weltkarte aller Reisen",
+                        )
+                    }
                     // Neue Reise: rotes Siegel oben rechts.
                     IconButton(
                         onClick = { viewModel.createTrip(onOpenTrip) },
@@ -211,6 +221,13 @@ fun TripsScreen(
                                 onClick = {
                                     menuExpanded = false
                                     showSettings = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Aussehen") },
+                                onClick = {
+                                    menuExpanded = false
+                                    showLook = true
                                 },
                             )
                             DropdownMenuItem(
@@ -319,6 +336,16 @@ fun TripsScreen(
                 }
             },
             confirmButton = {},
+        )
+    }
+
+    if (showLook) {
+        LookDialog(
+            title = "Aussehen",
+            chosen = appLook,
+            inherited = null,
+            onChange = { settingsStore.setLook(it) },
+            onDismiss = { showLook = false },
         )
     }
 

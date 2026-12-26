@@ -113,26 +113,30 @@ import de.breadcrumbz.app.domain.model.Entry
 import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.util.PhotoOriginal
+import de.breadcrumbz.app.domain.util.TripRecap
 import de.breadcrumbz.app.domain.util.haversineMeters
 import de.breadcrumbz.app.state.TripMapViewModel
 import de.breadcrumbz.app.ui.map.PlacePinIcon
+import de.breadcrumbz.app.ui.theme.ActiveFonts
 import de.breadcrumbz.app.ui.theme.BodyFont
 import de.breadcrumbz.app.ui.theme.HandFont
+import de.breadcrumbz.app.ui.theme.Ink
+import de.breadcrumbz.app.ui.theme.NoteFrame
+import de.breadcrumbz.app.ui.theme.NotePaper
 import de.breadcrumbz.app.ui.theme.PaperAlertDialog
+import de.breadcrumbz.app.ui.theme.PhotoEmpty
+import de.breadcrumbz.app.ui.theme.PhotoInk
 import de.breadcrumbz.app.ui.theme.PolaroidWhite
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// Feste Papier-Optik: Diese Farben gelten unabhängig vom Systemthema (hell/dunkel).
-private val paper = Color(0xFFF6EFE1)
-private val pageEdge = Color(0xFFCDBB9C)
-
-private val ink = Color(0xFF3B2B20)
-private val frame = Color(0xFFDCCDB4)
-// Handschrift aus der App selbst (Caveat) – sieht auf allen Geräten gleich aus.
-private val comic = HandFont
+// Papier und Tinte des geltenden Themes; das große Foto ist immer ein heller Abzug.
+private val paper: Color get() = NotePaper
+private val ink: Color get() = Ink
+private val frame: Color get() = NoteFrame
+private val photoPaper = Color(0xFFF6EFE1)
 
 /** TextButton mit Lesbarkeit auf dem festen Papierhintergrund. */
 @Composable
@@ -256,15 +260,15 @@ private fun PhotoPolaroidDetail(
                 translationY = pan.y,
             )
             .clip(RoundedCornerShape(4.dp))
-            .background(paper)
-            .border(3.dp, ink, RoundedCornerShape(4.dp)),
+            .background(photoPaper)
+            .border(3.dp, PhotoInk, RoundedCornerShape(4.dp)),
         image = {
             Box(
                 modifier = Modifier
                     // Gleiches Format wie auf Karte, zl und im Notizbuch.
                     .size(width = imageWidth, height = imageWidth / photoAspect)
                     .clip(RoundedCornerShape(2.dp))
-                    .background(Color(0xFFE7DAC2))
+                    .background(PhotoEmpty)
                     .clickable(enabled = !readOnly) {
                         if (editingTitle) {
                             editingTitle = false
@@ -282,7 +286,7 @@ private fun PhotoPolaroidDetail(
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
-                    Text("Foto konnte nicht geladen werden", color = ink)
+                    Text("Foto konnte nicht geladen werden", color = PhotoInk)
                 }
             }
         },
@@ -304,9 +308,9 @@ private fun PhotoPolaroidDetail(
                         },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.titleMedium.copy(
-                            color = ink,
-                            fontFamily = comic,
-                            fontSize = 24.sp,
+                            color = PhotoInk,
+                            fontFamily = HandFont,
+                            fontSize = (24f * ActiveFonts.titleScale).sp,
                             textAlign = TextAlign.Center,
                         ),
                         modifier = Modifier
@@ -316,9 +320,9 @@ private fun PhotoPolaroidDetail(
                 } else {
                     Text(
                         text = titleDraft.ifBlank { "Titel" },
-                        color = if (titleIsEmpty) ink.copy(alpha = 0.55f) else ink,
-                        fontFamily = comic,
-                        fontSize = 24.sp,
+                        color = if (titleIsEmpty) PhotoInk.copy(alpha = 0.55f) else PhotoInk,
+                        fontFamily = HandFont,
+                        fontSize = (24f * ActiveFonts.titleScale).sp,
                         fontStyle = if (titleIsEmpty) FontStyle.Italic else FontStyle.Normal,
                         style = MaterialTheme.typography.titleMedium,
                         textAlign = TextAlign.Center,
@@ -328,7 +332,7 @@ private fun PhotoPolaroidDetail(
                 Spacer(Modifier.height(8.dp))
                 // Ort und Zeitpunkt ganz unten, in einer Zeile und bewusst blasser
                 // als der Titel – sie sollen nicht vom Foto ablenken.
-                val metaInk = ink.copy(alpha = 0.55f)
+                val metaInk = PhotoInk.copy(alpha = 0.55f)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -413,6 +417,8 @@ fun FullscreenElement(
     onPhotoAction: (String, PhotoAction) -> Unit = { _, _ -> },
     /** Aktuelles Titelbild der Reise – dafür kein „Titelbild“-Knopf. */
     coverPhotoId: String? = null,
+    /** Rückblick als letzte Seite im Tagebuch; null = noch nichts zu zeigen. */
+    recap: TripRecap? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -432,6 +438,7 @@ fun FullscreenElement(
     val orderedEntries = remember(entries) {
         entries.sortedWith(compareBy<Entry>({ it.entryAt ?: Long.MAX_VALUE }, { it.createdAt }))
     }
+    val bookPages = if (recap == null) orderedEntries else orderedEntries + recapPage
 
     Dialog(
         onDismissRequest = onClose,
@@ -488,11 +495,11 @@ fun FullscreenElement(
             },
         ) {
             val diaryEntryId = elementKey.removePrefix("entry-")
-            if (entryOnly && orderedEntries.any { it.id == diaryEntryId }) {
+            if (entryOnly && bookPages.any { it.id == diaryEntryId }) {
                 // Das Tagebuch: aufgeschlagenes Lederbuch, Seiten blättern mit dem Finger.
                 DiaryBook(
                     entryId = diaryEntryId,
-                    orderedEntries = orderedEntries,
+                    orderedEntries = bookPages,
                     stops = stops,
                     photos = photos,
                     photoBitmap = photoBitmap,
@@ -501,6 +508,7 @@ fun FullscreenElement(
                     onOpenElement = onOpenElement,
                     onAddPhotos = onAddPhotos,
                     onClose = onClose,
+                    recap = recap,
                     // Oben liegend und so hoch, dass es die zl nur zu etwa 30 % verdeckt.
                     modifier = Modifier
                         .fillMaxWidth()

@@ -31,6 +31,10 @@ data class TripEntity(
     val receivedFrom: String? = null,
     /** v14: Zeitpunkt des Empfangs. */
     val receivedAt: Long? = null,
+    /** v20: eigenes Aussehen der Reise, null = wie die App. */
+    val theme: String? = null,
+    /** v20: eigene Schrift der Reise, null = passend zum Theme. */
+    val font: String? = null,
 )
 
 @Entity(

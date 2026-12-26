@@ -47,16 +47,21 @@ import androidx.compose.ui.unit.sp
 import de.breadcrumbz.app.R
 import de.breadcrumbz.app.data.photo.PhotoImporter
 import de.breadcrumbz.app.state.TripOverview
+import de.breadcrumbz.app.ui.theme.ActiveFonts
 import de.breadcrumbz.app.ui.theme.BodyFont
 import de.breadcrumbz.app.ui.theme.HandFont
 import de.breadcrumbz.app.ui.theme.Ink
+import de.breadcrumbz.app.ui.theme.InkIconTint
 import de.breadcrumbz.app.ui.theme.Paper
 import de.breadcrumbz.app.ui.theme.PaperCard
 import de.breadcrumbz.app.ui.theme.ParchmentEdge
+import de.breadcrumbz.app.ui.theme.PhotoFrame
 import de.breadcrumbz.app.ui.theme.PolaroidWhite
 import de.breadcrumbz.app.ui.theme.RiverBlue
 import de.breadcrumbz.app.ui.theme.SealRed
 import de.breadcrumbz.app.ui.theme.Sepia
+import de.breadcrumbz.app.ui.theme.themedCorner
+import de.breadcrumbz.app.ui.theme.themedLine
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -82,7 +87,7 @@ fun TripMapCard(
     onOpen: () -> Unit,
     onEdit: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(16.dp.themedCorner)
     val coverBitmap = remember(coverPath) {
         coverPath?.let { PhotoImporter.decode(it, sampleSize = 4) }?.asImageBitmap()
     }
@@ -94,7 +99,7 @@ fun TripMapCard(
             .shadow(6.dp, shape)
             .clip(shape)
             .background(PaperCard)
-            .border(2.dp, Ink, shape)
+            .border(2.dp.themedLine, Ink, shape)
             .combinedClickable(onClick = onOpen, onLongClick = onEdit),
     ) {
         if (hasMap) {
@@ -138,7 +143,7 @@ fun TripMapCard(
                 Icon(
                     painter = painterResource(R.drawable.ic_compass),
                     contentDescription = null,
-                    tint = Color.Unspecified,
+                    tint = InkIconTint,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(10.dp)
@@ -155,7 +160,7 @@ fun TripMapCard(
                             .rotate(-4f)
                             .shadow(5.dp)
                             .background(PolaroidWhite)
-                            .border(1.dp, ParchmentEdge)
+                            .border(1.dp, PhotoFrame)
                             .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 16.dp),
                     ) {
                         Image(
@@ -172,7 +177,7 @@ fun TripMapCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.dp)
+                    .height(2.dp.themedLine)
                     .background(Ink),
             )
 
@@ -195,7 +200,7 @@ fun TripMapCard(
                         color = if (overview.trip.title.isBlank()) Sepia else Ink,
                         fontFamily = HandFont,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 28.sp,
+                        fontSize = (28f * ActiveFonts.titleScale).sp,
                         lineHeight = 30.sp,
                         fontStyle = if (overview.trip.titleIsAuto) FontStyle.Italic else FontStyle.Normal,
                         maxLines = 2,

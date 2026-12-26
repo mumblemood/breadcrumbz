@@ -14,9 +14,13 @@ import de.breadcrumbz.app.domain.util.chronologicalStops
 import de.breadcrumbz.app.domain.util.haversineMeters
 import de.breadcrumbz.app.domain.util.routeVisits
 import de.breadcrumbz.app.domain.util.tripTimeRange
+import de.breadcrumbz.app.domain.util.VisitedPlace
+import de.breadcrumbz.app.domain.util.visitedPlaces
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -36,6 +40,8 @@ data class TripOverview(
     val distanceKm: Double = 0.0,
     /** Alle Pins in Reisereihenfolge (mit An-/Abreise) – für die echte Mini-Karte. */
     val routeStops: List<Stop> = emptyList(),
+    /** Pins und Fotos der Reise – daraus entstehen die Länder der Weltkarte. */
+    val visitedPlaces: List<VisitedPlace> = emptyList(),
 )
 
 class TripsViewModel(
@@ -90,9 +96,19 @@ class TripsViewModel(
                 routePoints = ordered.map { it.latitude to it.longitude },
                 distanceKm = meters / 1_000.0,
                 routeStops = visits,
+                visitedPlaces = visitedPlaces(tripStops, tripEntries, tripPhotos),
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * Aussehen aller Reisen. Bleibt auch bei offener Reise aktuell, ohne dafür
+     * wie [overviews] alle Pins und Fotos neu zu rechnen.
+     */
+    val tripLooks = repository.observeTrips()
+        .map { trips -> trips.associate { it.id to it.look } }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     fun photoPath(fileName: String): String = photoStore.fileFor(fileName).absolutePath
 

@@ -1,7 +1,7 @@
 # Breadcrumbz
 
 <!-- download:start (wird nach jedem Build automatisch ersetzt, nicht von Hand ändern) -->
-**[⬇ Breadcrumbz v0.67 herunterladen](https://github.com/mumblemood/breadcrumbz/releases/download/latest/Breadcrumbz_v0.67.apk)**
+**[⬇ Breadcrumbz v0.70 herunterladen](https://github.com/mumblemood/breadcrumbz/releases/download/latest/Breadcrumbz_v0.70.apk)**
 <!-- download:end -->
 
 Breadcrumbz ist eine quelloffene Android-App zum Dokumentieren von Reisen,
@@ -54,12 +54,19 @@ veröffentlicht.
   und Temperatur, auch bei alten Reisen. Die Daten kommen von
   [Open-Meteo](https://open-meteo.com/) (CC BY 4.0); gesendet werden nur das Datum
   und der auf etwa 1 km gerundete Ort. In den Einstellungen lässt es sich ausschalten.
+- **Reise-Rückblick:** Die letzte Seite im Tagebuch zeigt die Reise in Zahlen:
+  Tage, Orte, Fotos, Einträge und Kilometer je Verkehrsmittel. Du erreichst sie
+  durch Blättern oder über das Reise-Menü.
+- **Weltkarte:** Der Globus auf der Startseite zeigt alle eigenen Reisen auf
+  einer Weltkarte, besuchte Länder sind eingefärbt. Das geht ohne Internet.
 - **Zeitleiste nutzen:** Der Bereich unter der Karte ordnet alles nach Tagen und
   Uhrzeiten. Die Tage sind nummeriert, das Datum steht am Rand. Unten liegt eine
   Scrollbar zum Springen und Ziehen. Mit längerem Halten kannst du Fotos und
   Pins in einen Eintrag ziehen oder Einträge auf der Karte neu verorten.
   Tippen auf ein Foto richtet Karte und Zeitleiste danach aus und markiert es
   mit einem leichten Leuchten.
+- **Aussehen wählen:** Im Menü der Reiseliste stellst du unter „Aussehen“ Theme
+  und Schrift der App ein. Jede Reise kann über ihr eigenes Menü davon abweichen.
 - **Details ansehen:** Ein Tippen auf ein Foto, einen Pin oder einen Eintrag
   öffnet die Detailansicht. Dort kannst du Titel und Text bearbeiten, Bilder
   einzeln ansehen oder das Original im Android-Bildviewer öffnen. Geschlossen

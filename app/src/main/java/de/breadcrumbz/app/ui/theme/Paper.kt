@@ -77,12 +77,12 @@ fun PaperIconButton(
         modifier = modifier
             .size(44.dp)
             .background(PaperCard, CircleShape)
-            .border(2.dp, Ink, CircleShape),
+            .border(2.dp.themedLine, Ink, CircleShape),
     ) {
         Icon(
             painter = painterResource(icon),
             contentDescription = contentDescription,
-            tint = if (keepIconColors) Color.Unspecified else Ink,
+            tint = if (keepIconColors) InkIconTint else Ink,
             modifier = Modifier.size(24.dp),
         )
     }
@@ -113,9 +113,9 @@ fun PaperAlertDialog(
             Column(
                 modifier = Modifier
                     .padding(top = 8.dp)
-                    .shadow(10.dp, RoundedCornerShape(18.dp))
-                    .background(PaperCard, RoundedCornerShape(18.dp))
-                    .border(2.dp, Ink, RoundedCornerShape(18.dp))
+                    .shadow(10.dp, RoundedCornerShape(18.dp.themedCorner))
+                    .background(PaperCard, RoundedCornerShape(18.dp.themedCorner))
+                    .border(2.dp.themedLine, Ink, RoundedCornerShape(18.dp.themedCorner))
                     .padding(start = 22.dp, end = 22.dp, top = 24.dp, bottom = 12.dp),
             ) {
                 CompositionLocalProvider(LocalContentColor provides Ink) {
@@ -145,7 +145,7 @@ fun PaperAlertDialog(
                 }
             }
             // Klebeband oben in der Mitte – liegt über der Kante des Zettels.
-            Box(
+            if (ActiveLook.current.theme.tape) Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .offset(y = (-2).dp)
