@@ -100,6 +100,7 @@ import de.breadcrumbz.app.domain.util.TripRecap
 import de.breadcrumbz.app.state.TripMapViewModel
 import de.breadcrumbz.app.ui.map.PlacePinIcon
 import de.breadcrumbz.app.ui.map.PolaroidFormat
+import de.breadcrumbz.app.ui.theme.ActiveFonts
 import de.breadcrumbz.app.ui.theme.BodyFont
 import de.breadcrumbz.app.ui.theme.PaperAlertDialog
 import de.breadcrumbz.app.ui.theme.TitleScriptFont
@@ -748,7 +749,7 @@ private fun DiaryPageContent(
         TextStyle(
             color = bookInk,
             fontFamily = TitleScriptFont,
-            fontSize = (TITLE_SIZE * s).toSp(),
+            fontSize = (TITLE_SIZE * s * ActiveFonts.diaryTitleScale).toSp(),
         )
     }
     val bodyStyle = with(density) {
@@ -756,7 +757,7 @@ private fun DiaryPageContent(
             color = bookInk,
             fontFamily = BodyFont,
             fontWeight = FontWeight.Medium,
-            fontSize = (BODY_SIZE * s).toSp(),
+            fontSize = (BODY_SIZE * s * ActiveFonts.bodyScale).toSp(),
             lineHeight = (RULE_STEP * s).toSp(),
         )
     }
@@ -766,7 +767,7 @@ private fun DiaryPageContent(
             fontFamily = BodyFont,
             fontWeight = FontWeight.Medium,
             fontStyle = FontStyle.Italic,
-            fontSize = (META_SIZE * s).toSp(),
+            fontSize = (META_SIZE * s * ActiveFonts.bodyScale).toSp(),
         )
     }
     // Abstand Feldoberkante → erste Grundlinie; nach dem ersten Messen exakt.
@@ -812,7 +813,7 @@ private fun DiaryPageContent(
 
     Box(Modifier.fillMaxSize()) {
         // Titel in Handschrift; rechts bleibt das Lesebändchen frei.
-        val titleAscent = 0.894f * TITLE_SIZE * s
+        val titleAscent = ActiveFonts.diaryTitleAscent * ActiveFonts.diaryTitleScale * TITLE_SIZE * s
         BasicTextField(
             value = titleDraft,
             onValueChange = {

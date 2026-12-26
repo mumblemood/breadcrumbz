@@ -165,12 +165,21 @@ import de.breadcrumbz.app.ui.map.TrackOverlay
 import de.breadcrumbz.app.ui.map.TrackPath
 import de.breadcrumbz.app.ui.map.TimelineTab
 import de.breadcrumbz.app.ui.map.VerticalTimeline
+import de.breadcrumbz.app.ui.theme.ActiveFonts
+import de.breadcrumbz.app.ui.theme.ActiveLook
+import de.breadcrumbz.app.ui.theme.AppTheme
+import de.breadcrumbz.app.ui.theme.Copper
 import de.breadcrumbz.app.ui.theme.Ink
+import de.breadcrumbz.app.ui.theme.InkIconTint
+import de.breadcrumbz.app.ui.theme.MutedInk
+import de.breadcrumbz.app.ui.theme.PhotoEmpty
+import de.breadcrumbz.app.ui.theme.resolveLook
+import de.breadcrumbz.app.ui.theme.tileMatrix
 import androidx.compose.ui.draw.shadow
-import de.breadcrumbz.app.ui.theme.Parchment
 import de.breadcrumbz.app.ui.theme.PaperAlertDialog
 import de.breadcrumbz.app.ui.theme.PaperCard
 import de.breadcrumbz.app.ui.theme.PaperIconButton
+import de.breadcrumbz.app.ui.theme.Parchment
 import de.breadcrumbz.app.ui.theme.SealRed
 import de.breadcrumbz.app.ui.theme.SealRedDark
 import de.breadcrumbz.app.ui.theme.Sepia
@@ -235,21 +244,8 @@ private fun contrastTiles() = XYTileSource(
     "© OpenStreetMap-Mitwirkende, HOT",
 )
 
-/**
- * Färbt die OSM-Kacheln wie eine alte Papierkarte: Sepia-Mischung, Weiß wird
- * zum Papierton #F4E9D2, Schwarz bleibt Schwarz. Die Kacheln selbst bleiben
- * unverändert, es ist nur ein Farbfilter beim Zeichnen.
- */
-internal fun paperTileFilter() = ColorMatrixColorFilter(
-    ColorMatrix(
-        floatArrayOf(
-            0.534f, 0.339f, 0.083f, 0f, 0f,
-            0.158f, 0.680f, 0.076f, 0f, 0f,
-            0.128f, 0.250f, 0.445f, 0f, 0f,
-            0f, 0f, 0f, 1f, 0f,
-        ),
-    ),
-)
+/** Färbt die OSM-Kacheln passend zum Theme, siehe [tileMatrix]. */
+internal fun tileFilter(theme: AppTheme) = ColorMatrixColorFilter(ColorMatrix(tileMatrix(theme)))
 
 /** Ein gemeinsames Ziel für beide Richtungen der Karten-/Zeitleisten-Synchronisation. */
 private data class SyncTarget(
@@ -589,6 +585,7 @@ fun TripMapScreen(
     /** Element, für das Stapel gerade automatisch aufgefächert sind. */
     var autoStackKey by remember { mutableStateOf<String?>(null) }
     var coverPickerOpen by remember { mutableStateOf(false) }
+    var lookPickerOpen by remember { mutableStateOf(false) }
     var segmentDialog by remember { mutableStateOf<SegmentDialog?>(null) }
     var defaultModePickerOpen by remember { mutableStateOf(false) }
     // Überlebt auch, wenn Android die App während der Fotoauswahl beendet.
@@ -612,7 +609,9 @@ fun TripMapScreen(
     var editingTitle by remember { mutableStateOf(false) }
     var titleDraft by remember { mutableStateOf("") }
     var tripMenuExpanded by remember { mutableStateOf(false) }
+    val look = ActiveLook.current
     var appliedOverlayMode by remember { mutableStateOf<OverlayMode?>(null) }
+    var appliedTheme by remember { mutableStateOf<AppTheme?>(null) }
     val keyboardController = LocalSoftwareKeyboardController.current
 
     val thumbnails = rememberThumbnails(viewModel, photos)
@@ -1118,12 +1117,13 @@ fun TripMapScreen(
     val entryStopIds = remember(allEntries) {
         allEntries.associate { it.id to it.stopId }
     }
-    val captionTypeface = remember(context) {
-        runCatching { ResourcesCompat.getFont(context, R.font.caveat) }.getOrNull()
+    val captionFont = ActiveFonts.captionRes
+    val captionTypeface = remember(context, captionFont) {
+        runCatching { ResourcesCompat.getFont(context, captionFont) }.getOrNull()
     }
     val polaroidOverlay = remember(
         placedPhotos, viewModel, frontPhotoId, stackPhotoIds, highlightedPhotoId,
-        entryStopIds, captionTypeface, readOnly, stackAtZoom, stackByTap,
+        entryStopIds, captionTypeface, readOnly, stackAtZoom, stackByTap, look,
     ) {
         PolaroidOverlay(
             photos = placedPhotos,
@@ -1172,6 +1172,7 @@ fun TripMapScreen(
             },
             stopIdOf = { photo -> photo.stopId ?: photo.entryId?.let { entryStopIds[it] } },
             captionTypeface = captionTypeface,
+            captionVariation = ActiveFonts.captionVariation,
         )
     }
 
@@ -1443,7 +1444,7 @@ fun TripMapScreen(
     }
 
     val trackOverlay = remember(routeLines) { TrackOverlay(trackPaths.toList()) }
-    val stampOverlay = remember(routeLines, stampModes) {
+    val stampOverlay = remember(routeLines, stampModes, look) {
         val icons = stampModes.values.toSet().associateWith { mode ->
             ContextCompat.getDrawable(context, mode.iconRes())?.mutate()
                 ?.apply { setTint(Ink.toArgb()) }
@@ -2140,7 +2141,11 @@ fun TripMapScreen(
                                         if (trip?.overlayMode == OverlayMode.POSTER) {
                                             "Karte: Kontrast"
                                         } else {
-                                            "Karte: Altes Papier"
+                                            if (look.theme == AppTheme.REISEKARTE) {
+                                                "Karte: Altes Papier"
+                                            } else {
+                                                "Karte: ${look.theme.label}"
+                                            }
                                         },
                                     )
                                 },
@@ -2153,6 +2158,13 @@ fun TripMapScreen(
                                             OverlayMode.POSTER
                                         },
                                     )
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Aussehen dieser Reise") },
+                                onClick = {
+                                    tripMenuExpanded = false
+                                    lookPickerOpen = true
                                 },
                             )
                             DropdownMenuItem(
@@ -2219,12 +2231,16 @@ fun TripMapScreen(
                             view.setTileSource(
                                 if (mode == OverlayMode.POSTER) contrastTiles() else standardTiles(),
                             )
-                            // Standard = alte Papierkarte (Sepia-Filter auf den
-                            // OSM-Kacheln). Kontrast bleibt farbig und gut lesbar.
+                        }
+                        if (appliedOverlayMode != mode || appliedTheme != look.theme) {
+                            // Standard = Farben des Themes (Reisekarte: altes Papier).
+                            // Kontrast bleibt farbig und gut lesbar.
                             view.overlayManager.tilesOverlay.setColorFilter(
-                                if (mode == OverlayMode.POSTER) null else paperTileFilter(),
+                                if (mode == OverlayMode.POSTER) null else tileFilter(look.theme),
                             )
                             appliedOverlayMode = mode
+                            appliedTheme = look.theme
+                            view.invalidate()
                         }
 
                         if (!didCenter && view.height > 0 &&
@@ -2342,7 +2358,7 @@ fun TripMapScreen(
                         Icon(
                             painter = painterResource(R.drawable.ic_fit_all),
                             contentDescription = "Ganze Reise vollständig anzeigen",
-                            tint = Color.Unspecified,
+                            tint = InkIconTint,
                             modifier = Modifier.size(26.dp),
                         )
                     }
@@ -2803,7 +2819,7 @@ fun TripMapScreen(
                                 Text(
                                     it,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF6B5A48),
+                                    color = MutedInk,
                                 )
                             }
                         }
@@ -2812,7 +2828,7 @@ fun TripMapScreen(
                                 "Rückweg zum Parkplatz, automatisch ergänzt. Das Häkchen " +
                                     "„Parkplatz“ am Pin schaltet ihn ab.",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF6B5A48),
+                                color = MutedInk,
                                 modifier = Modifier.padding(top = 6.dp),
                             )
                         }
@@ -2835,6 +2851,20 @@ fun TripMapScreen(
             )
         }
         null -> Unit
+    }
+
+    if (lookPickerOpen) {
+        val current = trip
+        if (current != null) {
+            val appLook by settingsStore.look.collectAsStateWithLifecycle()
+            LookDialog(
+                title = "Aussehen dieser Reise",
+                chosen = current.look,
+                inherited = resolveLook(appLook, null),
+                onChange = { viewModel.setLook(it) },
+                onDismiss = { lookPickerOpen = false },
+            )
+        }
     }
 
     if (coverPickerOpen) {
@@ -2864,9 +2894,9 @@ fun TripMapScreen(
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(
                                             if (photo.id == trip?.coverPhotoId) {
-                                                Color(0xFFB8782F)
+                                                Copper
                                             } else {
-                                                Color(0xFFE7DAC2)
+                                                PhotoEmpty
                                             },
                                         )
                                         .clickable {

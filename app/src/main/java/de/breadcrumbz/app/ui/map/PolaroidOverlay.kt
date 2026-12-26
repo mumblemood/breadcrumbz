@@ -175,6 +175,7 @@ class PolaroidOverlay(
     private val stopIdOf: (Photo) -> String? = { it.stopId },
     /** Schrift der Bildunterschrift (gleiche Schrift wie in der App). */
     private val captionTypeface: Typeface? = null,
+    private val captionVariation: String? = null,
     /** Bewegungs-Gedächtnis, das das Neubauen dieser Ebene überlebt. */
     private val motion: PolaroidMotion = PolaroidMotion(),
     /** Per Tipp geöffnet: Schleier und „zusammenlegen“-Zettel zeigen. */
@@ -264,6 +265,7 @@ class PolaroidOverlay(
         color = Color.parseColor("#3B2B20")
         textAlign = Paint.Align.CENTER
         typeface = captionTypeface ?: Typeface.DEFAULT
+        if (captionVariation != null) fontVariationSettings = captionVariation
     }
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val veilPaint = Paint().apply { color = Color.parseColor("#FBF4E4") }
@@ -274,6 +276,7 @@ class PolaroidOverlay(
         color = Color.parseColor("#3B2B20")
         textAlign = Paint.Align.CENTER
         typeface = captionTypeface ?: Typeface.DEFAULT
+        if (captionVariation != null) fontVariationSettings = captionVariation
     }
 
     // Maße einer Karte bei der aktuellen Zoomstufe.

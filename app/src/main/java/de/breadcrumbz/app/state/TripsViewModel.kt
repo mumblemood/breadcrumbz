@@ -18,7 +18,9 @@ import de.breadcrumbz.app.domain.util.VisitedPlace
 import de.breadcrumbz.app.domain.util.visitedPlaces
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -98,6 +100,15 @@ class TripsViewModel(
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * Aussehen aller Reisen. Bleibt auch bei offener Reise aktuell, ohne dafür
+     * wie [overviews] alle Pins und Fotos neu zu rechnen.
+     */
+    val tripLooks = repository.observeTrips()
+        .map { trips -> trips.associate { it.id to it.look } }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     fun photoPath(fileName: String): String = photoStore.fileFor(fileName).absolutePath
 
