@@ -1,7 +1,7 @@
 # Breadcrumbz
 
 <!-- download:start (wird nach jedem Build automatisch ersetzt, nicht von Hand ändern) -->
-**[⬇ Breadcrumbz v0.69 herunterladen](https://github.com/mumblemood/breadcrumbz/releases/download/latest/Breadcrumbz_v0.69.apk)**
+**[⬇ Breadcrumbz v0.71 herunterladen](https://github.com/mumblemood/breadcrumbz/releases/download/latest/Breadcrumbz_v0.71.apk)**
 <!-- download:end -->
 
 Breadcrumbz ist eine quelloffene Android-App zum Dokumentieren von Reisen,
@@ -50,6 +50,10 @@ veröffentlicht.
   legst du Einträge mit Titel und Text an. Mehrere Einträge pro Tag sind möglich.
   Datum und Ort kommen auf Wunsch aus dem ersten Foto; was du selbst einträgst,
   bleibt erhalten.
+- **Wetter im Tagebuch:** Einträge mit Ort und Zeit zeigen automatisch Wetter
+  und Temperatur, auch bei alten Reisen. Die Daten kommen von
+  [Open-Meteo](https://open-meteo.com/) (CC BY 4.0); gesendet werden nur das Datum
+  und der auf etwa 1 km gerundete Ort. In den Einstellungen lässt es sich ausschalten.
 - **Reise-Rückblick:** Die letzte Seite im Tagebuch zeigt die Reise in Zahlen:
   Tage, Orte, Fotos, Einträge und Kilometer je Verkehrsmittel. Du erreichst sie
   durch Blättern oder über das Reise-Menü.

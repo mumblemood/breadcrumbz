@@ -19,6 +19,7 @@ import androidx.annotation.DrawableRes
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.withSave
 import de.breadcrumbz.app.R
+import de.breadcrumbz.app.data.weather.Weather
 import de.breadcrumbz.app.domain.model.Entry
 import de.breadcrumbz.app.domain.model.PAGE_UNITS
 import de.breadcrumbz.app.domain.model.PageDecor
@@ -88,7 +89,7 @@ internal class DiaryPdfRenderer(
     /** Eine fertig beschriebene Seite: [height] in Einheiten, [draw] malt sie. */
     class Page(val height: Float, val draw: (Canvas) -> Unit)
 
-    fun titlePage(title: String, period: String?, cover: Photo?, height: Float) = Page(height) { canvas ->
+    fun titlePage(title: String, period: String?, cover: Photo?, credit: String?, height: Float) = Page(height) { canvas ->
         drawPaper(canvas, height)
         drawLabel(canvas)
         val name = title.ifBlank { "Reisetagebuch" }
@@ -118,12 +119,20 @@ internal class DiaryPdfRenderer(
             drawPolaroid(canvas, bitmap, PAGE_CENTER, (y + height - 60f) / 2f, 460f, height - 60f - y - 70f, -2f)
             bitmap.recycle()
         }
+        if (credit != null) {
+            val creditPaint = TextPaint(metaPaint).apply {
+                textSize *= 0.75f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(credit, PAGE_CENTER, height - 26f, creditPaint)
+        }
     }
 
     /** Alle Seiten eines Eintrags: die Buchseite, Fortsetzungen für langen Text, Fotoseiten. */
     fun entryPages(
         entry: Entry,
         place: String?,
+        weather: Weather?,
         photos: List<Photo>,
         allPhotos: Boolean,
         fallbackHeight: Float,
@@ -149,6 +158,7 @@ internal class DiaryPdfRenderer(
                     drawRules(canvas, BODY_BASELINE, height)
                     drawLabel(canvas)
                     drawHead(canvas, entry, place)
+                    if (weather != null) drawWeather(canvas, weather)
                     drawLines(canvas, lines.take(firstCount), BODY_BASELINE)
                     drawStack(canvas, photos, height)
                     decorPainter.draw(canvas, decor.items, PAGE_UNITS, height)
@@ -262,6 +272,15 @@ internal class DiaryPdfRenderer(
             val text = TextUtils.ellipsize(place, metaPaint, TEXT_RIGHT - x - 28f, TextUtils.TruncateAt.END)
             canvas.drawText(text.toString(), x + 28f, baseline, metaPaint)
         }
+    }
+
+    /** Symbol und Temperatur zwischen Etikett und Lesebändchen, rechtsbündig wie im Buch. */
+    private fun drawWeather(canvas: Canvas, weather: Weather) {
+        val paint = TextPaint(metaPaint).apply { textSize = WEATHER_SIZE }
+        val text = weather.temperatureText
+        val x = WEATHER_RIGHT - 8f - paint.measureText(text)
+        canvas.drawText(text, x, WEATHER_CENTER - (paint.ascent() + paint.descent()) / 2f, paint)
+        drawIcon(canvas, weatherIcon(weather), x - 8f - WEATHER_ICON, WEATHER_CENTER, WEATHER_ICON)
     }
 
     private fun drawIcon(canvas: Canvas, @DrawableRes id: Int, left: Float, centerY: Float, size: Float) {

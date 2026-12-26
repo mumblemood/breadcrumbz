@@ -41,6 +41,7 @@ class TmpDiaryTest {
         repo.updateEntry(e1.copy(entryAt = 1750225380000))
         val e2 = repo.addEntry(trip.id, null, "Ein ziemlich langer Titel für einen Tag", (1..60).joinToString(" ") { "Satz Nummer $it erzählt etwas." })
         repo.updateEntry(e2.copy(entryAt = 1750325380000))
+        repo.setPageDecor(e1.id, PageDecor(listOf(PageItem("z", text = "geschafft!", color = PageColor.RED, size = 70f, rotation = -10f, x=.6f, y = .5f))).encode()); repo.setPageDecor(e1.id, "")
         val colors = listOf(0xFF557799, 0xFF995544, 0xFF448855, 0xFF886699, 0xFFAA8833, 0xFF337777, 0xFF774433)
         suspend fun photo(e: String, i: Int, w: Int, h: Int) {
             val f = app.container.photoStore.save(jpg(w, h, colors[i].toInt()), "image/jpeg")
@@ -49,6 +50,14 @@ class TmpDiaryTest {
         photo(e1.id, 0, 1600, 1200)
         for (i in 0..6) photo(e2.id, i, if (i % 3 == 1) 900 else 1600, if (i % 3 == 1) 1600 else 1000)
 
+        repo.setPageDecor(e2.id, PageDecor(listOf(PageItem("s", sticker = "sun", size = 170f, x = .8f, y = .2f, rotation = 15f), PageItem("m", sticker = "mountain", x = .2f, y = .55f)) + PageItem("t", text = "Hallo\nWelt", font = PageFont.SCRIPT, color = PageColor.BLUE, size = 90f, rotation = -12f, y = .6f) +
+            PageItem("k", sticker = "tape_red", size = 260f, y = .3f, x = .8f, rotation = 30f), 1150f).encode())
+        val pdf = File(dir, "tagebuch.pdf")
+        val t0 = System.currentTimeMillis()
+        val n = DiaryExporter(app, de.breadcrumbz.app.ui.theme.FontChoice.HANDSCHRIFT, app.container.weatherService) { app.container.photoStore.fileFor(it).path }.write(pdf.outputStream(), repo.observeTrips().first().single { it.id == trip.id },
+            repo.observeEntriesForTrip(trip.id).first(), repo.observeStops(trip.id).first(), repo.observePhotos(trip.id).first(),
+            de.breadcrumbz.app.domain.util.tripRecap(repo.observeTrips().first().single { it.id == trip.id }, repo.observeStops(trip.id).first(), repo.observeEntriesForTrip(trip.id).first(), repo.observePhotos(trip.id).first(), emptyMap()), true) {}
+        File(dir, "info.txt").writeText("Seiten $n, ${pdf.length()} Bytes, ${System.currentTimeMillis() - t0} ms, Höhe ${1150f}")
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         dev.wait(Until.hasObject(By.textContains("Indonesien")), 15000); shot("01-liste")
         tap(By.textContains("Indonesien")); Thread.sleep(4000); shot("02-karte")
@@ -74,14 +83,6 @@ class TmpDiaryTest {
         dev.pressBack(); Thread.sleep(500)
         tap(By.desc("Reise-Einstellungen")); shot("12-menue"); tap(By.text("Tagebuch als PDF …")); shot("13-pdf")
 
-        repo.setPageDecor(e2.id, PageDecor(mid.items + PageItem("t", text = "Hallo\nWelt", font = PageFont.SCRIPT, color = PageColor.BLUE, size = 90f, rotation = -12f, y = .6f) +
-            PageItem("k", sticker = "tape_red", size = 260f, y = .3f, x = .8f, rotation = 30f), mid.pageHeight).encode())
-        val pdf = File(dir, "tagebuch.pdf")
-        val t0 = System.currentTimeMillis()
-        val n = DiaryExporter(app, de.breadcrumbz.app.ui.theme.FontChoice.HANDSCHRIFT) { app.container.photoStore.fileFor(it).path }.write(pdf.outputStream(), repo.observeTrips().first().single { it.id == trip.id },
-            repo.observeEntriesForTrip(trip.id).first(), repo.observeStops(trip.id).first(), repo.observePhotos(trip.id).first(),
-            de.breadcrumbz.app.domain.util.tripRecap(repo.observeTrips().first().single { it.id == trip.id }, repo.observeStops(trip.id).first(), repo.observeEntriesForTrip(trip.id).first(), repo.observePhotos(trip.id).first(), emptyMap()), true) {}
-        File(dir, "info.txt").writeText("Seiten $n, ${pdf.length()} Bytes, ${System.currentTimeMillis() - t0} ms, Höhe ${mid.pageHeight}")
         tap(By.text("Teilen")); Thread.sleep(5000); shot("14-teilen")
     }
 }

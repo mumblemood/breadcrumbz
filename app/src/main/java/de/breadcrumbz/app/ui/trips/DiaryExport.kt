@@ -35,6 +35,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import de.breadcrumbz.app.data.export.JpegPdfWriter
 import de.breadcrumbz.app.data.photo.PhotoImporter
+import de.breadcrumbz.app.data.weather.Weather
+import de.breadcrumbz.app.data.weather.WeatherService
+import de.breadcrumbz.app.data.weather.weatherQueryFor
 import de.breadcrumbz.app.domain.model.Entry
 import de.breadcrumbz.app.domain.model.PAGE_UNITS
 import de.breadcrumbz.app.domain.model.PageDecor
@@ -74,6 +77,8 @@ internal fun diaryFileName(title: String): String {
 internal class DiaryExporter(
     private val context: Context,
     private val font: FontChoice,
+    /** null = Wetter ist ausgeschaltet. */
+    private val weatherService: WeatherService?,
     private val photoPath: (String) -> String,
 ) {
     /**
@@ -103,6 +108,8 @@ internal class DiaryExporter(
         val cover = photos.firstOrNull { it.id == trip.coverPhotoId }
             ?: ordered.firstNotNullOfOrNull { photosByEntry[it.id]?.firstOrNull() }
 
+        val weather = weatherOf(ordered, stops, photos)
+
         var count = 0
         JpegPdfWriter(target, "Tagebuch ${trip.title}".trim()).use { pdf ->
             fun add(page: DiaryPdfRenderer.Page) {
@@ -121,11 +128,12 @@ internal class DiaryExporter(
                 pdf.addPage(jpeg, width, pixelHeight, PAGE_POINTS, PAGE_POINTS * page.height / PAGE_UNITS)
                 count++
             }
-            add(renderer.titlePage(trip.title, period(ordered), cover, height))
+            add(renderer.titlePage(trip.title, period(ordered), cover, WEATHER_CREDIT.takeIf { weather.isNotEmpty() }, height))
             ordered.forEachIndexed { index, entry ->
                 renderer.entryPages(
                     entry = entry,
                     place = entry.stopId?.let(placeById::get),
+                    weather = weather[entry.id],
                     photos = photosByEntry[entry.id].orEmpty(),
                     allPhotos = allPhotos,
                     fallbackHeight = height,
@@ -136,6 +144,27 @@ internal class DiaryExporter(
             pdf.finish()
         }
         count
+    }
+
+    /** Wetter je Eintrag, wie es im Buch steht. */
+    private suspend fun weatherOf(
+        entries: List<Entry>,
+        stops: List<Stop>,
+        photos: List<Photo>,
+    ): Map<String, Weather> {
+        val service = weatherService ?: return emptyMap()
+        val now = System.currentTimeMillis()
+        // Klappt das Laden einmal nicht (kein Netz), zählt nur noch das
+        // Gespeicherte. Sonst wartet der Export bei jedem Eintrag aufs Netz.
+        var online = true
+        return buildMap {
+            entries.forEach { entry ->
+                val query = weatherQueryFor(entry, stops, photos, now) ?: return@forEach
+                val found = service.stored(query)
+                    ?: if (online) service.load(query).also { online = it != null } else null
+                if (found != null) put(entry.id, found)
+            }
+        }
     }
 
     /** Seitenhöhe wie im Buch auf diesem Handy, damit alle Seiten gleich groß sind. */
@@ -164,6 +193,8 @@ internal class DiaryExporter(
         /** A5-Breite (148 mm) in Punkt. */
         const val PAGE_POINTS = 419.53f
         const val PHOTO_SIDE = 1000
+        /** Die Lizenz der Wetterdaten verlangt diese Angabe. */
+        const val WEATHER_CREDIT = "Wetterdaten: Open-Meteo.com (CC BY 4.0)"
     }
 }
 
@@ -176,6 +207,8 @@ internal fun ExportDiaryDialog(
     photos: List<Photo>,
     /** Letzte Seite; null = keine. */
     recap: TripRecap?,
+    /** null = Wetter ist ausgeschaltet. */
+    weatherService: WeatherService?,
     photoPath: (String) -> String,
     onDismiss: () -> Unit,
 ) {
@@ -185,7 +218,7 @@ internal fun ExportDiaryDialog(
     var job by remember { mutableStateOf<Job?>(null) }
     var progress by remember { mutableFloatStateOf(0f) }
     val working = job != null
-    val exporter = remember { DiaryExporter(context.applicationContext, ActiveLook.current.font, photoPath) }
+    val exporter = remember { DiaryExporter(context.applicationContext, ActiveLook.current.font, weatherService, photoPath) }
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
 

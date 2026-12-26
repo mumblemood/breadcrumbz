@@ -3237,6 +3237,7 @@ fun TripMapScreen(
             stops = stops,
             photos = photos,
             recap = recap,
+            weatherService = viewModel.weatherService.takeIf { viewModel.weatherEnabled.value },
             photoPath = viewModel::photoPath,
             onDismiss = { diaryExportOpen = false },
         )

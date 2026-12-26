@@ -9,6 +9,7 @@ import de.breadcrumbz.app.data.photo.PhotoImporter
 import de.breadcrumbz.app.data.place.PlaceHit
 import de.breadcrumbz.app.data.place.PlaceNameResolver
 import de.breadcrumbz.app.data.settings.SettingsStore
+import de.breadcrumbz.app.data.weather.WeatherService
 import de.breadcrumbz.app.domain.model.Entry
 import de.breadcrumbz.app.domain.model.OverlayMode
 import de.breadcrumbz.app.domain.model.PageDecor
@@ -116,6 +117,7 @@ class TripMapViewModel(
     private val photoStore: InternalPhotoStore,
     private val placeNameResolver: PlaceNameResolver,
     private val settingsStore: SettingsStore,
+    val weatherService: WeatherService,
     private val tripId: String,
 ) : ViewModel() {
 
@@ -171,6 +173,9 @@ class TripMapViewModel(
 
     /** Online-Routing ist Standard, lässt sich aber in den Einstellungen ausstellen. */
     val onlineRouting: StateFlow<Boolean> = settingsStore.onlineRouting
+
+    /** Wetter im Tagebuch ist Standard, lässt sich aber in den Einstellungen ausstellen. */
+    val weatherEnabled: StateFlow<Boolean> = settingsStore.weather
 
     private val _selectedStopId = MutableStateFlow<String?>(null)
     val selectedStopId: StateFlow<String?> = _selectedStopId.asStateFlow()
