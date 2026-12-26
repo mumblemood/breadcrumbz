@@ -92,6 +92,7 @@ fun TripsScreen(
     settingsStore: SettingsStore,
     updater: AppUpdater,
     showUpdates: Boolean,
+    onOpenWorldMap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val overviews by viewModel.overviews.collectAsStateWithLifecycle()
@@ -179,6 +180,12 @@ fun TripsScreen(
                     )
                 },
                 actions = {
+                    IconButton(onClick = onOpenWorldMap) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_globe),
+                            contentDescription = "Weltkarte aller Reisen",
+                        )
+                    }
                     // Neue Reise: rotes Siegel oben rechts.
                     IconButton(
                         onClick = { viewModel.createTrip(onOpenTrip) },

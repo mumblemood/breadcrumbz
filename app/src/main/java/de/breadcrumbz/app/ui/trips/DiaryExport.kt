@@ -41,6 +41,7 @@ import de.breadcrumbz.app.domain.model.PageDecor
 import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.Trip
+import de.breadcrumbz.app.domain.util.TripRecap
 import de.breadcrumbz.app.ui.theme.PaperAlertDialog
 import de.breadcrumbz.app.ui.theme.Sepia
 import kotlinx.coroutines.CancellationException
@@ -82,6 +83,7 @@ internal class DiaryExporter(
         entries: List<Entry>,
         stops: List<Stop>,
         photos: List<Photo>,
+        recap: TripRecap?,
         allPhotos: Boolean,
         progress: (Float) -> Unit,
     ): Int = withContext(Dispatchers.Default) {
@@ -127,6 +129,7 @@ internal class DiaryExporter(
                 ).forEach(::add)
                 progress((index + 1f) / ordered.size)
             }
+            if (recap != null) add(renderer.recapPage(recap, height))
             pdf.finish()
         }
         count
@@ -168,6 +171,8 @@ internal fun ExportDiaryDialog(
     entries: List<Entry>,
     stops: List<Stop>,
     photos: List<Photo>,
+    /** Letzte Seite; null = keine. */
+    recap: TripRecap?,
     photoPath: (String) -> String,
     onDismiss: () -> Unit,
 ) {
@@ -188,7 +193,7 @@ internal fun ExportDiaryDialog(
             try {
                 val pages = withContext(Dispatchers.IO) {
                     val stream = open() ?: error("Datei nicht schreibbar")
-                    stream.use { exporter.write(it, trip, entries, stops, photos, allPhotos) { p -> progress = p } }
+                    stream.use { exporter.write(it, trip, entries, stops, photos, recap, allPhotos) { p -> progress = p } }
                 }
                 done(pages)
                 onDismiss()

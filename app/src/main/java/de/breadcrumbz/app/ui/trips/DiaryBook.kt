@@ -96,6 +96,7 @@ import de.breadcrumbz.app.R
 import de.breadcrumbz.app.domain.model.Entry
 import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.model.Stop
+import de.breadcrumbz.app.domain.util.TripRecap
 import de.breadcrumbz.app.state.TripMapViewModel
 import de.breadcrumbz.app.ui.map.PlacePinIcon
 import de.breadcrumbz.app.ui.map.PolaroidFormat
@@ -164,8 +165,8 @@ private const val RIBBON_Y = 4f
 private val bookPaperBack = Color(0xFFEDE1C9)
 private val bookPageEdge = Color(0xFFD9C9A8)
 private val bookRule = Color(0xFFE0D1B8)
-private val bookInk = Color(0xFF2E241C)
-private val bookMeta = Color(0xFF5E5246)
+internal val bookInk = Color(0xFF2E241C)
+internal val bookMeta = Color(0xFF5E5246)
 private val polaroidPaper = Color(0xFFF8F5EE)
 
 private fun diaryDate(time: Long): String =
@@ -299,6 +300,8 @@ internal fun DiaryBook(
     onOpenElement: (String) -> Unit,
     onAddPhotos: (String) -> Unit,
     onClose: () -> Unit,
+    /** Zahlen für die Rückblick-Seite ([RECAP_PAGE_ID]). */
+    recap: TripRecap?,
     modifier: Modifier = Modifier,
     /** Läuft gerade „Seite gestalten“ für [entryId]? */
     decorSession: DecorSession? = null,
@@ -478,6 +481,7 @@ internal fun DiaryBook(
                     onOpenElement = onOpenElement,
                     onAddPhotos = onAddPhotos,
                     onClose = onClose,
+                    recap = recap,
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
@@ -658,6 +662,7 @@ private fun DiaryPage(
     onOpenElement: (String) -> Unit,
     onAddPhotos: (String) -> Unit,
     onClose: () -> Unit,
+    recap: TripRecap?,
     modifier: Modifier = Modifier,
 ) {
     val bodyScroll = rememberScrollState()
@@ -669,7 +674,16 @@ private fun DiaryPage(
             if (entry != null) drawSprite(sprites.label, LABEL_X, LABEL_Y, s, shadow = true)
         },
     ) {
-        if (entry != null) {
+        if (entry?.id == RECAP_PAGE_ID) {
+            if (recap != null) {
+                DiaryRecapContent(
+                    recap = recap,
+                    s = constraints.maxWidth / sprites.page.width.toFloat(),
+                    pageHeight = constraints.maxHeight.toFloat(),
+                    scroll = bodyScroll,
+                )
+            }
+        } else if (entry != null) {
             CompositionLocalProvider(LocalContentColor provides bookInk) {
                 DiaryPageContent(
                     entry = entry,

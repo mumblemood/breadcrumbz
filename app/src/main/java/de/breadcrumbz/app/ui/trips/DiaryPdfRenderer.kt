@@ -24,7 +24,9 @@ import de.breadcrumbz.app.domain.model.PAGE_UNITS
 import de.breadcrumbz.app.domain.model.PageDecor
 import de.breadcrumbz.app.domain.model.PageFont
 import de.breadcrumbz.app.domain.model.Photo
+import de.breadcrumbz.app.domain.util.TripRecap
 import de.breadcrumbz.app.ui.map.PolaroidFormat
+import de.breadcrumbz.app.ui.theme.iconRes
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -56,6 +58,9 @@ internal class DiaryPdfRenderer(
     private val bodyPaint = fonts.paint(PageFont.PLAIN, BODY_SIZE, INK)
     private val metaPaint = fonts.paint(PageFont.PLAIN, META_SIZE, META).apply { textSkewX = -0.2f }
     private val captionPaint = fonts.paint(PageFont.HAND, 25f, INK)
+
+    /** Grundlinie der Zeile mit Zeit und Ort. */
+    private val metaBaseline = META_CENTER - (metaPaint.ascent() + metaPaint.descent()) / 2f
 
     private fun sprite(@DrawableRes id: Int): Bitmap =
         BitmapFactory.decodeResource(resources, id, BitmapFactory.Options().apply { inScaled = false })
@@ -152,6 +157,27 @@ internal class DiaryPdfRenderer(
         }
     }
 
+    /** „Reise-Rückblick“: die Reise in Zahlen, wie auf der letzten Seite im Buch. */
+    fun recapPage(recap: TripRecap, height: Float) = Page(height) { canvas ->
+        drawPaper(canvas, height)
+        canvas.drawLine(TEXT_X, FIRST_RULE, TEXT_RIGHT, FIRST_RULE, rulePaint)
+        drawRules(canvas, BODY_BASELINE, height)
+        drawLabel(canvas)
+        canvas.drawText("Reise-Rückblick", TEXT_X, TITLE_BASELINE, titlePaint)
+        canvas.drawText(recapDates(recap), TEXT_X, metaBaseline, metaPaint)
+        var baseline = BODY_BASELINE
+        recapRows(recap).forEach { row ->
+            val mode = row.mode
+            if (mode != null) drawIcon(canvas, mode.iconRes(), TEXT_X + 18f, baseline - 13f, 34f)
+            canvas.drawText(row.label, TEXT_X + if (mode != null) 66f else 0f, baseline, bodyPaint)
+            canvas.drawText(row.value, TEXT_RIGHT - bodyPaint.measureText(row.value), baseline, bodyPaint)
+            baseline += RULE_STEP
+        }
+        if (recap.kilometers.isNotEmpty()) {
+            canvas.drawText("Luftlinie von Pin zu Pin, ohne An- und Abreise", TEXT_X, baseline, metaPaint)
+        }
+    }
+
     private fun linesBetween(firstBaseline: Float, bottom: Float): Int =
         (((bottom - firstBaseline) / RULE_STEP).toInt() + 1).coerceAtLeast(1)
 
@@ -203,28 +229,28 @@ internal class DiaryPdfRenderer(
             val title = TextUtils.ellipsize(entry.title, paint, available, TextUtils.TruncateAt.END)
             canvas.drawText(title.toString(), TEXT_X, TITLE_BASELINE, paint)
         }
-        val baseline = META_CENTER - (metaPaint.ascent() + metaPaint.descent()) / 2f
+        val baseline = metaBaseline
         var x = TEXT_X
         entry.entryAt?.let { time ->
             val text = SimpleDateFormat("dd.MM.yyyy · HH:mm", Locale.GERMANY).format(Date(time))
-            drawIcon(canvas, R.drawable.ic_clock, x)
+            drawIcon(canvas, R.drawable.ic_clock, x, META_CENTER, 22f)
             canvas.drawText(text, x + 30f, baseline, metaPaint)
             x += 30f + metaPaint.measureText(text) + 26f
         }
         if (!place.isNullOrBlank()) {
-            drawIcon(canvas, R.drawable.ic_stop_marker, x)
+            drawIcon(canvas, R.drawable.ic_stop_marker, x, META_CENTER, 22f)
             val text = TextUtils.ellipsize(place, metaPaint, TEXT_RIGHT - x - 28f, TextUtils.TruncateAt.END)
             canvas.drawText(text.toString(), x + 28f, baseline, metaPaint)
         }
     }
 
-    private fun drawIcon(canvas: Canvas, @DrawableRes id: Int, x: Float) {
+    private fun drawIcon(canvas: Canvas, @DrawableRes id: Int, left: Float, centerY: Float, size: Float) {
         val icon = ResourcesCompat.getDrawable(resources, id, null)?.mutate() ?: return
         icon.setTint(META)
-        icon.setBounds(0, 0, 88, 88)
+        icon.setBounds(0, 0, ICON_PIXELS, ICON_PIXELS)
         canvas.withSave {
-            translate(x, META_CENTER - 11f)
-            scale(0.25f, 0.25f)
+            translate(left, centerY - size / 2f)
+            scale(size / ICON_PIXELS, size / ICON_PIXELS)
             icon.draw(this)
         }
     }
@@ -393,6 +419,7 @@ internal class DiaryPdfRenderer(
         const val SIDE = 15f
         const val THICK = 35f
         const val PHOTOS_PER_PAGE = 6
+        const val ICON_PIXELS = 100
         /** Fortsetzungsseiten beginnen weiter oben, die Linien liegen gleich. */
         const val CONTINUED_BASELINE = BODY_BASELINE - 3 * RULE_STEP
         const val INK = 0xFF2E241C.toInt()
