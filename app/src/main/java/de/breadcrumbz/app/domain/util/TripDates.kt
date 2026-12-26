@@ -16,21 +16,7 @@ fun tripTimeRange(
 ): Pair<Long?, Long?> {
     val excludedStops: Set<String> = stops.filter { it.isArrivalDeparture }
         .map { it.id }.toSet()
-    val excludedStopEntries: Set<String> = stops.filter { it.isArrivalDeparture }
-        .mapNotNull { it.entryId }.toSet()
-
-    // Eintrag und Pin können in beide Richtungen verlinkt sein. Beide Fälle
-    // müssen denselben Eintrag ausschließen, sonst bleibt eine Abreise im Datum.
-    val excludedEntries: Set<String> = buildSet {
-        entries.forEach { entry ->
-            val excludedByStop = entry.stopId in excludedStops
-            val excludedByPin = stops.any { stop ->
-                stop.isArrivalDeparture && stop.entryId == entry.id
-            }
-            if (excludedByStop || excludedByPin) add(entry.id)
-        }
-        addAll(excludedStopEntries)
-    }
+    val excludedEntries = outerEntryIds(stops, entries)
 
     val times = mutableListOf<Long>()
     stops.filterNot { it.isArrivalDeparture }
@@ -45,4 +31,17 @@ fun tripTimeRange(
         .let(times::addAll)
     val sorted = times.sorted()
     return sorted.firstOrNull() to sorted.lastOrNull()
+}
+
+/**
+ * Einträge an An-/Abreise-Pins. Eintrag und Pin können in beide Richtungen
+ * verlinkt sein; beide Fälle zählen, sonst bliebe eine Abreise im Datum.
+ */
+fun outerEntryIds(stops: List<Stop>, entries: List<Entry>): Set<String> {
+    val outer = stops.filter { it.isArrivalDeparture }
+    val outerIds = outer.map { it.id }.toSet()
+    return buildSet {
+        outer.mapNotNullTo(this) { it.entryId }
+        entries.filter { it.stopId in outerIds }.mapTo(this) { it.id }
+    }
 }
