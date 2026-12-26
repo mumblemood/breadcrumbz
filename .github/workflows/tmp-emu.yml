@@ -16,7 +16,7 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - run: ./gradlew assembleDebug assembleDebugAndroidTest --no-daemon
       - run: |
-          git fetch -q --depth=1 origin 9e7d6d3 && git worktree add ../old FETCH_HEAD
+          git fetch -q --depth=1 origin 9e7d6d3b99375345445ea257bc8bf64b8f8e243b && git worktree add ../old FETCH_HEAD
           cd ../old && ./gradlew assembleDebug --no-daemon && cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/old.apk"
       - uses: reactivecircus/android-emulator-runner@v2
         with:
