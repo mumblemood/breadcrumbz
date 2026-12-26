@@ -28,6 +28,7 @@ val Sepia: Color get() = palette.sepia
 val MutedInk: Color get() = palette.mutedInk
 val Copper: Color get() = palette.copper
 val RiverBlue: Color get() = palette.riverBlue
+val RiverLight: Color get() = palette.riverLight
 val SealRed: Color get() = palette.sealRed
 val SealRedDark: Color get() = palette.sealRedDark
 val Tape: Color get() = palette.tape

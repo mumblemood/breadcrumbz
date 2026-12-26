@@ -9,3 +9,8 @@ Die App enthält diese Schriften unter der SIL Open Font License 1.1:
 - Patrick Hand (Notizzettel): `app/src/main/res/font/patrick_hand.ttf`, Lizenz in `PatrickHand-OFL.txt`
 
 Quelle: https://github.com/google/fonts
+
+# Länderumrisse der Weltkarte
+
+`app/src/main/assets/world/` stammt aus Natural Earth (gemeinfrei),
+https://www.naturalearthdata.com, vereinfacht mit `tools/worldmap/build_countries.py`.

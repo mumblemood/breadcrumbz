@@ -96,6 +96,7 @@ import de.breadcrumbz.app.R
 import de.breadcrumbz.app.domain.model.Entry
 import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.model.Stop
+import de.breadcrumbz.app.domain.util.TripRecap
 import de.breadcrumbz.app.state.TripMapViewModel
 import de.breadcrumbz.app.ui.map.PlacePinIcon
 import de.breadcrumbz.app.ui.map.PolaroidFormat
@@ -135,20 +136,20 @@ private const val PAGE_Y1 = 1209f
 private const val PAGE_H = PAGE_Y1 - PAGE_Y0
 
 // Seiteninhalt, gemessen in der Vorlage, relativ zur Seite (oben links).
-private const val TEXT_X = 38f            // linker Textrand
-private const val TEXT_RIGHT = 623f       // Ende der Linien
+internal const val TEXT_X = 38f            // linker Textrand
+internal const val TEXT_RIGHT = 623f       // Ende der Linien
 private const val LABEL_X = 26f
 private const val LABEL_Y = 13f
-private const val TITLE_BASELINE = 133f
-private const val TITLE_SIZE = 56f
-private const val META_CENTER = 175f
-private const val META_SIZE = 24f
-private const val FIRST_RULE = 189.5f     // Linie unter der Zeitzeile
+internal const val TITLE_BASELINE = 133f
+internal const val TITLE_SIZE = 56f
+internal const val META_CENTER = 175f
+internal const val META_SIZE = 24f
+internal const val FIRST_RULE = 189.5f     // Linie unter der Zeitzeile
 private const val BODY_BASELINE = 240f    // Grundlinie der ersten Textzeile
-private const val BODY_SIZE = 33f
-private const val RULE_STEP = 54.55f      // Linienabstand = Zeilenhöhe
+internal const val BODY_SIZE = 33f
+internal const val RULE_STEP = 54.55f      // Linienabstand = Zeilenhöhe
 private const val RULE_BELOW_BASELINE = 4f
-private const val LAST_RULE_FROM_BOTTOM = 66.4f
+internal const val LAST_RULE_FROM_BOTTOM = 66.4f
 private const val PHOTOS_BOTTOM_FROM_BOTTOM = 94f
 private const val PHOTOS_HEIGHT = 330f
 private const val PHOTOS_WIDTH = 470f
@@ -162,8 +163,8 @@ private const val RIBBON_Y = 4f
 private val bookPaperBack = Color(0xFFEDE1C9)
 private val bookPageEdge = Color(0xFFD9C9A8)
 private val bookRule = Color(0xFFE0D1B8)
-private val bookInk = Color(0xFF2E241C)
-private val bookMeta = Color(0xFF5E5246)
+internal val bookInk = Color(0xFF2E241C)
+internal val bookMeta = Color(0xFF5E5246)
 private val polaroidPaper = Color(0xFFF8F5EE)
 
 private fun diaryDate(time: Long): String =
@@ -297,6 +298,8 @@ internal fun DiaryBook(
     onOpenElement: (String) -> Unit,
     onAddPhotos: (String) -> Unit,
     onClose: () -> Unit,
+    /** Zahlen für die Rückblick-Seite ([RECAP_PAGE_ID]). */
+    recap: TripRecap?,
     modifier: Modifier = Modifier,
 ) {
     val sprites = rememberDiarySprites()
@@ -466,6 +469,7 @@ internal fun DiaryBook(
                     onOpenElement = onOpenElement,
                     onAddPhotos = onAddPhotos,
                     onClose = onClose,
+                    recap = recap,
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
@@ -643,6 +647,7 @@ private fun DiaryPage(
     onOpenElement: (String) -> Unit,
     onAddPhotos: (String) -> Unit,
     onClose: () -> Unit,
+    recap: TripRecap?,
     modifier: Modifier = Modifier,
 ) {
     val bodyScroll = rememberScrollState()
@@ -654,7 +659,16 @@ private fun DiaryPage(
             if (entry != null) drawSprite(sprites.label, LABEL_X, LABEL_Y, s, shadow = true)
         },
     ) {
-        if (entry != null) {
+        if (entry?.id == RECAP_PAGE_ID) {
+            if (recap != null) {
+                DiaryRecapContent(
+                    recap = recap,
+                    s = constraints.maxWidth / sprites.page.width.toFloat(),
+                    pageHeight = constraints.maxHeight.toFloat(),
+                    scroll = bodyScroll,
+                )
+            }
+        } else if (entry != null) {
             CompositionLocalProvider(LocalContentColor provides bookInk) {
                 DiaryPageContent(
                     entry = entry,

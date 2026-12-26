@@ -570,6 +570,7 @@ fun TripMapScreen(
     var syncTarget by remember { mutableStateOf<SyncTarget?>(null) }
     var scrollSync by remember { mutableStateOf(ScrollSync(0f, "start", 0L)) }
     var fullscreenKey by remember { mutableStateOf<String?>(null) }
+    val recap by viewModel.recap.collectAsStateWithLifecycle()
     /** Tagebuch, das unter einem daraus geöffneten Polaroid offen bleibt. */
     var diaryUnderKey by remember { mutableStateOf<String?>(null) }
     var centerKey by remember { mutableStateOf<String?>(null) }
@@ -2078,6 +2079,15 @@ fun TripMapScreen(
                             expanded = tripMenuExpanded,
                             onDismissRequest = { tripMenuExpanded = false },
                         ) {
+                          if (recap != null) {
+                            DropdownMenuItem(
+                                text = { Text("Reise-Rückblick") },
+                                onClick = {
+                                    tripMenuExpanded = false
+                                    fullscreenKey = "entry-$RECAP_PAGE_ID"
+                                },
+                            )
+                          }
                           if (readOnly) {
                             DropdownMenuItem(
                                 text = {
@@ -3162,6 +3172,7 @@ fun TripMapScreen(
                 onAdoptPhotoLocation = { id -> viewModel.adoptPhotoLocation(id) },
                 readOnly = readOnly,
                 coverPhotoId = trip?.coverPhotoId,
+                recap = recap,
                 onPhotoAction = { id, action ->
                     when (action) {
                         PhotoAction.NEW_ENTRY -> scope.launch {

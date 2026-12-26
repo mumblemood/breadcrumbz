@@ -31,6 +31,7 @@ import de.breadcrumbz.app.ui.theme.resolveLook
 import de.breadcrumbz.app.ui.trips.SharedPhotosDialog
 import de.breadcrumbz.app.ui.trips.TripMapScreen
 import de.breadcrumbz.app.ui.trips.TripsScreen
+import de.breadcrumbz.app.ui.world.WorldMapScreen
 
 class MainActivity : ComponentActivity() {
 
@@ -128,6 +129,7 @@ class MainActivity : ComponentActivity() {
                         container.refreshPlaceNamesOnce()
                         container.updater.checkOnStart()
                     }
+                    var worldMapOpen by rememberSaveable { mutableStateOf(false) }
 
                     val shareState by sharedPhotos.state.collectAsState()
                     val delivery by sharedPhotos.delivery.collectAsState()
@@ -151,7 +153,13 @@ class MainActivity : ComponentActivity() {
                     }
 
                     val tripId = openTripId
-                    if (tripId == null) {
+                    if (tripId == null && worldMapOpen) {
+                        val overviews by tripsViewModel.overviews.collectAsState()
+                        WorldMapScreen(
+                            overviews = overviews,
+                            onBack = { worldMapOpen = false },
+                        )
+                    } else if (tripId == null) {
                         TripsScreen(
                             viewModel = tripsViewModel,
                             backupManager = container.backupManager,
@@ -162,6 +170,7 @@ class MainActivity : ComponentActivity() {
                             updater = container.updater,
                             // Gerade geteilte Fotos gehen vor.
                             showUpdates = shareState == null,
+                            onOpenWorldMap = { worldMapOpen = true },
                         )
                     } else {
                         val mapFactory = remember(tripId) {

@@ -113,6 +113,7 @@ import de.breadcrumbz.app.domain.model.Entry
 import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.util.PhotoOriginal
+import de.breadcrumbz.app.domain.util.TripRecap
 import de.breadcrumbz.app.domain.util.haversineMeters
 import de.breadcrumbz.app.state.TripMapViewModel
 import de.breadcrumbz.app.ui.map.PlacePinIcon
@@ -416,6 +417,8 @@ fun FullscreenElement(
     onPhotoAction: (String, PhotoAction) -> Unit = { _, _ -> },
     /** Aktuelles Titelbild der Reise – dafür kein „Titelbild“-Knopf. */
     coverPhotoId: String? = null,
+    /** Rückblick als letzte Seite im Tagebuch; null = noch nichts zu zeigen. */
+    recap: TripRecap? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -435,6 +438,7 @@ fun FullscreenElement(
     val orderedEntries = remember(entries) {
         entries.sortedWith(compareBy<Entry>({ it.entryAt ?: Long.MAX_VALUE }, { it.createdAt }))
     }
+    val bookPages = if (recap == null) orderedEntries else orderedEntries + recapPage
 
     Dialog(
         onDismissRequest = onClose,
@@ -491,11 +495,11 @@ fun FullscreenElement(
             },
         ) {
             val diaryEntryId = elementKey.removePrefix("entry-")
-            if (entryOnly && orderedEntries.any { it.id == diaryEntryId }) {
+            if (entryOnly && bookPages.any { it.id == diaryEntryId }) {
                 // Das Tagebuch: aufgeschlagenes Lederbuch, Seiten blättern mit dem Finger.
                 DiaryBook(
                     entryId = diaryEntryId,
-                    orderedEntries = orderedEntries,
+                    orderedEntries = bookPages,
                     stops = stops,
                     photos = photos,
                     photoBitmap = photoBitmap,
@@ -504,6 +508,7 @@ fun FullscreenElement(
                     onOpenElement = onOpenElement,
                     onAddPhotos = onAddPhotos,
                     onClose = onClose,
+                    recap = recap,
                     // Oben liegend und so hoch, dass es die zl nur zu etwa 30 % verdeckt.
                     modifier = Modifier
                         .fillMaxWidth()
