@@ -32,7 +32,8 @@ class TmpDiaryTest {
         val repo = app.container.repository
         // Aus v0.67 übernommen (Migration 19 -> 20)?
         val old = repo.observeAllEntries().first()
-        assertEquals(0, old.size)
+        assertEquals("Alt-Eintrag", old.single { it.id == "altE" }.title)
+        assertEquals("", old.single { it.id == "altE" }.pageDecor)
         val trip = repo.createTrip("Indonesien 2025")
         val stop = repo.addStop(trip.id, "Bromo, Jawa Timur", -7.94, 112.95, 1750225380000)
         repo.addStop(trip.id, "Malang", -7.98, 112.63, 1750325380000)
