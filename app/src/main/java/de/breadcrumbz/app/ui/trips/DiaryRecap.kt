@@ -53,7 +53,7 @@ internal val recapPage = Entry(
 /** So weit rutscht der Text nach unten, damit er wie im Eintrag auf der Linie steht. */
 private const val TEXT_DROP = 7.6f
 
-private class RecapRow(
+internal class RecapRow(
     val label: String,
     val value: String,
     val mode: TransportMode? = null,
@@ -63,13 +63,13 @@ private class RecapRow(
 internal fun kilometerText(kilometers: Double): String =
     String.format(Locale.GERMANY, if (kilometers < 9.95) "%.1f km" else "%,.0f km", kilometers)
 
-private fun recapDates(recap: TripRecap): String {
+internal fun recapDates(recap: TripRecap): String {
     val format = SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY)
     return listOfNotNull(recap.startDate, recap.endDate)
         .map { format.format(Date(it)) }.distinct().joinToString(" – ")
 }
 
-private fun recapRows(recap: TripRecap): List<RecapRow> = buildList {
+internal fun recapRows(recap: TripRecap): List<RecapRow> = buildList {
     recap.days?.let { add(RecapRow(if (it == 1) "Tag" else "Tage", "$it")) }
     add(RecapRow(if (recap.places == 1) "Ort" else "Orte", "${recap.places}"))
     add(RecapRow(if (recap.photos == 1) "Foto" else "Fotos", "${recap.photos}"))

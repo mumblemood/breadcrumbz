@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tagebuch-Sticker, erzeugt mit tools/stickers/build_stickers.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <path
+        android:pathData="M50,15L59.99,39.25L86.14,41.26L66.17,58.25L72.34,83.74L50,70L27.66,83.74L33.83,58.25L13.86,41.26L40.01,39.25z"
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="10.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M45,33L41,43"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="12"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M50,15L59.99,39.25L86.14,41.26L66.17,58.25L72.34,83.74L50,70L27.66,83.74L33.83,58.25L13.86,41.26L40.01,39.25z"
+        android:fillColor="#E2A53F"
+        android:strokeColor="#3B2B20"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M45,33L41,43"
+        android:strokeColor="#FBE3A8"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

@@ -120,6 +120,7 @@ internal fun EntryEntity.toJson() = JSONObject().apply {
     put("updatedAt", updatedAt)
     put("timeFromPhoto", timeFromPhoto)
     put("placeFromPhoto", placeFromPhoto)
+    if (pageDecor.isNotBlank()) put("pageDecor", pageDecor)
 }
 
 internal fun JSONObject.toEntry() = EntryEntity(
@@ -135,6 +136,8 @@ internal fun JSONObject.toEntry() = EntryEntity(
     updatedAt = longOrNull("updatedAt") ?: longOrNull("createdAt") ?: 0L,
     timeFromPhoto = optBoolean("timeFromPhoto", false),
     placeFromPhoto = optBoolean("placeFromPhoto", false),
+    // Fehlt in alten Backups und auf unverzierten Seiten.
+    pageDecor = optString("pageDecor", ""),
 )
 
 internal fun PhotoEntity.toJson() = JSONObject().apply {

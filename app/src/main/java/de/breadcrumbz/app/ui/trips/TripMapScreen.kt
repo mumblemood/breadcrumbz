@@ -511,6 +511,7 @@ fun TripMapScreen(
     val readOnly = trip?.isReceived == true
     SecureScreen(enabled = readOnly)
     var shareDialogOpen by remember { mutableStateOf(false) }
+    var diaryExportOpen by remember { mutableStateOf(false) }
     val stops by viewModel.stops.collectAsStateWithLifecycle()
     val photos by viewModel.photos.collectAsStateWithLifecycle()
     val entries by viewModel.entries.collectAsStateWithLifecycle()
@@ -2115,6 +2116,13 @@ fun TripMapScreen(
                                 onClick = {},
                             )
                             DropdownMenuItem(
+                                text = { Text("Tagebuch als PDF …") },
+                                onClick = {
+                                    tripMenuExpanded = false
+                                    diaryExportOpen = true
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = {
                                     Text(
                                         if (trip?.routeMode == RouteMode.DIRECT) {
@@ -3220,6 +3228,18 @@ fun TripMapScreen(
             shareManager = shareManager,
             settingsStore = settingsStore,
             onDismiss = { shareDialogOpen = false },
+        )
+    }
+    if (diaryExportOpen && shareTrip != null && !readOnly) {
+        ExportDiaryDialog(
+            trip = shareTrip,
+            entries = allEntries,
+            stops = stops,
+            photos = photos,
+            recap = recap,
+            weatherService = viewModel.weatherService.takeIf { viewModel.weatherEnabled.value },
+            photoPath = viewModel::photoPath,
+            onDismiss = { diaryExportOpen = false },
         )
     }
 }

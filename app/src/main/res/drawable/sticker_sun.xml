@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tagebuch-Sticker, erzeugt mit tools/stickers/build_stickers.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="100dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <path
+        android:pathData="M50,10L56.99,23.92L70,15.36L69.09,30.91L84.64,30L76.08,43.01L90,50L76.08,56.99L84.64,70L69.09,69.09L70,84.64L56.99,76.08L50,90L43.01,76.08L30,84.64L30.91,69.09L15.36,70L23.92,56.99L10,50L23.92,43.01L15.36,30L30.91,30.91L30,15.36L43.01,23.92z"
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="10.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M30,50a20,20 0 1,0 40,0a20,20 0 1,0 -40,0z"
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="10.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M40.8,47a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0z"
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M54.8,47a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0z"
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M42,54C46,60 54,60 58,54"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="10.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M50,10L56.99,23.92L70,15.36L69.09,30.91L84.64,30L76.08,43.01L90,50L76.08,56.99L84.64,70L69.09,69.09L70,84.64L56.99,76.08L50,90L43.01,76.08L30,84.64L30.91,69.09L15.36,70L23.92,56.99L10,50L23.92,43.01L15.36,30L30.91,30.91L30,15.36L43.01,23.92z"
+        android:fillColor="#E2A53F"
+        android:strokeColor="#3B2B20"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M30,50a20,20 0 1,0 40,0a20,20 0 1,0 -40,0z"
+        android:fillColor="#F3C765"
+        android:strokeColor="#3B2B20"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M40.8,47a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0z"
+        android:fillColor="#3B2B20" />
+    <path
+        android:pathData="M54.8,47a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0z"
+        android:fillColor="#3B2B20" />
+    <path
+        android:pathData="M42,54C46,60 54,60 58,54"
+        android:strokeColor="#3B2B20"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

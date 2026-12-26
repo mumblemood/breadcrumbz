@@ -144,6 +144,11 @@ class ReceivedTripGuard(
         delegate.updateEntry(entry)
     }
 
+    override suspend fun setPageDecor(entryId: String, decor: String) {
+        if (isLocked()) return
+        delegate.setPageDecor(entryId, decor)
+    }
+
     override suspend fun deleteEntry(id: String) {
         if (isLocked()) return
         delegate.deleteEntry(id)

@@ -199,8 +199,11 @@ class RoomBreadcrumbzRepository(
     }
 
     override suspend fun updateEntry(entry: Entry) {
-        entryDao.upsert(entry.copy(updatedAt = System.currentTimeMillis()).toEntity())
+        entryDao.upsertKeepingDecor(entry.copy(updatedAt = System.currentTimeMillis()).toEntity())
     }
+
+    override suspend fun setPageDecor(entryId: String, decor: String) =
+        entryDao.setPageDecor(entryId, decor, System.currentTimeMillis())
 
     override suspend fun deleteEntry(id: String) = entryDao.deleteAndRelease(id)
 

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- „Seite gestalten“: Sticker mit umgeknickter Ecke und Plus, passend zu den Symbolen der Vorlage. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="68dp"
+    android:height="68dp"
+    android:viewportWidth="68"
+    android:viewportHeight="68">
+    <path
+        android:pathData="M10,18a5,5 0 0,1 5,-5H46a5,5 0 0,1 5,5V44L37,60H15a5,5 0 0,1 -5,-5z"
+        android:fillColor="#F3E8D2"
+        android:strokeColor="#5F4B3B"
+        android:strokeWidth="2.6"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M51,44H41a4,4 0 0,0 -4,4V60z"
+        android:fillColor="#C9B79A"
+        android:strokeColor="#5F4B3B"
+        android:strokeWidth="2.6"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M27,24L30.5,32L39,32.8L32.6,38.5L34.5,47L27,42.6L19.5,47L21.4,38.5L15,32.8L23.5,32z"
+        android:fillColor="#7A6350" />
+    <path
+        android:pathData="M34,17a17,17 0 1,0 34,0a17,17 0 1,0 -34,0z"
+        android:fillColor="#5F4B3B" />
+    <path
+        android:pathData="M51,9V25M43,17H59"
+        android:strokeColor="#F3E8D2"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round" />
+</vector>

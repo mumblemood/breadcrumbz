@@ -94,6 +94,11 @@ data class Entry(
     val timeFromPhoto: Boolean = false,
     /** true = Ort kam aus dem ersten Foto und wurde noch nicht angefasst. */
     val placeFromPhoto: Boolean = false,
+    /**
+     * Sticker und freie Texte auf der Seite (siehe [PageDecor]). Wird nur über
+     * `setPageDecor` geändert; `updateEntry` lässt das Feld unberührt.
+     */
+    val pageDecor: String = "",
 )
 
 data class Photo(
