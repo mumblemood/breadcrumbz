@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -93,6 +95,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import de.breadcrumbz.app.R
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import de.breadcrumbz.app.data.weather.Weather
+import de.breadcrumbz.app.data.weather.weatherQueryFor
 import de.breadcrumbz.app.domain.model.Entry
 import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.model.Stop
@@ -140,6 +145,11 @@ internal const val TEXT_X = 38f            // linker Textrand
 internal const val TEXT_RIGHT = 623f       // Ende der Linien
 private const val LABEL_X = 26f
 private const val LABEL_Y = 13f
+// Wetter rechts neben dem Etikett, vor dem Lesebändchen.
+private const val WEATHER_RIGHT = 562f
+private const val WEATHER_CENTER = 46f
+private const val WEATHER_SIZE = 28f
+private const val WEATHER_ICON = 40f
 internal const val TITLE_BASELINE = 133f
 internal const val TITLE_SIZE = 56f
 internal const val META_CENTER = 175f
@@ -743,6 +753,25 @@ private fun DiaryPageContent(
     var confirmDelete by remember(entry.id) { mutableStateOf(false) }
     val stopTitle = entry.stopId?.let { target -> stops.firstOrNull { it.id == target }?.title }
     val faintInk = bookInk.copy(alpha = 0.40f)
+    val weatherEnabled by viewModel.weatherEnabled.collectAsStateWithLifecycle()
+    val weatherQuery = remember(entry, stops, photos, weatherEnabled) {
+        if (weatherEnabled) {
+            weatherQueryFor(entry, stops, photos, System.currentTimeMillis())
+        } else {
+            null
+        }
+    }
+    // Neuer Ort oder neue Zeit = neues Wetter. Beim Blättern kommt es aus dem
+    // Speicher, geladen wird erst, wenn die Seite flach liegt.
+    val weather by produceState<Weather?>(null, weatherQuery, interactive) {
+        val query = weatherQuery
+        value = when {
+            query == null -> null
+            interactive -> viewModel.weatherService.load(query)
+            else -> viewModel.weatherService.stored(query)
+        }
+    }
+    var weatherOpen by remember(entry.id) { mutableStateOf(false) }
 
     // Schriftgrößen aus der Vorlage, auf die Seitenbreite umgerechnet.
     val titleStyle = with(density) {
@@ -831,6 +860,44 @@ private fun DiaryPageContent(
                 inner()
             },
         )
+
+        // Wetter in der freien Ecke zwischen Etikett und Lesebändchen.
+        weather?.let { current ->
+            val tapHeight = 62f * s
+            Row(
+                modifier = at(LABEL_X * s, WEATHER_CENTER * s - tapHeight / 2f)
+                    .width(dp((WEATHER_RIGHT - LABEL_X) * s))
+                    .height(dp(tapHeight)),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .clickable(
+                            enabled = interactive,
+                            onClickLabel = "Wetter anzeigen",
+                        ) { weatherOpen = true }
+                        .padding(horizontal = dp(8f * s)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painter = painterResource(weatherIcon(current)),
+                        contentDescription = current.description,
+                        tint = bookMeta,
+                        modifier = Modifier.size(dp(WEATHER_ICON * s)),
+                    )
+                    Spacer(Modifier.width(dp(8f * s)))
+                    Text(
+                        text = current.temperatureText,
+                        style = metaStyle.copy(
+                            fontSize = with(density) { (WEATHER_SIZE * s).toSp() },
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (weatherOpen) WeatherDialog(current, onDismiss = { weatherOpen = false })
+        }
 
         // Zeit (Uhr) und Ort (Pin), klein und kursiv.
         val metaHeight = META_SIZE * 1.6f * s

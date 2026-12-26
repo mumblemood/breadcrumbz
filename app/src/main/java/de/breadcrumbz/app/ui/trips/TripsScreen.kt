@@ -98,6 +98,7 @@ fun TripsScreen(
 ) {
     val overviews by viewModel.overviews.collectAsStateWithLifecycle()
     val onlineRouting by settingsStore.onlineRouting.collectAsStateWithLifecycle()
+    val weather by settingsStore.weather.collectAsStateWithLifecycle()
     val appLook by settingsStore.look.collectAsStateWithLifecycle()
     val autoUpdateCheck by settingsStore.autoUpdateCheck.collectAsStateWithLifecycle()
     val sortedTrips = remember(overviews) {
@@ -360,9 +361,9 @@ fun TripsScreen(
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(
                         "Breadcrumbz hat kein Konto und keine eigene Cloud. Karten, " +
-                            "Ortsnamen, die Ortssuche und Routen kommen aus dem Internet. " +
-                            "Die Dienste erfahren dabei Kartenausschnitt, Koordinaten oder " +
-                            "Suchtext, aber nie deine Fotos und Texte.",
+                            "Ortsnamen, die Ortssuche, Routen und Wetter kommen aus dem Internet. " +
+                            "Die Dienste erfahren dabei Kartenausschnitt, Koordinaten, Datum " +
+                            "oder Suchtext, aber nie deine Fotos und Texte.",
                     )
                     Spacer(Modifier.height(12.dp))
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -378,6 +379,22 @@ fun TripsScreen(
                         Switch(
                             checked = onlineRouting,
                             onCheckedChange = { settingsStore.setOnlineRouting(it) },
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Wetter im Tagebuch")
+                            Text(
+                                "Zeigt zu jedem Eintrag mit Ort und Zeit das Wetter, auch bei " +
+                                    "alten Reisen. An Open-Meteo gehen nur das Datum und der " +
+                                    "Ort, auf etwa 1 km gerundet.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Switch(
+                            checked = weather,
+                            onCheckedChange = { settingsStore.setWeather(it) },
                         )
                     }
                     Spacer(Modifier.height(12.dp))
@@ -548,7 +565,7 @@ private fun InfoDialog(onDismiss: () -> Unit) {
                 Text("Entwickelt von mumblemood")
                 Text(
                     "Karten und Ortsnamen: © OpenStreetMap-Mitwirkende. " +
-                        "Routen: OSRM und BRouter.",
+                        "Routen: OSRM und BRouter. Wetter: Open-Meteo.com (CC BY 4.0).",
                     style = MaterialTheme.typography.bodySmall,
                     color = Sepia,
                 )
