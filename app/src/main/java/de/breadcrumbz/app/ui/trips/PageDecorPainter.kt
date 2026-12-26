@@ -76,27 +76,22 @@ internal val pageStickers = listOf(
 private val stickersByName = pageStickers.associateBy { it.name }
 
 /** Schriften des Tagebuchs für das Zeichnen ohne Compose (freie Texte und PDF). */
-internal class DiaryFonts(context: Context) {
-    private val hand = load(context, R.font.caveat)
-    private val script = load(context, R.font.montez)
-    private val plain = load(context, R.font.nunito)
+internal class DiaryFonts(private val context: Context) {
+    /**
+     * Freie Texte behalten ihre Schrift, auch wenn die Reise ein anderes
+     * Aussehen bekommt – sonst passten sie nicht mehr an ihre Stelle.
+     */
+    fun paint(font: PageFont, size: Float, color: Int): TextPaint = when (font) {
+        PageFont.HAND -> paint(R.font.caveat, "'wght' 600", size, color)
+        PageFont.SCRIPT -> paint(R.font.montez, null, size, color)
+        PageFont.PLAIN -> paint(R.font.nunito, "'wght' 500", size, color)
+    }
 
-    private fun load(context: Context, @FontRes id: Int): Typeface =
-        ResourcesCompat.getFont(context, id) ?: Typeface.DEFAULT
-
-    fun paint(font: PageFont, size: Float, color: Int): TextPaint =
+    /** [variation]: Strichstärke bei variablen Schriften, sonst null. */
+    fun paint(@FontRes font: Int, variation: String?, size: Float, color: Int): TextPaint =
         TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
-            typeface = when (font) {
-                PageFont.HAND -> hand
-                PageFont.SCRIPT -> script
-                PageFont.PLAIN -> plain
-            }
-            // Caveat und Nunito sind variable Schriften mit einstellbarer Stärke.
-            when (font) {
-                PageFont.HAND -> setFontVariationSettings("'wght' 600")
-                PageFont.PLAIN -> setFontVariationSettings("'wght' 500")
-                PageFont.SCRIPT -> Unit
-            }
+            typeface = ResourcesCompat.getFont(context, font) ?: Typeface.DEFAULT
+            if (variation != null) setFontVariationSettings(variation)
             textSize = size
             this.color = color
         }

@@ -1,6 +1,7 @@
 package de.breadcrumbz.app.data.settings
 
 import android.content.Context
+import de.breadcrumbz.app.domain.model.TripLook
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +20,17 @@ class SettingsStore(context: Context) {
     fun setOnlineRouting(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_ONLINE_ROUTING, enabled).apply()
         _onlineRouting.value = enabled
+    }
+
+    private val _look = MutableStateFlow(
+        TripLook(prefs.getString(KEY_THEME, null), prefs.getString(KEY_FONT, null)),
+    )
+    /** Aussehen der App. Reisen können davon abweichen. */
+    val look: StateFlow<TripLook> = _look.asStateFlow()
+
+    fun setLook(look: TripLook) {
+        prefs.edit().putString(KEY_THEME, look.theme).putString(KEY_FONT, look.font).apply()
+        _look.value = look
     }
 
     /** Name, mit dem verschickte Reisen beim Empfänger angezeigt werden. */
@@ -63,6 +75,8 @@ class SettingsStore(context: Context) {
 
     private companion object {
         const val KEY_ONLINE_ROUTING = "online_routing"
+        const val KEY_THEME = "theme"
+        const val KEY_FONT = "font"
         const val KEY_SENDER_NAME = "sender_name"
         const val KEY_AUTO_UPDATE_CHECK = "auto_update_check"
         const val KEY_LAST_UPDATE_CHECK = "last_update_check"

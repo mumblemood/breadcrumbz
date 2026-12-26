@@ -22,10 +22,11 @@ import de.breadcrumbz.app.R
 import de.breadcrumbz.app.domain.model.Entry
 import de.breadcrumbz.app.domain.model.PAGE_UNITS
 import de.breadcrumbz.app.domain.model.PageDecor
-import de.breadcrumbz.app.domain.model.PageFont
 import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.util.TripRecap
 import de.breadcrumbz.app.ui.map.PolaroidFormat
+import de.breadcrumbz.app.ui.theme.FontChoice
+import de.breadcrumbz.app.ui.theme.fontSetOf
 import de.breadcrumbz.app.ui.theme.iconRes
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -38,6 +39,8 @@ import java.util.Locale
  */
 internal class DiaryPdfRenderer(
     context: Context,
+    /** Schrift der Reise, wie im Buch. */
+    font: FontChoice,
     private val loadPhoto: (Photo) -> Bitmap?,
 ) {
     private val resources = context.resources
@@ -54,10 +57,27 @@ internal class DiaryPdfRenderer(
         color = RULE
         strokeWidth = 2f
     }
-    private val titlePaint = fonts.paint(PageFont.SCRIPT, TITLE_SIZE, INK)
-    private val bodyPaint = fonts.paint(PageFont.PLAIN, BODY_SIZE, INK)
-    private val metaPaint = fonts.paint(PageFont.PLAIN, META_SIZE, META).apply { textSkewX = -0.2f }
-    private val captionPaint = fonts.paint(PageFont.HAND, 25f, INK)
+    private val fontSet = fontSetOf(font)
+    private val titlePaint = when (font) {
+        FontChoice.HANDSCHRIFT -> fonts.paint(R.font.montez, null, TITLE_SIZE, INK)
+        FontChoice.NOTIZ -> fonts.paint(R.font.patrick_hand, null, TITLE_SIZE, INK)
+        FontChoice.BUCH -> fonts.paint(R.font.lora, "'wght' 400", TITLE_SIZE, INK)
+        FontChoice.SCHREIBMASCHINE -> fonts.paint(R.font.courier_prime, null, TITLE_SIZE, INK)
+        FontChoice.SCHLICHT -> fonts.paint(R.font.nunito, "'wght' 400", TITLE_SIZE, INK)
+    }.apply { textSize *= fontSet.diaryTitleScale }
+    private val bodyPaint = when (font) {
+        FontChoice.HANDSCHRIFT, FontChoice.SCHLICHT -> fonts.paint(R.font.nunito, "'wght' 500", BODY_SIZE, INK)
+        FontChoice.NOTIZ -> fonts.paint(R.font.patrick_hand, null, BODY_SIZE, INK)
+        FontChoice.BUCH -> fonts.paint(R.font.lora, "'wght' 500", BODY_SIZE, INK)
+        FontChoice.SCHREIBMASCHINE -> fonts.paint(R.font.courier_prime, null, BODY_SIZE, INK)
+    }.apply { textSize *= fontSet.bodyScale }
+    private val metaPaint = TextPaint(bodyPaint).apply {
+        color = META
+        textSize = META_SIZE * fontSet.bodyScale
+        textSkewX = -0.2f
+    }
+    private val captionPaint =
+        fonts.paint(fontSet.captionRes, fontSet.captionVariation, 25f * fontSet.titleScale, INK)
 
     /** Grundlinie der Zeile mit Zeit und Ort. */
     private val metaBaseline = META_CENTER - (metaPaint.ascent() + metaPaint.descent()) / 2f
@@ -72,7 +92,7 @@ internal class DiaryPdfRenderer(
         drawPaper(canvas, height)
         drawLabel(canvas)
         val name = title.ifBlank { "Reisetagebuch" }
-        val paint = TextPaint(titlePaint).apply { textSize = 92f }
+        val paint = TextPaint(titlePaint).apply { textSize *= 1.64f }
         val block = StaticLayout.Builder
             .obtain(name, 0, name.length, paint, (TEXT_RIGHT - TEXT_X).toInt())
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
@@ -87,7 +107,7 @@ internal class DiaryPdfRenderer(
         var y = top + block.height + 40f
         if (period != null) {
             val periodPaint = TextPaint(metaPaint).apply {
-                textSize = 30f
+                textSize *= 1.25f
                 textAlign = Paint.Align.CENTER
             }
             canvas.drawText(period, PAGE_CENTER, y, periodPaint)
@@ -225,7 +245,7 @@ internal class DiaryPdfRenderer(
             val paint = TextPaint(titlePaint)
             val available = TITLE_RIGHT - TEXT_X
             val width = paint.measureText(entry.title)
-            if (width > available) paint.textSize = (TITLE_SIZE * available / width).coerceAtLeast(30f)
+            if (width > available) paint.textSize = (paint.textSize * available / width).coerceAtLeast(30f)
             val title = TextUtils.ellipsize(entry.title, paint, available, TextUtils.TruncateAt.END)
             canvas.drawText(title.toString(), TEXT_X, TITLE_BASELINE, paint)
         }

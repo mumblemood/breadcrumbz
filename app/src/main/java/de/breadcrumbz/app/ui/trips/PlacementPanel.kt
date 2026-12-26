@@ -43,11 +43,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.breadcrumbz.app.data.place.PlaceHit
+import de.breadcrumbz.app.ui.theme.FieldPaper
+import de.breadcrumbz.app.ui.theme.Ink
+import de.breadcrumbz.app.ui.theme.NotePaper
 import de.breadcrumbz.app.domain.util.CoordinateParser
 import kotlinx.coroutines.launch
 
-private val PanelPaper = Color(0xFFF6EFE1)
-private val PanelInk = Color(0xFF3B2B20)
+private val PanelPaper: Color get() = NotePaper
+private val PanelInk: Color get() = Ink
 private val NeedleRed = Color(0xFF9E2B25)
 
 /** Höhe der Nadel. Ihre Spitze liegt genau am unteren Rand. */
@@ -145,7 +148,7 @@ fun PlacementSearchBar(
                 keyboardActions = KeyboardActions(onSearch = { runSearch() }),
                 modifier = Modifier
                     .weight(1f)
-                    .background(Color.White.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                    .background(FieldPaper, RoundedCornerShape(8.dp))
                     .border(1.dp, PanelInk.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 decorationBox = { inner ->

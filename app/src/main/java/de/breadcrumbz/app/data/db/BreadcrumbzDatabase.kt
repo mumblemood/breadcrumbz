@@ -24,7 +24,7 @@ import java.util.UUID
         RouteWaypointEntity::class,
         RouteSegmentModeEntity::class,
     ],
-    version = 20,
+    version = 21,
     exportSchema = true,
 )
 abstract class BreadcrumbzDatabase : RoomDatabase() {
@@ -440,8 +440,16 @@ val MIGRATION_18_19 = object : Migration(18, 19) {
     }
 }
 
-/** v20: Sticker und freie Texte auf Tagebuchseiten. Vorhandene Seiten bleiben leer verziert. */
+/** v20: Reisen können ein eigenes Aussehen haben. Leer = wie die App, wie bisher. */
 val MIGRATION_19_20 = object : Migration(19, 20) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `trips` ADD COLUMN `theme` TEXT")
+        db.execSQL("ALTER TABLE `trips` ADD COLUMN `font` TEXT")
+    }
+}
+
+/** v21: Sticker und freie Texte auf Tagebuchseiten. Vorhandene Seiten bleiben unverziert. */
+val MIGRATION_20_21 = object : Migration(20, 21) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE `entries` ADD COLUMN `pageDecor` TEXT NOT NULL DEFAULT ''")
     }

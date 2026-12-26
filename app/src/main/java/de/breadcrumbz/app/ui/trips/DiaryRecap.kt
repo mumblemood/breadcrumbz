@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.IntOffset
 import de.breadcrumbz.app.domain.model.Entry
 import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.util.TripRecap
+import de.breadcrumbz.app.ui.theme.ActiveFonts
 import de.breadcrumbz.app.ui.theme.BodyFont
 import de.breadcrumbz.app.ui.theme.TitleScriptFont
 import de.breadcrumbz.app.ui.theme.TransportIcon
@@ -98,7 +99,7 @@ internal fun DiaryRecapContent(
             fontFamily = BodyFont,
             fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
             fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
-            fontSize = (size * s).toSp(),
+            fontSize = (size * s * ActiveFonts.bodyScale).toSp(),
         )
     }
 
@@ -109,11 +110,11 @@ internal fun DiaryRecapContent(
                 TextStyle(
                     color = bookInk,
                     fontFamily = TitleScriptFont,
-                    fontSize = (TITLE_SIZE * s).toSp(),
+                    fontSize = (TITLE_SIZE * s * ActiveFonts.diaryTitleScale).toSp(),
                 )
             },
             maxLines = 1,
-            modifier = at(TEXT_X * s, (TITLE_BASELINE - 0.894f * TITLE_SIZE) * s),
+            modifier = at(TEXT_X * s, (TITLE_BASELINE - ActiveFonts.diaryTitleAscent * ActiveFonts.diaryTitleScale * TITLE_SIZE) * s),
         )
         val metaHeight = META_SIZE * 1.6f * s
         Box(

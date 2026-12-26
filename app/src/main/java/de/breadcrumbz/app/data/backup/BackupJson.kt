@@ -40,6 +40,8 @@ internal fun TripEntity.toJson() = JSONObject().apply {
     put("overlayMode", overlayMode)
     put("defaultTransportMode", defaultTransportMode)
     put("routeMode", routeMode)
+    put("theme", theme ?: JSONObject.NULL)
+    put("font", font ?: JSONObject.NULL)
     put("createdAt", createdAt)
     put("updatedAt", updatedAt)
 }
@@ -55,6 +57,9 @@ internal fun JSONObject.toTrip() = TripEntity(
     overlayMode = optString("overlayMode", "STANDARD"),
     defaultTransportMode = optString("defaultTransportMode", "CAR"),
     routeMode = optString("routeMode", "AUTO"),
+    // Fehlt in älteren Backups: dann gilt das Aussehen der App.
+    theme = if (isNull("theme")) null else optString("theme"),
+    font = if (isNull("font")) null else optString("font"),
     createdAt = longOrNull("createdAt") ?: System.currentTimeMillis(),
     // Fehlt der Zeitstempel (alte Backups), gewinnt beim Import der Stand auf dem Handy.
     updatedAt = longOrNull("updatedAt") ?: longOrNull("createdAt") ?: 0L,

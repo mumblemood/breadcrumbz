@@ -59,6 +59,7 @@ import de.breadcrumbz.app.domain.util.visitedCountries
 import de.breadcrumbz.app.state.TripOverview
 import de.breadcrumbz.app.ui.theme.Copper
 import de.breadcrumbz.app.ui.theme.Ink
+import de.breadcrumbz.app.ui.theme.InkIconTint
 import de.breadcrumbz.app.ui.theme.PaperCard
 import de.breadcrumbz.app.ui.theme.RiverLight
 import de.breadcrumbz.app.ui.theme.SealRed
@@ -152,7 +153,7 @@ fun WorldMapScreen(
                         Icon(
                             painter = painterResource(R.drawable.ic_fit_all),
                             contentDescription = "Alle Reisen zeigen",
-                            tint = Color.Unspecified,
+                            tint = InkIconTint,
                         )
                     }
                 },

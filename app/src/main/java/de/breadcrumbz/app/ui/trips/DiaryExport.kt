@@ -42,6 +42,8 @@ import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.Trip
 import de.breadcrumbz.app.domain.util.TripRecap
+import de.breadcrumbz.app.ui.theme.ActiveLook
+import de.breadcrumbz.app.ui.theme.FontChoice
 import de.breadcrumbz.app.ui.theme.PaperAlertDialog
 import de.breadcrumbz.app.ui.theme.Sepia
 import kotlinx.coroutines.CancellationException
@@ -71,6 +73,7 @@ internal fun diaryFileName(title: String): String {
 /** Schreibt das Tagebuch einer Reise als PDF. */
 internal class DiaryExporter(
     private val context: Context,
+    private val font: FontChoice,
     private val photoPath: (String) -> String,
 ) {
     /**
@@ -92,7 +95,7 @@ internal class DiaryExporter(
         check(!trip.isReceived) { "Empfangene Reisen können nicht exportiert werden." }
         val ordered = diaryOrder(entries)
         val height = pageHeight(ordered)
-        val renderer = DiaryPdfRenderer(context) { photo ->
+        val renderer = DiaryPdfRenderer(context, font) { photo ->
             PhotoImporter.decode(photoPath(photo.fileName), maxSide = PHOTO_SIDE)
         }
         val photosByEntry = photos.groupBy { it.entryId }
@@ -182,7 +185,7 @@ internal fun ExportDiaryDialog(
     var job by remember { mutableStateOf<Job?>(null) }
     var progress by remember { mutableFloatStateOf(0f) }
     val working = job != null
-    val exporter = remember { DiaryExporter(context.applicationContext, photoPath) }
+    val exporter = remember { DiaryExporter(context.applicationContext, ActiveLook.current.font, photoPath) }
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
 

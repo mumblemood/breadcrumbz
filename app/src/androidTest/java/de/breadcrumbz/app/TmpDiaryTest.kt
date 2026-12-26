@@ -78,7 +78,7 @@ class TmpDiaryTest {
             PageItem("k", sticker = "tape_red", size = 260f, y = .3f, x = .8f, rotation = 30f), mid.pageHeight).encode())
         val pdf = File(dir, "tagebuch.pdf")
         val t0 = System.currentTimeMillis()
-        val n = DiaryExporter(app) { app.container.photoStore.fileFor(it).path }.write(pdf.outputStream(), repo.observeTrips().first().single { it.id == trip.id },
+        val n = DiaryExporter(app, de.breadcrumbz.app.ui.theme.FontChoice.HANDSCHRIFT) { app.container.photoStore.fileFor(it).path }.write(pdf.outputStream(), repo.observeTrips().first().single { it.id == trip.id },
             repo.observeEntriesForTrip(trip.id).first(), repo.observeStops(trip.id).first(), repo.observePhotos(trip.id).first(),
             de.breadcrumbz.app.domain.util.tripRecap(repo.observeTrips().first().single { it.id == trip.id }, repo.observeStops(trip.id).first(), repo.observeEntriesForTrip(trip.id).first(), repo.observePhotos(trip.id).first(), emptyMap()), true) {}
         File(dir, "info.txt").writeText("Seiten $n, ${pdf.length()} Bytes, ${System.currentTimeMillis() - t0} ms, Höhe ${mid.pageHeight}")

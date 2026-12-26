@@ -12,6 +12,7 @@ import de.breadcrumbz.app.domain.model.RouteWaypoint
 import de.breadcrumbz.app.domain.model.SegmentMode
 import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.model.Trip
+import de.breadcrumbz.app.domain.model.TripLook
 
 private inline fun <reified T : Enum<T>> enumValue(name: String?, fallback: T): T =
     enumValues<T>().firstOrNull { it.name == name } ?: fallback
@@ -32,6 +33,7 @@ fun TripEntity.toDomain() = Trip(
     isReceived = isReceived,
     receivedFrom = receivedFrom,
     receivedAt = receivedAt,
+    look = TripLook(theme = theme, font = font),
 )
 
 fun Trip.toEntity() = TripEntity(
@@ -50,6 +52,8 @@ fun Trip.toEntity() = TripEntity(
     isReceived = isReceived,
     receivedFrom = receivedFrom,
     receivedAt = receivedAt,
+    theme = look.theme,
+    font = look.font,
 )
 
 fun StopEntity.toDomain() = Stop(

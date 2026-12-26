@@ -16,6 +16,7 @@ import de.breadcrumbz.app.domain.util.LinePoint
 import de.breadcrumbz.app.domain.util.WorldBox
 import de.breadcrumbz.app.domain.util.curvesThrough
 import de.breadcrumbz.app.domain.util.fitPreview
+import de.breadcrumbz.app.ui.theme.ActiveLook
 import de.breadcrumbz.app.domain.util.thinLine
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.TileSystem
@@ -37,13 +38,14 @@ fun TripMiniMap(
     routeHeight: Dp,
     modifier: Modifier = Modifier,
 ) {
+    val theme = ActiveLook.current.theme
     val freeHeight = with(LocalDensity.current) { routeHeight.roundToPx() }
     AndroidView(
         modifier = modifier,
         factory = { context ->
             MapView(context).apply {
                 setTileSource(standardTiles())
-                overlayManager.tilesOverlay.setColorFilter(paperTileFilter())
+                overlayManager.tilesOverlay.setColorFilter(tileFilter(theme))
                 setMultiTouchControls(false)
                 isClickable = false
                 isFocusable = false
@@ -60,6 +62,11 @@ fun TripMiniMap(
         },
         onRelease = { it.onDetach() },
         update = { view ->
+            if (view.getTag(R.id.preview_theme) != theme) {
+                view.setTag(R.id.preview_theme, theme)
+                view.overlayManager.tilesOverlay.setColorFilter(tileFilter(theme))
+                view.invalidate()
+            }
             val key = listOf(stops, leaveRoomLeft, freeHeight)
             if (view.tag == key) return@AndroidView
             view.tag = key

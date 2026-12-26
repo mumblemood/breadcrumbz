@@ -27,6 +27,7 @@ import de.breadcrumbz.app.state.SharedPhotosViewModel
 import de.breadcrumbz.app.state.TripMapViewModel
 import de.breadcrumbz.app.state.TripsViewModel
 import de.breadcrumbz.app.ui.theme.BreadcrumbzTheme
+import de.breadcrumbz.app.ui.theme.resolveLook
 import de.breadcrumbz.app.ui.trips.SharedPhotosDialog
 import de.breadcrumbz.app.ui.trips.TripMapScreen
 import de.breadcrumbz.app.ui.trips.TripsScreen
@@ -115,7 +116,11 @@ class MainActivity : ComponentActivity() {
         // Nach dem Drehen nicht noch einmal einlesen.
         if (savedInstanceState == null) handleShare(intent)
         setContent {
-            BreadcrumbzTheme {
+            var openTripId by rememberSaveable { mutableStateOf<String?>(null) }
+            val appLook by container.settingsStore.look.collectAsState()
+            val tripLooks by tripsViewModel.tripLooks.collectAsState()
+            // In einer Reise gilt ihr eigenes Aussehen, sonst das der App.
+            BreadcrumbzTheme(resolveLook(appLook, openTripId?.let { tripLooks[it] })) {
                 Surface(
                     modifier = Modifier,
                     color = MaterialTheme.colorScheme.background,
@@ -124,7 +129,6 @@ class MainActivity : ComponentActivity() {
                         container.refreshPlaceNamesOnce()
                         container.updater.checkOnStart()
                     }
-                    var openTripId by rememberSaveable { mutableStateOf<String?>(null) }
                     var worldMapOpen by rememberSaveable { mutableStateOf(false) }
 
                     val shareState by sharedPhotos.state.collectAsState()

@@ -1,9 +1,11 @@
 package de.breadcrumbz.app.ui.map
 
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.drawable.Drawable
+import androidx.compose.ui.graphics.toArgb
+import de.breadcrumbz.app.ui.theme.Ink
+import de.breadcrumbz.app.ui.theme.PaperCard
 import de.breadcrumbz.app.domain.model.TransportMode
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
@@ -32,10 +34,10 @@ class ModeStampOverlay(
     private val ys = FloatArray(samples + 1)
 
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#FBF4E4")
+        color = PaperCard.toArgb()
     }
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#3B2B20")
+        color = Ink.toArgb()
         style = Paint.Style.STROKE
     }
 

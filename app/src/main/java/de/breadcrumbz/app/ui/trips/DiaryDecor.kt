@@ -68,14 +68,13 @@ import de.breadcrumbz.app.domain.model.PageColor
 import de.breadcrumbz.app.domain.model.PageDecor
 import de.breadcrumbz.app.domain.model.PageFont
 import de.breadcrumbz.app.domain.model.PageItem
-import de.breadcrumbz.app.ui.theme.BodyFont
-import de.breadcrumbz.app.ui.theme.HandFont
+import de.breadcrumbz.app.ui.theme.FontChoice
 import de.breadcrumbz.app.ui.theme.Ink
 import de.breadcrumbz.app.ui.theme.PaperAlertDialog
 import de.breadcrumbz.app.ui.theme.PaperCard
 import de.breadcrumbz.app.ui.theme.SealRed
 import de.breadcrumbz.app.ui.theme.Sepia
-import de.breadcrumbz.app.ui.theme.TitleScriptFont
+import de.breadcrumbz.app.ui.theme.fontSetOf
 import java.util.UUID
 import kotlin.random.Random
 
@@ -346,7 +345,7 @@ private fun StickerPicker(session: DecorSession, modifier: Modifier) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text("Aa", fontFamily = HandFont, fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 26.sp, color = Ink)
+                Text("Aa", fontFamily = pageFonts.title, fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 26.sp, color = Ink)
                 Text("Text", style = MaterialTheme.typography.labelSmall, color = Sepia)
             }
         }
@@ -406,11 +405,14 @@ private fun Tool(symbol: String, label: String, modifier: Modifier, onClick: () 
     }
 }
 
+/** Freie Texte benutzen immer diese Schriften, egal welches Aussehen gilt. */
+private val pageFonts = fontSetOf(FontChoice.HANDSCHRIFT)
+
 private val PageFont.family: FontFamily
     get() = when (this) {
-        PageFont.HAND -> HandFont
-        PageFont.SCRIPT -> TitleScriptFont
-        PageFont.PLAIN -> BodyFont
+        PageFont.HAND -> pageFonts.title
+        PageFont.SCRIPT -> pageFonts.diaryTitle
+        PageFont.PLAIN -> pageFonts.body
     }
 
 private val PageFont.label: String

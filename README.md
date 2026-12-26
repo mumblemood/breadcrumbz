@@ -1,7 +1,7 @@
 # Breadcrumbz
 
 <!-- download:start (wird nach jedem Build automatisch ersetzt, nicht von Hand ändern) -->
-**[⬇ Breadcrumbz v0.68 herunterladen](https://github.com/mumblemood/breadcrumbz/releases/download/latest/Breadcrumbz_v0.68.apk)**
+**[⬇ Breadcrumbz v0.69 herunterladen](https://github.com/mumblemood/breadcrumbz/releases/download/latest/Breadcrumbz_v0.69.apk)**
 <!-- download:end -->
 
 Breadcrumbz ist eine quelloffene Android-App zum Dokumentieren von Reisen,
@@ -61,6 +61,8 @@ veröffentlicht.
   Pins in einen Eintrag ziehen oder Einträge auf der Karte neu verorten.
   Tippen auf ein Foto richtet Karte und Zeitleiste danach aus und markiert es
   mit einem leichten Leuchten.
+- **Aussehen wählen:** Im Menü der Reiseliste stellst du unter „Aussehen“ Theme
+  und Schrift der App ein. Jede Reise kann über ihr eigenes Menü davon abweichen.
 - **Details ansehen:** Ein Tippen auf ein Foto, einen Pin oder einen Eintrag
   öffnet die Detailansicht. Dort kannst du Titel und Text bearbeiten, Bilder
   einzeln ansehen oder das Original im Android-Bildviewer öffnen. Geschlossen
