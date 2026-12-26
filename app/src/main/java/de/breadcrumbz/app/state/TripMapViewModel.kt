@@ -19,6 +19,7 @@ import de.breadcrumbz.app.domain.model.SegmentMode
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.StopSource
 import de.breadcrumbz.app.domain.model.TransportMode
+import de.breadcrumbz.app.domain.model.TripLook
 import de.breadcrumbz.app.domain.model.TimelineItem
 import de.breadcrumbz.app.domain.model.TimelineKind
 import de.breadcrumbz.app.domain.repository.BreadcrumbzRepository
@@ -1277,6 +1278,15 @@ class TripMapViewModel(
             val current = repository.observeTrips().first().firstOrNull { it.id == tripId }
                 ?: return@launch
             repository.updateTrip(current.copy(overlayMode = mode))
+        }
+    }
+
+    /** Eigenes Aussehen dieser Reise; leer = wie die App. */
+    fun setLook(look: TripLook) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = repository.observeTrips().first().firstOrNull { it.id == tripId }
+                ?: return@launch
+            repository.updateTrip(current.copy(look = look))
         }
     }
 

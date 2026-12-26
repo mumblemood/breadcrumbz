@@ -62,14 +62,14 @@ import de.breadcrumbz.app.domain.util.pairRows
 import de.breadcrumbz.app.domain.util.rowLegs
 import de.breadcrumbz.app.domain.util.isParkingReturn
 import de.breadcrumbz.app.domain.util.segmentKey
-import de.breadcrumbz.app.ui.theme.BodyFont
 import de.breadcrumbz.app.ui.theme.Copper
-import de.breadcrumbz.app.ui.theme.HandFont
 import de.breadcrumbz.app.ui.theme.Ink
 import de.breadcrumbz.app.ui.theme.PaperCard
 import de.breadcrumbz.app.ui.theme.Parchment
 import de.breadcrumbz.app.ui.theme.SealRed
 import de.breadcrumbz.app.ui.theme.Sepia
+import de.breadcrumbz.app.ui.theme.perFont
+import de.breadcrumbz.app.ui.theme.themedCorner
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -82,13 +82,17 @@ private val MaxPhotoHeight = 320.dp
 /** Mehr Bilder zeigt erst der geöffnete Eintrag. */
 private const val MAX_ENTRY_PHOTOS = 6
 
-private val RowTitle = TextStyle(
-    fontFamily = HandFont,
-    fontWeight = FontWeight.Bold,
-    fontSize = 23.sp,
-    lineHeight = 25.sp,
-)
-private val RowSmall = TextStyle(fontFamily = BodyFont, fontSize = 12.sp, lineHeight = 15.sp)
+private val RowTitle by perFont {
+    TextStyle(
+        fontFamily = it.title,
+        fontWeight = FontWeight.Bold,
+        fontSize = (23f * it.titleScale).sp,
+        lineHeight = 25.sp,
+    )
+}
+private val RowSmall by perFont {
+    TextStyle(fontFamily = it.body, fontSize = (12f * it.bodyScale).sp, lineHeight = 15.sp)
+}
 
 /**
  * Zeitleiste als Liste von oben nach unten: gleiche Reihenfolge, gleiche Tage
@@ -365,7 +369,7 @@ private fun EntryCard(
     pinsOpen: Boolean,
     onTogglePins: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(14.dp.themedCorner)
     Column(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier

@@ -77,8 +77,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.breadcrumbz.app.R
-import de.breadcrumbz.app.ui.theme.BodyFont
-import de.breadcrumbz.app.ui.theme.HandFont
 import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.util.isParkingReturn
 import de.breadcrumbz.app.domain.util.segmentKey
@@ -87,6 +85,18 @@ import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.TimelineItem
 import de.breadcrumbz.app.domain.model.TimelineKind
 import de.breadcrumbz.app.domain.util.haversineMeters
+import de.breadcrumbz.app.ui.theme.Copper
+import de.breadcrumbz.app.ui.theme.DayPaper
+import de.breadcrumbz.app.ui.theme.Ink
+import de.breadcrumbz.app.ui.theme.NoteFrame
+import de.breadcrumbz.app.ui.theme.NotePaper
+import de.breadcrumbz.app.ui.theme.PaperCard
+import de.breadcrumbz.app.ui.theme.PhotoEmpty
+import de.breadcrumbz.app.ui.theme.PhotoFrame
+import de.breadcrumbz.app.ui.theme.PhotoInk
+import de.breadcrumbz.app.ui.theme.PhotoPaper
+import de.breadcrumbz.app.ui.theme.perFont
+import de.breadcrumbz.app.ui.theme.themedCorner
 import de.breadcrumbz.app.domain.util.ScreenPath
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -97,28 +107,32 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.cos
 
-// Schrift wie überall in der App: Titel in Handschrift (Caveat), Text in Nunito.
 // Die Linie schwingt deutlich, aber ruhig: 12 dp hoch und runter.
 private const val WAVE_DP = 12f
 private const val WAVE_FREQUENCY = 0.7f
 /** So lange nach dem letzten Wischen führt noch die zl. */
 private const val USER_LEAD_MS = 600L
 
-private val TimelineTitle = TextStyle(
-    fontFamily = HandFont,
-    fontWeight = FontWeight.Bold,
-    fontSize = 20.sp,
-    lineHeight = 22.sp,
-)
-private val TimelineTitleSmall = TimelineTitle.copy(fontSize = 17.sp, lineHeight = 19.sp)
-private val TimelinePhotoCaption = TimelineTitle.copy(fontSize = 14.sp, lineHeight = 15.sp)
-private val DayTabStyle = TimelineTitle.copy(fontSize = 16.sp, lineHeight = 18.sp)
-/** Kleine Zahlen (Datum, km): Nunito wie aller Text. */
-private val TimelineSmallNumber = TextStyle(
-    fontFamily = BodyFont,
-    fontSize = 10.sp,
-    lineHeight = 12.sp,
-)
+private fun titleStyle(size: Float, line: Int) = perFont {
+    TextStyle(
+        fontFamily = it.title,
+        fontWeight = FontWeight.Bold,
+        fontSize = (size * it.titleScale).sp,
+        lineHeight = line.sp,
+    )
+}
+private val TimelineTitle by titleStyle(20f, 22)
+private val TimelineTitleSmall by titleStyle(17f, 19)
+private val TimelinePhotoCaption by titleStyle(14f, 15)
+private val DayTabStyle by titleStyle(16f, 18)
+/** Kleine Zahlen (Datum, km): wie aller Text. */
+private val TimelineSmallNumber by perFont {
+    TextStyle(
+        fontFamily = it.body,
+        fontSize = (10f * it.bodyScale).sp,
+        lineHeight = 12.sp,
+    )
+}
 
 private data class TimelinePoint(
     val key: String,
@@ -163,8 +177,8 @@ private data class TimelineSegmentHit(
     val center: Float get() = (left + right) / 2f
 }
 
-private val ink = Color(0xFF3B2B20)
-private val paper = Color(0xFFFBF4E4)
+private val ink: Color get() = Ink
+private val paper: Color get() = PaperCard
 private val signWood = Color(0xFFD9B57E)
 private val signPost = Color(0xFF8A6440)
 /** Wegweiser-Brett: rechts spitz wie ein Pfeil. */
@@ -177,12 +191,11 @@ private val SignShape = GenericShape { size, _ ->
     lineTo(0f, size.height)
     close()
 }
-private val accent = Color(0xFFB8782F)
-private val teal = Color(0xFF2E6B6B)
+private val accent: Color get() = Copper
 /** Genau das Papier aus dem tbe-Detailfenster. */
-private val notebookPaper = Color(0xFFF6EFE1)
+private val notebookPaper: Color get() = NotePaper
 // zl A: Lesezeichen in Pergament statt Mint – passt zur alten Karte.
-private val dayMarker = Color(0xFFEFE4CF)
+private val dayMarker: Color get() = DayPaper
 
 /** Fortlaufende Reiseposition für Karte, Zeitleiste und Schieberegler. */
 data class ScrollSync(
@@ -223,12 +236,12 @@ private fun TimelineFrame(
                 width = with(density) { rect.width.toDp() },
                 height = with(density) { rect.height.toDp() },
             )
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(14.dp.themedCorner))
             .background(fill)
             .border(
                 if (highlight) 3.dp else 1.dp,
                 if (highlight) accent else ink.copy(alpha = 0.45f),
-                RoundedCornerShape(14.dp),
+                RoundedCornerShape(14.dp.themedCorner),
             )
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
     )
@@ -242,13 +255,13 @@ private fun DayFrameWithTab(label: String, rect: Rect) {
     val extraTopPx = with(density) { 20.dp.toPx() }
     val widthPx = rect.width
     val heightPx = rect.height + extraTopPx
-    val radius = with(density) { 14.dp.toPx() }
+    val radius = with(density) { 14.dp.themedCorner.toPx() }
     // Das Lesezeichen ist so breit wie seine Beschriftung plus 10 dp je Seite.
-    val labelWidthPx = remember(label, density) {
+    val labelWidthPx = remember(label, density, DayTabStyle) {
         textMeasurer.measure(label, DayTabStyle, maxLines = 1).size.width.toFloat()
     }
     val tabWidth = maxOf(labelWidthPx + with(density) { 20.dp.toPx() }, with(density) { 44.dp.toPx() })
-    val tabRadius = with(density) { 9.dp.toPx() }
+    val tabRadius = with(density) { 9.dp.themedCorner.coerceAtMost(9.dp).toPx() }
     val edgeGap = with(density) { 4.dp.toPx() }
     val minTabLeft = radius + edgeGap
     val maxTabLeft = (widthPx - tabWidth - edgeGap).coerceAtLeast(minTabLeft)
@@ -1324,7 +1337,7 @@ fun AdventureTimeline(
                             .width(5.dp)
                             .height((postBottom - lineY).coerceAtLeast(0.dp))
                             .background(signPost, RoundedCornerShape(2.dp))
-                            .border(1.dp, ink, RoundedCornerShape(2.dp)),
+                            .border(1.dp, PhotoInk, RoundedCornerShape(2.dp)),
                     )
                     Column(
                         modifier = Modifier
@@ -1332,12 +1345,12 @@ fun AdventureTimeline(
                             .graphicsLayer { rotationZ = -4f }
                             .width(100.dp)
                             .background(signWood, SignShape)
-                            .border(1.5.dp, ink, SignShape)
+                            .border(1.5.dp, PhotoInk, SignShape)
                             .padding(start = 8.dp, end = 18.dp, top = 3.dp, bottom = 4.dp),
                     ) {
                         Text(
                             text = "Gesamt",
-                            color = ink.copy(alpha = 0.75f),
+                            color = PhotoInk.copy(alpha = 0.75f),
                             fontSize = 10.sp,
                             lineHeight = 11.sp,
                             maxLines = 1,
@@ -1621,10 +1634,10 @@ fun AdventureTimeline(
                                     modifier = Modifier
                                         .rotate(if (point.photoId == centerPhotoId) -4f else -8f)
                                         .clip(RoundedCornerShape(4.dp))
-                                        .background(paper)
+                                        .background(PhotoPaper)
                                         .border(
                                             if (marked) 2.dp else 1.dp,
-                                            if (highlighted) ink else Color(0xFFDCCDB4),
+                                            if (highlighted) ink else PhotoFrame,
                                             RoundedCornerShape(4.dp),
                                         ),
                                     border = 4.dp,
@@ -1634,7 +1647,7 @@ fun AdventureTimeline(
                                                 .width(imageWidth)
                                                 .height(imageHeight)
                                                 .clip(RoundedCornerShape(2.dp))
-                                                .background(Color(0xFFE7DAC2)),
+                                                .background(PhotoEmpty),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             if (bitmap != null) {
@@ -1669,7 +1682,7 @@ fun AdventureTimeline(
                                         if (point.label.isNotBlank()) {
                                             Text(
                                                 text = point.label,
-                                                color = ink,
+                                                color = PhotoInk,
                                                 style = TimelinePhotoCaption,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
@@ -1690,7 +1703,7 @@ fun AdventureTimeline(
                                     .background(paper)
                                     .border(
                                         if (highlighted) 2.dp else 1.dp,
-                                        if (highlighted) accent else Color(0xFFDCCDB4),
+                                        if (highlighted) accent else NoteFrame,
                                         RoundedCornerShape(8.dp),
                                     )
                                     .padding(horizontal = 6.dp, vertical = 5.dp),
@@ -1910,10 +1923,10 @@ fun AdventureTimeline(
                                                             )
                                                         }
                                                         .clip(RoundedCornerShape(4.dp))
-                                                        .background(paper)
+                                                        .background(PhotoPaper)
                                                         .border(
                                                             1.dp,
-                                                            Color(0xFFDCCDB4),
+                                                            PhotoFrame,
                                                             RoundedCornerShape(4.dp),
                                                         )
                                                         .clickable { onPhotoClick(photoId) },

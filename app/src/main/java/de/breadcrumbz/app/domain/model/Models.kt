@@ -30,6 +30,8 @@ data class Trip(
     /** Name des Absenders (kann leer sein). */
     val receivedFrom: String? = null,
     val receivedAt: Long? = null,
+    /** Eigenes Aussehen dieser Reise; leer = wie die App. */
+    val look: TripLook = TripLook(),
 )
 
 data class Stop(
