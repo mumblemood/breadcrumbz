@@ -211,6 +211,7 @@ fun PlacementConfirmBar(
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    confirmLabel: String = "📍  Hier setzen",
 ) {
     Row(
         modifier = modifier
@@ -231,7 +232,7 @@ fun PlacementConfirmBar(
                 .padding(horizontal = 18.dp, vertical = 14.dp),
         )
         Text(
-            "📍  Hier setzen",
+            confirmLabel,
             color = Color.White,
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
