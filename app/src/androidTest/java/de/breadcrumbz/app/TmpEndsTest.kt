@@ -19,7 +19,7 @@ class TmpEndsTest {
     private val dev = UiDevice.getInstance(inst)
     private val dir = app.getExternalFilesDir(null)!!
     private fun shot(n: String) { Thread.sleep(900); dev.takeScreenshot(File(dir, "$n.png")) }
-    private fun tap(sel: BySelector) { val o = dev.wait(Until.findObject(sel), 8000); if (o == null) shot("FEHLT"); assertNotNull("$sel", o); o.click(); Thread.sleep(900) }
+    private fun tap(sel: BySelector) { val o = dev.wait(Until.findObject(sel), 8000); if (o == null) shot("FEHLT"); assertNotNull("$sel", o); try { o.click() } catch (e: StaleObjectException) { dev.wait(Until.findObject(sel), 8000).click() }; Thread.sleep(900) }
 
     private fun menu() { tap(By.desc("Reise-Einstellungen")); tap(By.textStartsWith("An- und Abreise")) }
     private fun find(sel: BySelector) {
