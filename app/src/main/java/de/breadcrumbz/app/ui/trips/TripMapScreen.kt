@@ -2857,7 +2857,7 @@ fun TripMapScreen(
             actions = TripEndActions(
                 onPickPlace = { end -> viewModel.beginTripEnd(end) },
                 onSamePlace = { end, other ->
-                    viewModel.createTripEnd(end, other.latitude, other.longitude, other.title)
+                    viewModel.createTripEnd(end, other.latitude, other.longitude)
                 },
                 onUseStop = { end, stop -> viewModel.markTripEnd(end, stop.id) },
                 onChangeTime = { end, stop ->

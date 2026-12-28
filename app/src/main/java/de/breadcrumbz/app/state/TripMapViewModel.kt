@@ -1529,7 +1529,7 @@ class TripMapViewModel(
      * anderen, damit er sicher am Anfang oder Ende der Route steht. Ist die
      * Seite schon belegt (Doppeltipp), passiert nichts.
      */
-    fun createTripEnd(end: TripEnd, latitude: Double, longitude: Double, title: String? = null) {
+    fun createTripEnd(end: TripEnd, latitude: Double, longitude: Double) {
         change(if (end == TripEnd.ARRIVAL) "Anreise angelegt" else "Abreise angelegt") {
             val stop = boundaryLock.withLock {
                 val stopsNow = repository.observeStops(tripId).first()
@@ -1537,10 +1537,9 @@ class TripMapViewModel(
                 val photosNow = repository.observePhotos(tripId).first()
                 val ends = tripEnds(chronologicalStops(stopsNow, entriesNow, photosNow))
                 if (ends.at(end) != null) return@change
-                val fallback = if (end == TripEnd.ARRIVAL) "Startort" else "Zielort"
                 repository.addStop(
                     tripId = tripId,
-                    title = title ?: fallback,
+                    title = if (end == TripEnd.ARRIVAL) "Startort" else "Zielort",
                     latitude = latitude,
                     longitude = longitude,
                     visitedAt = timeForTripEnd(end, stopsNow, entriesNow, photosNow),
@@ -1548,7 +1547,7 @@ class TripMapViewModel(
                 ).also { repository.updateStop(it.copy(isArrivalDeparture = true)) }
             }
             // Die Reise selbst heißt nicht nach dem Ort der An- oder Abreise.
-            if (title == null) renameStopFromPlace(stop.id, latitude, longitude)
+            renameStopFromPlace(stop.id, latitude, longitude)
         }
     }
 
