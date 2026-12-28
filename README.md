@@ -1,7 +1,7 @@
 # Breadcrumbz
 
 <!-- download:start (wird nach jedem Build automatisch ersetzt, nicht von Hand ändern) -->
-**[⬇ Breadcrumbz v0.72 herunterladen](https://github.com/mumblemood/breadcrumbz/releases/download/latest/Breadcrumbz_v0.72.apk)**
+**[⬇ Breadcrumbz v0.73 herunterladen](https://github.com/mumblemood/breadcrumbz/releases/download/latest/Breadcrumbz_v0.73.apk)**
 <!-- download:end -->
 
 Breadcrumbz ist eine quelloffene Android-App zum Dokumentieren von Reisen,
