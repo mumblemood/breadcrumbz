@@ -32,7 +32,8 @@ class TmpCityTest {
         }
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         listOf("Zu Fuss" to "a", "Mit Bahn" to "b").forEach { (name, k) ->
-            dev.wait(Until.hasObject(By.textContains(name)), 15000)
+            dev.wait(Until.hasObject(By.textContains(name)), 15000); shot("$k-0-liste")
+            repeat(3) { if (dev.findObject(By.textContains(name)) == null) { dev.swipe(dev.displayWidth / 2, dev.displayHeight * 3 / 4, dev.displayWidth / 2, dev.displayHeight / 3, 30); Thread.sleep(1500) } }
             dev.findObject(By.textContains(name)).click(); Thread.sleep(6000); shot("$k-1-offen")
             dev.findObject(By.desc("Ganze Reise vollständig anzeigen"))?.click(); Thread.sleep(4000); shot("$k-2-ganz")
             val map = dev.findObject(By.clazz("org.osmdroid.views.MapView"))
