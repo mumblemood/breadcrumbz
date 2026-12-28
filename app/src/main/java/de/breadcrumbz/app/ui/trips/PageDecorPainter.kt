@@ -19,7 +19,11 @@ import de.breadcrumbz.app.R
 import de.breadcrumbz.app.domain.model.PAGE_UNITS
 import de.breadcrumbz.app.domain.model.PageFont
 import de.breadcrumbz.app.domain.model.PageItem
+import de.breadcrumbz.app.domain.model.emojiOfSticker
+import kotlin.math.PI
 import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Ein Sticker zum Aufkleben. [name] steht in den gespeicherten Seiten und darf
@@ -75,6 +79,41 @@ internal val pageStickers = listOf(
 
 private val stickersByName = pageStickers.associateBy { it.name }
 
+/** Kennt die Emoji-Schrift dieses Handys das Zeichen? Sonst käme nur ein leeres Kästchen. */
+internal fun canDrawEmoji(emoji: String): Boolean = Paint().hasGlyph(emoji)
+
+/** Ein Emoji mit weißem Rand, passend zu den gezeichneten Stickern. */
+private fun emojiBitmap(emoji: String, size: Int): Bitmap {
+    val border = size * 0.035f
+    val room = size * 0.98f - 2 * border
+    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        color = 0xFF2E241C.toInt() // für Zeichen, die die Schrift nur einfarbig kennt
+        textAlign = Paint.Align.CENTER
+        textSize = size * 0.8f
+    }
+    val metrics = paint.fontMetrics
+    val extent = maxOf(paint.measureText(emoji), metrics.descent - metrics.ascent)
+    paint.textSize *= room / extent
+    val baseline = size / 2f - (paint.fontMetrics.ascent + paint.fontMetrics.descent) / 2f
+    val glyph = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    Canvas(glyph).drawText(emoji, size / 2f, baseline, paint)
+
+    val result = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(result)
+    val white = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        colorFilter = PorterDuffColorFilter(0xFFFFFFFF.toInt(), PorterDuff.Mode.SRC_IN)
+    }
+    repeat(BORDER_STEPS) { step ->
+        val angle = 2 * PI * step / BORDER_STEPS
+        canvas.drawBitmap(glyph, (cos(angle) * border).toFloat(), (sin(angle) * border).toFloat(), white)
+    }
+    canvas.drawBitmap(glyph, 0f, 0f, null)
+    glyph.recycle()
+    return result
+}
+
+private const val BORDER_STEPS = 24
+
 /** Schriften des Tagebuchs für das Zeichnen ohne Compose (freie Texte und PDF). */
 internal class DiaryFonts(private val context: Context) {
     /**
@@ -104,7 +143,11 @@ internal class DiaryFonts(private val context: Context) {
  */
 internal class PageDecorPainter(private val context: Context) {
     private val fonts = DiaryFonts(context)
-    private val bitmaps = HashMap<String, Bitmap?>()
+    private val bitmaps = object : LinkedHashMap<String, Bitmap?>(16, 0.75f, true) {
+        // Emojis gibt es viele; ein langes Tagebuch soll den Speicher nicht füllen.
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap?>?): Boolean =
+            size > MAX_BITMAPS
+    }
     private val layouts = object : LinkedHashMap<PageItem, StaticLayout>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<PageItem, StaticLayout>?): Boolean =
             size > 40
@@ -116,6 +159,7 @@ internal class PageDecorPainter(private val context: Context) {
     private val target = RectF()
 
     private fun bitmapOf(name: String): Bitmap? = bitmaps.getOrPut(name) {
+        emojiOfSticker(name)?.let { return@getOrPut emojiBitmap(it, BITMAP_SIZE) }
         val sticker = stickersByName[name] ?: return@getOrPut null
         val drawable = ResourcesCompat.getDrawable(context.resources, sticker.image, null)
             ?: return@getOrPut null
@@ -193,6 +237,7 @@ internal class PageDecorPainter(private val context: Context) {
 
     private companion object {
         const val BITMAP_SIZE = 400
+        const val MAX_BITMAPS = 48
         const val MAX_TEXT_WIDTH = 610
     }
 }
