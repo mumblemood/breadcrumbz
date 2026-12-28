@@ -52,7 +52,7 @@ class TripEndActions(
     val onUnmark: (Stop) -> Unit,
 )
 
-/** Menü hinter dem Haus-Knopf: An- und Abreise anlegen und ändern. */
+/** Pop-up aus dem Reise-Menü: An- und Abreise anlegen und ändern. */
 @Composable
 fun TripEndsDialog(
     /** Alle Pins in der Reihenfolge der Route. */

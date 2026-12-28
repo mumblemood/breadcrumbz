@@ -2021,13 +2021,6 @@ fun TripMapScreen(
                 },
             )
             DropdownMenuItem(
-                text = { Text("🏠  An- und Abreise") },
-                onClick = {
-                    addMenuOpen = false
-                    tripEndsOpen = true
-                },
-            )
-            DropdownMenuItem(
                 text = { Text("🖼  Bild einfügen") },
                 onClick = {
                     addMenuOpen = false
@@ -2206,6 +2199,13 @@ fun TripMapScreen(
                                 onClick = {},
                             )
                           } else {
+                            DropdownMenuItem(
+                                text = { Text("An- und Abreise …") },
+                                onClick = {
+                                    tripMenuExpanded = false
+                                    tripEndsOpen = true
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text("Reise verschicken …") },
                                 onClick = {
@@ -2410,11 +2410,6 @@ fun TripMapScreen(
                         .padding(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (!readOnly) PaperIconButton(
-                        onClick = { tripEndsOpen = true },
-                        icon = R.drawable.ic_trip_ends,
-                        contentDescription = "An- und Abreise",
-                    )
                     PaperIconButton(
                         onClick = { showMyLocation() },
                         icon = R.drawable.ic_location,
