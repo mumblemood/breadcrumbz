@@ -80,7 +80,18 @@ class ScreenPath(private val xs: DoubleArray, private val ys: DoubleArray) {
             // Weniger als ein Pixel weiter: Punkt überspringen, aber den letzten behalten.
             val tiny = index < xs.size - 1 && abs(x1 - x0) < 1.0 && abs(y1 - y0) < 1.0
             if (seen && tiny && count > 0) continue
-            if (seen) {
+            val long = hypot(x1 - x0, y1 - y0) > 2.0 * (right - left + bottom - top)
+            if (seen && long) {
+                // Nah herangezoomt ist eine Luftlinie Millionen Pixel lang.
+                // Nur das Stück im Bild zählt, sonst entstehen tausende Striche.
+                close()
+                insidePart(x0, y0, x1, y1, left, top, right, bottom)?.let { (from, to) ->
+                    runStart = lengths[index - 1] * world + from * hypot(x1 - x0, y1 - y0)
+                    put(x0 + (x1 - x0) * from, y0 + (y1 - y0) * from)
+                    put(x0 + (x1 - x0) * to, y0 + (y1 - y0) * to)
+                    if (to < 1.0) close()
+                }
+            } else if (seen) {
                 if (count == 0) {
                     runStart = lengths[index - 1] * world
                     put(x0, y0)
@@ -94,6 +105,25 @@ class ScreenPath(private val xs: DoubleArray, private val ys: DoubleArray) {
         }
         close()
         return runs
+    }
+
+    /** Anteil einer Strecke (von, bis), der im Rechteck liegt; null = nichts. */
+    private fun insidePart(
+        x0: Double, y0: Double, x1: Double, y1: Double,
+        left: Double, top: Double, right: Double, bottom: Double,
+    ): Pair<Double, Double>? {
+        var from = 0.0
+        var to = 1.0
+        fun limit(start: Double, delta: Double, low: Double, high: Double): Boolean {
+            if (delta == 0.0) return start in low..high
+            val a = (low - start) / delta
+            val b = (high - start) / delta
+            from = maxOf(from, minOf(a, b))
+            to = minOf(to, maxOf(a, b))
+            return from < to
+        }
+        val inside = limit(x0, x1 - x0, left, right) && limit(y0, y1 - y0, top, bottom)
+        return if (inside) from to to else null
     }
 
     /** Tastet die ganze Linie in gleichen Abständen ab ([outX]/[outY] gleich groß). */

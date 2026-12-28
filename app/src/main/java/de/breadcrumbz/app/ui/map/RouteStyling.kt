@@ -1,7 +1,6 @@
 package de.breadcrumbz.app.ui.map
 
 import android.graphics.Canvas
-import android.graphics.DashPathEffect
 import de.breadcrumbz.app.data.route.OnlineRoute
 import de.breadcrumbz.app.domain.model.RouteChoice
 import de.breadcrumbz.app.domain.model.RouteMode
@@ -22,8 +21,9 @@ import kotlin.math.sin
 /**
  * Die Linie auf der Karte sieht genauso aus wie in der zl und in der Liste:
  * Das Verkehrsmittel bestimmt die Linienart ([trackStyle]) und wie die Punkte
- * geführt werden. Gestrichelte Linien haben einen weißen Unterzug; ihre
- * schwarzen Striche sind etwa einen halben Pin lang.
+ * geführt werden. Gezeichnet wird sie vom selben Stift ([TrackOverlay]).
+ * Gestrichelte Linien haben einen weißen Unterzug; ihre schwarzen Striche sind
+ * etwa einen halben Pin lang.
  *
  * Ein Tippen auf die Linie öffnet die Verkehrsmittel-Auswahl des Abschnitts.
  */
@@ -61,28 +61,30 @@ object RouteStyling {
          * Fehlt ein Abschnitt, wird die Linie wie bisher lokal gezeichnet.
          */
         segmentRouting: Map<String, RouteChoice> = emptyMap(),
-        /**
-         * Hier landen sichtbare Luftlinien-Stücke von Fuß-/Autoabschnitten
-         * (Pin im Gelände, keine Straßenverbindung). Sie liegen gestrichelt
-         * zwischen den Spuren. Null = sie werden Teil der Spur.
-         */
-        offroadLines: MutableList<Polyline>? = null,
         /** Selbst gesetzte Punkte pro Abschnitt – auch offline sichtbar. */
         waypoints: Map<String, List<GeoPoint>> = emptyMap(),
         onLineClick: (GeoPoint) -> Unit = {},
         /** Hier landen die Punkte jedes Abschnitts (für die Symbole auf der Linie). */
         legPaths: MutableMap<String, List<GeoPoint>>? = null,
-        /**
-         * Hier landen Fuß- und Autoabschnitte: sie bekommen statt der
-         * gestrichelten Linie Fußspuren bzw. eine Reifenspur ([TrackOverlay]).
-         * Ist die Liste null, bleibt es bei der gestrichelten Linie.
-         */
-        trackPaths: MutableList<TrackPath>? = null,
+        /** Hier landen alle sichtbaren Linien für [TrackOverlay]. */
+        trackPaths: MutableList<TrackPath>,
     ): List<Polyline> {
         // Die Reihenfolge kommt chronologisch aus der Reise (Foto-Zeitstempel).
         // Der Aufruf sortiert die Stops vor; hier darf nichts mehr umsortiert werden.
         val ordered = stops
         if (ordered.size < 2) return emptyList()
+
+        val outer = outerLegs(ordered)
+        fun tapLine(points: List<GeoPoint>, to: Stop, subtle: Boolean) = TapLine(mapView).apply {
+            setPoints(points)
+            width = if (subtle) SUBTLE_LINE_WIDTH else LINE_WIDTH
+            // Keine Sprechblase: ein Tippen öffnet die Verkehrsmittel-Auswahl.
+            infoWindow = null
+            setOnClickListener { _, _, point ->
+                onLineClick(point ?: GeoPoint(to.latitude, to.longitude))
+                true
+            }
+        }
 
         if (routeMode == RouteMode.DIRECT) {
             val via = mutableListOf<GeoPoint>()
@@ -95,22 +97,15 @@ object RouteStyling {
             val points = smooth(via)
             // smooth() macht aus jedem Teilstück gleich viele Punkte.
             val perStep = (points.size - 1) / (via.size - 1)
-            for (index in 1 until ordered.size) {
-                legPaths?.put(
-                    segmentKey(ordered[index - 1].id, ordered[index].id),
-                    points.subList(stopAt[index - 1] * perStep, stopAt[index] * perStep + 1),
-                )
+            return (1 until ordered.size).map { index ->
+                val leg = points.subList(stopAt[index - 1] * perStep, stopAt[index] * perStep + 1)
+                val subtle = index - 1 in outer
+                legPaths?.put(segmentKey(ordered[index - 1].id, ordered[index].id), leg)
+                trackPaths.add(TrackPath(leg, TrackStyle.DASHED, subtle))
+                tapLine(leg, ordered[index], subtle)
             }
-            return listOf(
-                underLine(mapView, points),
-                topLine(mapView, points) { _, _, point ->
-                    onLineClick(point ?: points.last())
-                    true
-                },
-            )
         }
 
-        val outer = outerLegs(ordered)
         return buildList {
             for (index in 1 until ordered.size) {
                 val from = ordered[index - 1]
@@ -163,50 +158,22 @@ object RouteStyling {
                 // An- und Abreise sind nur Rahmen der Reise: dünner und blasser.
                 val subtle = index - 1 in outer
                 val track = trackStyle(mode, routeMode)
-                if (track != TrackStyle.DASHED && trackPaths != null) {
-                    if (pieces != null && pieces.any { it.offroad } && offroadLines != null) {
-                        // Straße – Luftlinie – Straße: Spur nur, wo es Weg gibt,
-                        // dazwischen die normale gestrichelte Linie.
-                        pieces.forEach { piece ->
-                            if (piece.offroad) {
-                                offroadLines.add(underLine(mapView, piece.points, subtle))
-                                offroadLines.add(
-                                    topLine(mapView, piece.points, subtle) { _, _, point ->
-                                        onLineClick(point ?: GeoPoint(to.latitude, to.longitude))
-                                        true
-                                    },
-                                )
-                            } else {
-                                trackPaths.add(TrackPath(piece.points, track, subtle))
-                            }
-                        }
-                    } else {
-                        trackPaths.add(TrackPath(points, track, subtle))
+                if (track != TrackStyle.DASHED && pieces != null && pieces.any { it.offroad }) {
+                    // Straße – Luftlinie – Straße: Spur nur, wo es Weg gibt,
+                    // dazwischen die normale gestrichelte Linie.
+                    pieces.forEach { piece ->
+                        val style = if (piece.offroad) TrackStyle.DASHED else track
+                        trackPaths.add(TrackPath(piece.points, style, subtle))
                     }
-                    // Nur zum Antippen, die Spur selbst zeichnet TrackOverlay.
-                    add(
-                        TapLine(mapView).apply {
-                            setPoints(points)
-                            width = if (subtle) SUBTLE_LINE_WIDTH else LINE_WIDTH
-                            infoWindow = null
-                            setOnClickListener { _, _, point ->
-                                onLineClick(point ?: GeoPoint(to.latitude, to.longitude))
-                                true
-                            }
-                        },
-                    )
-                    continue
+                } else {
+                    trackPaths.add(TrackPath(points, track, subtle))
                 }
-                add(underLine(mapView, points, subtle))
-                add(topLine(mapView, points, subtle) { _, _, point ->
-                    onLineClick(point ?: GeoPoint(to.latitude, to.longitude))
-                    true
-                })
+                add(tapLine(points, to, subtle))
             }
         }
     }
 
-    /** Reagiert auf Tippen, zeichnet aber nichts – das spart bei jedem Bild Arbeit. */
+    /** Reagiert auf Tippen, zeichnet aber nichts: Das macht [TrackOverlay]. */
     private class TapLine(mapView: MapView) : Polyline(mapView) {
         override fun draw(canvas: Canvas, projection: Projection) = Unit
     }
@@ -216,58 +183,6 @@ object RouteStyling {
     val SUBTLE_UNDER_COLOR = 0x99FFFFFF.toInt()
     const val SUBTLE_LINE_WIDTH = 6f
     const val SUBTLE_UNDER_WIDTH = 12f
-
-    private fun underLine(
-        mapView: MapView,
-        points: List<GeoPoint>,
-        subtle: Boolean = false,
-    ): Polyline = line(
-        mapView, points,
-        if (subtle) SUBTLE_UNDER_COLOR else UNDER_COLOR,
-        if (subtle) SUBTLE_UNDER_WIDTH else UNDER_WIDTH,
-        dashed = false,
-    ).apply {
-        infoWindow = null
-    }
-
-    private fun topLine(
-        mapView: MapView,
-        points: List<GeoPoint>,
-        subtle: Boolean = false,
-        onClick: Polyline.OnClickListener,
-    ): Polyline = line(
-        mapView, points,
-        if (subtle) SUBTLE_LINE_COLOR else LINE_COLOR,
-        if (subtle) SUBTLE_LINE_WIDTH else LINE_WIDTH,
-        dashed = true,
-        dashScale = if (subtle) 0.5f else 1f,
-    ).apply {
-        // Keine Sprechblase: ein Tippen öffnet die Verkehrsmittel-Auswahl.
-        infoWindow = null
-        setOnClickListener(onClick)
-    }
-
-    private fun line(
-        mapView: MapView,
-        points: List<GeoPoint>,
-        color: Int,
-        width: Float,
-        dashed: Boolean,
-        dashScale: Float = 1f,
-    ): Polyline = Polyline(mapView).apply {
-        setPoints(points)
-        this.color = color
-        this.width = width
-        val density = mapView.resources.displayMetrics.density
-        paint.pathEffect = if (dashed) {
-            DashPathEffect(
-                floatArrayOf(DASH_DP * density * dashScale, GAP_DP * density * dashScale),
-                0f,
-            )
-        } else {
-            null
-        }
-    }
 
     /** Führt die Linie über alle gesetzten Zwischenpunkte des Abschnitts. */
     private fun routeVia(
