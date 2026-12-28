@@ -9,7 +9,20 @@ import kotlin.math.roundToInt
  * Pixel Linie liegen davor – damit Striche und Fußspuren beim Verschieben an
  * ihrem Platz bleiben.
  */
-class ScreenRun(val xs: FloatArray, val ys: FloatArray, val startLength: Double)
+class ScreenRun(val xs: FloatArray, val ys: FloatArray, val startLength: Double) {
+    /** Führt das Stück höchstens [reach] Pixel an diesem Punkt vorbei? */
+    fun passes(x: Float, y: Float, reach: Double): Boolean = (1 until xs.size).any { index ->
+        val dx = xs[index] - xs[index - 1]
+        val dy = ys[index] - ys[index - 1]
+        val square = dx * dx + dy * dy
+        val t = if (square > 0f) {
+            (((x - xs[index - 1]) * dx + (y - ys[index - 1]) * dy) / square).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        hypot(xs[index - 1] + dx * t - x, ys[index - 1] + dy * t - y) <= reach
+    }
+}
 
 /**
  * Eine Linie, deren Punkte nur ein einziges Mal umgerechnet werden ([xs]/[ys]:
@@ -32,6 +45,9 @@ class ScreenPath(private val xs: DoubleArray, private val ys: DoubleArray) {
     private val maxX = xs.maxOrNull() ?: 0.0
     private val minY = ys.minOrNull() ?: 0.0
     private val maxY = ys.maxOrNull() ?: 0.0
+
+    /** Größere Seite des Rechtecks um die Linie, in Weltkarten-Breiten. */
+    val extent: Double get() = maxOf(maxX - minX, maxY - minY)
 
     /** Verschiebt die Linie auf die Kopie der Weltkarte, die gerade im Bild ist. */
     fun shiftedOriginX(originX: Double, world: Double, screenCenterX: Double): Double {

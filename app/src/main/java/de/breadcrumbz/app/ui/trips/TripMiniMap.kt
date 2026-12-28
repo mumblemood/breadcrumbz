@@ -13,6 +13,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import de.breadcrumbz.app.R
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.util.LinePoint
+import de.breadcrumbz.app.domain.util.LoopStation
+import de.breadcrumbz.app.domain.util.calmLines
 import de.breadcrumbz.app.domain.util.WorldBox
 import de.breadcrumbz.app.domain.util.curvesThrough
 import de.breadcrumbz.app.domain.util.fitPreview
@@ -133,15 +135,28 @@ private fun fit(view: MapView, allStops: List<Stop>, leaveRoomLeft: Boolean, fre
 /** Kleinste Ausdehnung des Ausschnitts (etwa 0,002 Grad) als Anteil der Weltkarte. */
 private const val MIN_SPAN = 0.002 / 360.0
 
-/** Eine ruhige, durchgezogene Linie durch die Pins eines Stücks, egal mit welchem Verkehrsmittel. */
+/**
+ * Eine ruhige, durchgezogene Linie durch die Pins eines Stücks, egal mit
+ * welchem Verkehrsmittel. Verworrene Städte sind wie auf der Karte ein einziger Bogen.
+ */
 private class PreviewLine(stops: List<Stop>) : Overlay() {
-    private val points = stops.map { GeoPoint(it.latitude, it.longitude) }
+    private val lines = calmLines(stops.map { LoopStation(it.latitude, it.longitude) })
+        .map { line -> line.map { GeoPoint(it.latitude, it.longitude) } }
     private val under = linePaint(Color.WHITE)
     private val ink = linePaint(Color.parseColor("#111111"))
 
     override fun draw(canvas: Canvas, mapView: MapView, shadow: Boolean) {
-        if (shadow || points.size < 2) return
+        if (shadow) return
         val density = mapView.resources.displayMetrics.density
+        val path = Path()
+        lines.forEach { points -> path.addLine(points, mapView, density) }
+        under.strokeWidth = 5.5f * density
+        ink.strokeWidth = 2.5f * density
+        canvas.drawPath(path, under)
+        canvas.drawPath(path, ink)
+    }
+
+    private fun Path.addLine(points: List<GeoPoint>, mapView: MapView, density: Float) {
         val line = thinLine(
             points.map { point ->
                 mapView.projection.toPixels(point, null).let { LinePoint(it.x.toFloat(), it.y.toFloat()) }
@@ -149,16 +164,10 @@ private class PreviewLine(stops: List<Stop>) : Overlay() {
             minGap = 7f * density,
         )
         if (line.size < 2) return
-        val path = Path().apply {
-            moveTo(line.first().x, line.first().y)
-            curvesThrough(line).forEach { (control1, control2, end) ->
-                cubicTo(control1.x, control1.y, control2.x, control2.y, end.x, end.y)
-            }
+        moveTo(line.first().x, line.first().y)
+        curvesThrough(line).forEach { (control1, control2, end) ->
+            cubicTo(control1.x, control1.y, control2.x, control2.y, end.x, end.y)
         }
-        under.strokeWidth = 5.5f * density
-        ink.strokeWidth = 2.5f * density
-        canvas.drawPath(path, under)
-        canvas.drawPath(path, ink)
     }
 
     private fun linePaint(lineColor: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply {

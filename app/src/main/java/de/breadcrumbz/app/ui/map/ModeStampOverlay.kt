@@ -14,7 +14,7 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 
 /** Ein Abschnitt, auf dem das Symbol seines Verkehrsmittels sitzt. */
-class StampPath(points: List<GeoPoint>, val mode: TransportMode) {
+class StampPath(val key: String, points: List<GeoPoint>, val mode: TransportMode) {
     internal val screenPath = screenPathOf(points)
 }
 
@@ -26,6 +26,7 @@ class StampPath(points: List<GeoPoint>, val mode: TransportMode) {
  */
 class ModeStampOverlay(
     private val paths: List<StampPath>,
+    private val cityRoutes: CityRoutes,
     private val iconOf: (TransportMode) -> Drawable?,
 ) : Overlay() {
 
@@ -59,6 +60,7 @@ class ModeStampOverlay(
         paths.forEach { stamp ->
             val path = stamp.screenPath
             if (path.size < 2 || !frame.isVisible(path)) return@forEach
+            if (cityRoutes.isHidden(stamp.key, mapView)) return@forEach
             val icon = iconOf(stamp.mode) ?: return@forEach
             val total = (path.length * frame.world).toFloat()
             if (total < 1f) return@forEach
