@@ -137,7 +137,9 @@ import de.breadcrumbz.app.domain.model.RouteMode
 import de.breadcrumbz.app.domain.model.defaultRouteChoice
 import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.model.TimelineKind
+import de.breadcrumbz.app.domain.util.TripEnd
 import de.breadcrumbz.app.domain.util.chronologicalStops
+import de.breadcrumbz.app.domain.util.fitsTripEnd
 import de.breadcrumbz.app.domain.util.haversineMeters
 import de.breadcrumbz.app.domain.util.isParkingReturn
 import de.breadcrumbz.app.domain.util.legModes
@@ -153,6 +155,8 @@ import de.breadcrumbz.app.domain.util.segmentKey
 import de.breadcrumbz.app.domain.util.stopTimes
 import de.breadcrumbz.app.domain.util.timeForTimelineSpot
 import de.breadcrumbz.app.domain.util.timelineRows
+import de.breadcrumbz.app.domain.util.tripEnds
+import de.breadcrumbz.app.domain.util.tripEndsAfterReorder
 import de.breadcrumbz.app.domain.util.tripTimeRange
 import de.breadcrumbz.app.state.DuplicateCleanup
 import de.breadcrumbz.app.state.LooseImportResult
@@ -601,6 +605,8 @@ fun TripMapScreen(
     var lookPickerOpen by remember { mutableStateOf(false) }
     var segmentDialog by remember { mutableStateOf<SegmentDialog?>(null) }
     var defaultModePickerOpen by remember { mutableStateOf(false) }
+    /** Menü „An- und Abreise“; bleibt während der Ortsauswahl vorgemerkt. */
+    var tripEndsOpen by remember { mutableStateOf(false) }
     // Überlebt auch, wenn Android die App während der Fotoauswahl beendet.
     var photoTargetEntryId by rememberSaveable { mutableStateOf<String?>(null) }
     // „+“ → „Bild einfügen“: Auswahl landet als lose Fotos in der zl.
@@ -1307,19 +1313,8 @@ fun TripMapScreen(
         // z. B. ein neuer Pin ohne Zeit, der deshalb ans Ende rutscht –, bleiben
         // An- und Abreise dort, wo sie gesetzt wurden.
         if (oldIds.toSet() != ids.toSet()) return@LaunchedEffect
-        val oldFirst = oldIds.firstOrNull()
-        val oldLast = oldIds.lastOrNull()
-        val newFirst = ids.firstOrNull()
-        val newLast = ids.lastOrNull()
-        fun flagged(id: String?) = id != null &&
-            stops.firstOrNull { it.id == id }?.isArrivalDeparture == true
-        val hadAnreise = flagged(oldFirst)
-        val hadAbreise = flagged(oldLast) && oldLast != oldFirst
-        val nextAnreise = if (hadAnreise) newFirst else null
-        var nextAbreise = if (hadAbreise) newLast else null
-        // Bei einem Pin gibt es nur eine Rolle. Zwei Rollen auf demselben Pin
-        // wären bei der nächsten Reihenfolgeänderung nicht mehr zuzuordnen.
-        if (nextAnreise != null && nextAnreise == nextAbreise) nextAbreise = null
+        val flagged = stops.filter { it.isArrivalDeparture }.map { it.id }.toSet()
+        val (nextAnreise, nextAbreise) = tripEndsAfterReorder(oldIds, ids, flagged)
         viewModel.setTripBoundaries(nextAnreise, nextAbreise)
     }
 
@@ -2026,6 +2021,13 @@ fun TripMapScreen(
                 },
             )
             DropdownMenuItem(
+                text = { Text("🏠  An- und Abreise") },
+                onClick = {
+                    addMenuOpen = false
+                    tripEndsOpen = true
+                },
+            )
+            DropdownMenuItem(
                 text = { Text("🖼  Bild einfügen") },
                 onClick = {
                     addMenuOpen = false
@@ -2408,6 +2410,11 @@ fun TripMapScreen(
                         .padding(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (!readOnly) PaperIconButton(
+                        onClick = { tripEndsOpen = true },
+                        icon = R.drawable.ic_trip_ends,
+                        contentDescription = "An- und Abreise",
+                    )
                     PaperIconButton(
                         onClick = { showMyLocation() },
                         icon = R.drawable.ic_location,
@@ -2524,6 +2531,11 @@ fun TripMapScreen(
                         },
                         onCancel = { viewModel.cancelPlacement() },
                         modifier = Modifier.align(Alignment.BottomCenter),
+                        title = when (pendingPin?.tripEnd) {
+                            TripEnd.ARRIVAL -> "🏠  Startort der Anreise"
+                            TripEnd.DEPARTURE -> "🏠  Zielort der Abreise"
+                            null -> null
+                        },
                     )
                 }
 
@@ -2825,6 +2837,59 @@ fun TripMapScreen(
         var nextAbreise = if (isAnreise) currentAbreise else lastId?.takeIf { value }
         if (nextAnreise != null && nextAnreise == nextAbreise) nextAbreise = null
         viewModel.setTripBoundaries(nextAnreise, nextAbreise)
+    }
+
+    // Vor dem Abschnitts-Pop-up, damit dieses darüber liegt.
+    if (tripEndsOpen && !placing && !readOnly) {
+        val times = remember(stops, allEntries, photos) { stopTimes(stops, allEntries, photos) }
+        fun segmentAt(end: TripEnd): RouteSegment? {
+            val ends = tripEnds(orderedRouteStops)
+            return if (end == TripEnd.ARRIVAL) {
+                routeSegments.firstOrNull()?.takeIf { it.fromStopId == ends.arrival?.id }
+            } else {
+                routeSegments.lastOrNull()?.takeIf { it.arrivalStopId == ends.departure?.id }
+            }
+        }
+        TripEndsDialog(
+            orderedStops = orderedRouteStops,
+            stopTimes = times,
+            modeAt = { end -> segmentAt(end)?.let { segmentModes[it.key] ?: tripDefaultMode } },
+            actions = TripEndActions(
+                onPickPlace = { end -> viewModel.beginTripEnd(end) },
+                onSamePlace = { end, other ->
+                    viewModel.createTripEnd(end, other.latitude, other.longitude)
+                },
+                onUseStop = { end, stop -> viewModel.markTripEnd(end, stop.id) },
+                onChangeTime = { end, stop ->
+                    pickDateTime(context, times[stop.id]) { chosen ->
+                        if (fitsTripEnd(end, stop.id, chosen, times)) {
+                            viewModel.setStopVisitedAt(stop.id, chosen)
+                        } else {
+                            Toast.makeText(
+                                context,
+                                if (end == TripEnd.ARRIVAL) {
+                                    "Die Anreise muss vor allen anderen Pins liegen."
+                                } else {
+                                    "Die Abreise muss nach allen anderen Pins liegen."
+                                },
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                    }
+                },
+                onChangePlace = { stop -> viewModel.beginStopPlacement(stop.id) },
+                onChangeMode = { end ->
+                    segmentAt(end)?.let { segmentDialog = SegmentDialog.Detail(it) }
+                },
+                onOpenPin = { stop ->
+                    tripEndsOpen = false
+                    viewModel.selectStop(stop.id)
+                    fullscreenKey = "stop-${stop.id}"
+                },
+                onUnmark = { stop -> viewModel.unmarkTripEnd(stop.id) },
+            ),
+            onDismiss = { tripEndsOpen = false },
+        )
     }
 
     when (val dialog = segmentDialog) {

@@ -39,7 +39,10 @@ import de.breadcrumbz.app.domain.util.photoOriginal
 import de.breadcrumbz.app.domain.util.pinHosts
 import de.breadcrumbz.app.domain.util.fittingTimeForNewStop
 import de.breadcrumbz.app.domain.util.routeVisits
+import de.breadcrumbz.app.domain.util.TripEnd
 import de.breadcrumbz.app.domain.util.TripRecap
+import de.breadcrumbz.app.domain.util.timeForTripEnd
+import de.breadcrumbz.app.domain.util.tripEnds
 import de.breadcrumbz.app.domain.util.tripRecap
 import de.breadcrumbz.app.domain.util.segmentKey
 import de.breadcrumbz.app.domain.util.TimedPlace
@@ -87,6 +90,8 @@ data class PendingPin(
     /** Wo die Karte beim Start der Ortsauswahl steht (neuer Pin). */
     val startLatitude: Double? = null,
     val startLongitude: Double? = null,
+    /** Neuer Pin wird An- oder Abreise. */
+    val tripEnd: TripEnd? = null,
 )
 
 /** Doppelte Fotos einer Reise: welche gelöscht werden können, in wie vielen Gruppen. */
@@ -611,18 +616,20 @@ class TripMapViewModel(
      * er in der Zeitleiste an der alten Stelle stehen bleiben.
      */
     fun setStopVisitedAt(stopId: String, time: Long?) {
-        change("Zeit geändert") {
-            val stop = repository.observeStops(tripId).first()
-                .firstOrNull { it.id == stopId } ?: return@change
-            repository.updateStop(stop.copy(visitedAt = time))
-            val linkedId = repository.observeEntriesForTrip(tripId).first()
-                .firstOrNull { it.stopId == stopId }?.id ?: return@change
-            // Erst den getippten Text sichern, dann den frischen Eintrag ändern.
-            flushEntryText(linkedId)
-            repository.observeEntriesForTrip(tripId).first()
-                .firstOrNull { it.id == linkedId }
-                ?.let { repository.updateEntry(it.copy(entryAt = time, timeFromPhoto = false)) }
-        }
+        change("Zeit geändert") { setStopTimeNow(stopId, time) }
+    }
+
+    private suspend fun setStopTimeNow(stopId: String, time: Long?) {
+        val stop = repository.observeStops(tripId).first()
+            .firstOrNull { it.id == stopId } ?: return
+        repository.updateStop(stop.copy(visitedAt = time))
+        val linkedId = repository.observeEntriesForTrip(tripId).first()
+            .firstOrNull { it.stopId == stopId }?.id ?: return
+        // Erst den getippten Text sichern, dann den frischen Eintrag ändern.
+        flushEntryText(linkedId)
+        repository.observeEntriesForTrip(tripId).first()
+            .firstOrNull { it.id == linkedId }
+            ?.let { repository.updateEntry(it.copy(entryAt = time, timeFromPhoto = false)) }
     }
 
     /** Häkchen am Pin: in der Zeitleiste anzeigen oder ausblenden. */
@@ -677,6 +684,13 @@ class TripMapViewModel(
         )
     }
 
+    /** An- oder Abreise neu anlegen: Der Ort wird auf der Karte gewählt. */
+    fun beginTripEnd(end: TripEnd) {
+        _pendingPhotoId.value = null
+        _pendingEntryId.value = null
+        _pendingPin.value = PendingPin(tripEnd = end)
+    }
+
     /** Das Fenster des neuen Pins ist offen. */
     fun createdStopShown() {
         _createdStopId.value = null
@@ -707,6 +721,7 @@ class TripMapViewModel(
         val pin = _pendingPin.value
         when {
             pin?.stopId != null -> relocateStop(pin.stopId, latitude, longitude)
+            pin?.tripEnd != null -> createTripEnd(pin.tripEnd, latitude, longitude)
             pin != null -> createPin(latitude, longitude, pin.time)
             entryId != null -> relocateEntry(entryId, latitude, longitude)
             photoId != null -> placePhotoAt(photoId, latitude, longitude)
@@ -1507,6 +1522,67 @@ class TripMapViewModel(
             changes.filterNot { it.isArrivalDeparture }.forEach { repository.updateStop(it) }
             changes.filter { it.isArrivalDeparture }.forEach { repository.updateStop(it) }
         }
+    }
+
+    /**
+     * Neuer Pin als An- oder Abreise. Seine Zeit liegt vor bzw. nach allem
+     * anderen, damit er sicher am Anfang oder Ende der Route steht. Ist die
+     * Seite schon belegt (Doppeltipp), passiert nichts.
+     */
+    fun createTripEnd(end: TripEnd, latitude: Double, longitude: Double) {
+        change(if (end == TripEnd.ARRIVAL) "Anreise angelegt" else "Abreise angelegt") {
+            val stop = boundaryLock.withLock {
+                val stopsNow = repository.observeStops(tripId).first()
+                val entriesNow = repository.observeEntriesForTrip(tripId).first()
+                val photosNow = repository.observePhotos(tripId).first()
+                val ends = tripEnds(chronologicalStops(stopsNow, entriesNow, photosNow))
+                if (ends.at(end) != null) return@change
+                repository.addStop(
+                    tripId = tripId,
+                    title = if (end == TripEnd.ARRIVAL) "Startort" else "Zielort",
+                    latitude = latitude,
+                    longitude = longitude,
+                    visitedAt = timeForTripEnd(end, stopsNow, entriesNow, photosNow),
+                    source = StopSource.MANUAL,
+                ).also { repository.updateStop(it.copy(isArrivalDeparture = true)) }
+            }
+            // Die Reise selbst heißt nicht nach dem Ort der An- oder Abreise.
+            renameStopFromPlace(stop.id, latitude, longitude)
+        }
+    }
+
+    /**
+     * Vorhandenen Pin zur An- oder Abreise machen. Liegt er noch nicht am
+     * passenden Ende der Route, bekommt er eine Zeit davor bzw. danach.
+     */
+    fun markTripEnd(end: TripEnd, stopId: String) {
+        change("An-/Abreise geändert") {
+            boundaryLock.withLock {
+                val stopsNow = repository.observeStops(tripId).first()
+                val entriesNow = repository.observeEntriesForTrip(tripId).first()
+                val photosNow = repository.observePhotos(tripId).first()
+                val ordered = chronologicalStops(stopsNow, entriesNow, photosNow)
+                if (tripEnds(ordered).at(end) != null) return@withLock
+                setArrivalDeparture(stopId, true)
+                val atEnd = if (end == TripEnd.ARRIVAL) ordered.firstOrNull() else ordered.lastOrNull()
+                if (atEnd?.id != stopId) {
+                    val others = stopsNow.filter { it.id != stopId }
+                    setStopTimeNow(stopId, timeForTripEnd(end, others, entriesNow, photosNow))
+                }
+            }
+        }
+    }
+
+    /** Markierung weg: Der Pin zählt wieder ganz normal zur Reise. */
+    fun unmarkTripEnd(stopId: String) {
+        change("An-/Abreise geändert") {
+            boundaryLock.withLock { setArrivalDeparture(stopId, false) }
+        }
+    }
+
+    private suspend fun setArrivalDeparture(stopId: String, value: Boolean) {
+        repository.observeStops(tripId).first().firstOrNull { it.id == stopId }
+            ?.let { repository.updateStop(it.copy(isArrivalDeparture = value)) }
     }
 
     /**
