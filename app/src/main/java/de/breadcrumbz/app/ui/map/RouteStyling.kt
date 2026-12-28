@@ -1,6 +1,7 @@
 package de.breadcrumbz.app.ui.map
 
 import android.graphics.Canvas
+import android.view.MotionEvent
 import de.breadcrumbz.app.data.route.OnlineRoute
 import de.breadcrumbz.app.domain.model.RouteChoice
 import de.breadcrumbz.app.domain.model.RouteMode
@@ -68,6 +69,7 @@ object RouteStyling {
         legPaths: MutableMap<String, List<GeoPoint>>? = null,
         /** Hier landen alle sichtbaren Linien für [TrackOverlay]. */
         trackPaths: MutableList<TrackPath>,
+        cityRoutes: CityRoutes,
     ): List<Polyline> {
         // Die Reihenfolge kommt chronologisch aus der Reise (Foto-Zeitstempel).
         // Der Aufruf sortiert die Stops vor; hier darf nichts mehr umsortiert werden.
@@ -75,7 +77,10 @@ object RouteStyling {
         if (ordered.size < 2) return emptyList()
 
         val outer = outerLegs(ordered)
-        fun tapLine(points: List<GeoPoint>, to: Stop, subtle: Boolean) = TapLine(mapView).apply {
+        fun tapLine(points: List<GeoPoint>, to: Stop, subtle: Boolean, key: String) = TapLine(
+            mapView,
+            isHidden = { cityRoutes.isHidden(key, mapView) },
+        ).apply {
             setPoints(points)
             width = if (subtle) SUBTLE_LINE_WIDTH else LINE_WIDTH
             // Keine Sprechblase: ein Tippen öffnet die Verkehrsmittel-Auswahl.
@@ -100,9 +105,10 @@ object RouteStyling {
             return (1 until ordered.size).map { index ->
                 val leg = points.subList(stopAt[index - 1] * perStep, stopAt[index] * perStep + 1)
                 val subtle = index - 1 in outer
-                legPaths?.put(segmentKey(ordered[index - 1].id, ordered[index].id), leg)
-                trackPaths.add(TrackPath(leg, TrackStyle.DASHED, subtle))
-                tapLine(leg, ordered[index], subtle)
+                val key = segmentKey(ordered[index - 1].id, ordered[index].id)
+                legPaths?.put(key, leg)
+                trackPaths.add(TrackPath(leg, TrackStyle.DASHED, subtle, key))
+                tapLine(leg, ordered[index], subtle, key)
             }
         }
 
@@ -163,19 +169,22 @@ object RouteStyling {
                     // dazwischen die normale gestrichelte Linie.
                     pieces.forEach { piece ->
                         val style = if (piece.offroad) TrackStyle.DASHED else track
-                        trackPaths.add(TrackPath(piece.points, style, subtle))
+                        trackPaths.add(TrackPath(piece.points, style, subtle, key))
                     }
                 } else {
-                    trackPaths.add(TrackPath(points, track, subtle))
+                    trackPaths.add(TrackPath(points, track, subtle, key))
                 }
-                add(tapLine(points, to, subtle))
+                add(tapLine(points, to, subtle, key))
             }
         }
     }
 
     /** Reagiert auf Tippen, zeichnet aber nichts: Das macht [TrackOverlay]. */
-    private class TapLine(mapView: MapView) : Polyline(mapView) {
+    private class TapLine(mapView: MapView, private val isHidden: () -> Boolean) : Polyline(mapView) {
         override fun draw(canvas: Canvas, projection: Projection) = Unit
+
+        override fun onSingleTapConfirmed(event: MotionEvent, mapView: MapView): Boolean =
+            !isHidden() && super.onSingleTapConfirmed(event, mapView)
     }
 
     /** Blasse, dünne Variante für An- und Abreise. */

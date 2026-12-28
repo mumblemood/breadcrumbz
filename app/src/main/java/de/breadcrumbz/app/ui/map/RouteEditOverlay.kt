@@ -20,13 +20,22 @@ import kotlin.math.hypot
  */
 class RouteEditOverlay(
     private val mapView: MapView,
-    private val waypoints: List<RouteWaypoint>,
+    waypoints: List<RouteWaypoint>,
     /** Abschnitt (Ankunfts-Pin) mit seinen Linienpunkten. */
-    private val segments: List<Pair<String, List<GeoPoint>>>,
+    segments: List<Pair<String, List<GeoPoint>>>,
+    /** Abschnitte, die gerade nicht zu sehen sind, lassen sich nicht anfassen. */
+    private val isHidden: (String) -> Boolean,
+    /** Abschnitt, zu dem ein Griff gehört. */
+    private val segmentOf: (RouteWaypoint) -> String?,
     private val onMove: (String, Double, Double) -> Unit,
     private val onCreate: (String?, Double, Double) -> Unit,
     private val onTapWaypoint: (String) -> Unit,
 ) : Overlay() {
+
+    private val allWaypoints = waypoints
+    private val allSegments = segments
+    private val waypoints get() = allWaypoints.filterNot { point -> segmentOf(point)?.let(isHidden) == true }
+    private val segments get() = allSegments.filterNot { (key, _) -> isHidden(key) }
 
     private val whitePaint = Paint().apply {
         color = 0xFFFFFFFF.toInt()

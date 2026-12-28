@@ -165,6 +165,8 @@ import de.breadcrumbz.app.state.DuplicateCleanup
 import de.breadcrumbz.app.state.LooseImportResult
 import de.breadcrumbz.app.state.TripMapViewModel
 import de.breadcrumbz.app.ui.map.AdventureTimeline
+import de.breadcrumbz.app.ui.map.CityLoopOverlay
+import de.breadcrumbz.app.ui.map.CityRoutes
 import de.breadcrumbz.app.ui.map.MapCamera
 import de.breadcrumbz.app.ui.map.ScrollSync
 import de.breadcrumbz.app.ui.map.DraftPinOverlay
@@ -1453,15 +1455,25 @@ fun TripMapScreen(
     val legPaths = remember { mutableMapOf<String, List<GeoPoint>>() }
     val trackPaths = remember { mutableListOf<TrackPath>() }
     val storedRoutesChecked = onlinePoints != null
+    // Verworrene Stadtwege erscheinen von weitem als ein Bogen durch alle Pins.
+    val cityRoutes = remember(storedRoutesChecked, routeStations, segmentModes, tripDefaultMode, routeMode) {
+        CityRoutes.of(
+            stations = if (storedRoutesChecked) routeStations else emptyList(),
+            segmentModes = segmentModes,
+            defaultMode = trip?.defaultTransportMode ?: TransportMode.CAR,
+            routeMode = routeMode,
+        )
+    }
     val routeLines = remember(
         storedRoutesChecked, routeStations, segmentModes, trip?.defaultTransportMode, trip?.routeMode,
-        effectiveOnlinePoints, waypointPointsByStop, routeEditSegments, segmentRouting,
+        effectiveOnlinePoints, waypointPointsByStop, routeEditSegments, segmentRouting, cityRoutes,
     ) {
         legPaths.clear()
         trackPaths.clear()
         RouteStyling.build(
             legPaths = legPaths,
             trackPaths = trackPaths,
+            cityRoutes = cityRoutes,
             segmentRouting = segmentRouting,
             mapView = mapView,
             stops = if (storedRoutesChecked) routeStations else emptyList(),
@@ -1476,7 +1488,9 @@ fun TripMapScreen(
                 // Die Berührung gehört zum nächsten gezeichneten Abschnitt –
                 // nicht einfach zum nächsten Pin. Der erste Pin hat selbst
                 // keinen Abschnitt und darf hier nicht ausgewählt werden.
-                val nearestKey = routeEditSegments.minByOrNull { (_, points) ->
+                val nearestKey = routeEditSegments.filterNot { (key, _) ->
+                    cityRoutes.isHidden(key, mapView)
+                }.minByOrNull { (_, points) ->
                     distanceToPolylineMeters(clicked, points)
                 }?.first
                 val nearest = routeSegments.firstOrNull { it.key == nearestKey }
@@ -1485,7 +1499,13 @@ fun TripMapScreen(
         )
     }
 
-    val trackOverlay = remember(routeLines) { TrackOverlay(trackPaths.toList()) }
+    val trackOverlay = remember(routeLines) { TrackOverlay(trackPaths.toList(), cityRoutes) }
+    val cityLoopOverlay = remember(cityRoutes) {
+        CityLoopOverlay(cityRoutes) { point, zoom ->
+            camera.stop()
+            mapView.controller.animateTo(point, zoom, 600L)
+        }
+    }
     val stampOverlay = remember(routeLines, stampModes, look) {
         val icons = stampModes.values.toSet().associateWith { mode ->
             ContextCompat.getDrawable(context, mode.iconRes())?.mutate()
@@ -1493,8 +1513,9 @@ fun TripMapScreen(
         }
         ModeStampOverlay(
             paths = stampModes.mapNotNull { (key, mode) ->
-                legPaths[key]?.let { StampPath(it, mode) }
+                legPaths[key]?.let { StampPath(key, it, mode) }
             },
+            cityRoutes = cityRoutes,
             iconOf = { icons[it] },
         )
     }
@@ -1533,11 +1554,15 @@ fun TripMapScreen(
     }
 
     // Griffe auf der Linie: ziehen verschiebt, langes Halten setzt einen neuen Punkt.
-    val routeEditOverlay = remember(mapView, waypoints, routeEditSegments) {
+    val routeEditOverlay = remember(mapView, waypoints, routeEditSegments, cityRoutes) {
         RouteEditOverlay(
             mapView = mapView,
             waypoints = waypoints,
             segments = routeEditSegments,
+            isHidden = { key -> cityRoutes.isHidden(key, mapView) },
+            segmentOf = { point ->
+                routeSegments.firstOrNull { it.arrivalStopId == point.afterStopId }?.key
+            },
             onMove = { id, latitude, longitude ->
                 waypoints.firstOrNull { it.id == id }?.let { point ->
                     viewModel.moveWaypoint(point, latitude, longitude)
@@ -2374,6 +2399,7 @@ fun TripMapScreen(
                         // trackOverlay. Es liegt unter den Bildern: Fotos sind
                         // immer sichtbar und bekommen den Tap zuerst.
                         routeLines.forEach { view.overlays.add(it) }
+                        view.overlays.add(cityLoopOverlay)
                         view.overlays.add(trackOverlay)
                         // Verkehrsmittel-Symbole, wie in zl und Liste.
                         view.overlays.add(stampOverlay)
