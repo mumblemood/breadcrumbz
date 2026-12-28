@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -107,6 +109,9 @@ fun PaperAlertDialog(
     ) {
         Box(
             modifier = modifier
+                // Ab Android 15 zählt der Platz unter Status- und Navigationsleiste
+                // mit; ohne Grenze ragt ein langer Zettel unten aus dem Bild.
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.88f).dp)
                 .padding(horizontal = 24.dp, vertical = 32.dp)
                 .widthIn(min = 280.dp, max = 560.dp),
         ) {

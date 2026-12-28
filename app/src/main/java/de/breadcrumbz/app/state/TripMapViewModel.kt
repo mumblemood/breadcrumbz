@@ -42,6 +42,9 @@ import de.breadcrumbz.app.domain.util.routeVisits
 import de.breadcrumbz.app.domain.util.TripEnd
 import de.breadcrumbz.app.domain.util.TripRecap
 import de.breadcrumbz.app.domain.util.timeForTripEnd
+import de.breadcrumbz.app.domain.util.stopTimes
+import de.breadcrumbz.app.domain.util.stopoverPosition
+import de.breadcrumbz.app.domain.util.tripEndCandidate
 import de.breadcrumbz.app.domain.util.tripEnds
 import de.breadcrumbz.app.domain.util.tripRecap
 import de.breadcrumbz.app.domain.util.segmentKey
@@ -92,6 +95,8 @@ data class PendingPin(
     val startLongitude: Double? = null,
     /** Neuer Pin wird An- oder Abreise. */
     val tripEnd: TripEnd? = null,
+    /** … und zwar als Zwischenstopp statt als Start- oder Zielort. */
+    val stopover: Boolean = false,
 )
 
 /** Doppelte Fotos einer Reise: welche gelöscht werden können, in wie vielen Gruppen. */
@@ -685,10 +690,10 @@ class TripMapViewModel(
     }
 
     /** An- oder Abreise neu anlegen: Der Ort wird auf der Karte gewählt. */
-    fun beginTripEnd(end: TripEnd) {
+    fun beginTripEnd(end: TripEnd, stopover: Boolean = false) {
         _pendingPhotoId.value = null
         _pendingEntryId.value = null
-        _pendingPin.value = PendingPin(tripEnd = end)
+        _pendingPin.value = PendingPin(tripEnd = end, stopover = stopover)
     }
 
     /** Das Fenster des neuen Pins ist offen. */
@@ -721,7 +726,7 @@ class TripMapViewModel(
         val pin = _pendingPin.value
         when {
             pin?.stopId != null -> relocateStop(pin.stopId, latitude, longitude)
-            pin?.tripEnd != null -> createTripEnd(pin.tripEnd, latitude, longitude)
+            pin?.tripEnd != null -> createTripEnd(pin.tripEnd, latitude, longitude, pin.stopover)
             pin != null -> createPin(latitude, longitude, pin.time)
             entryId != null -> relocateEntry(entryId, latitude, longitude)
             photoId != null -> placePhotoAt(photoId, latitude, longitude)
@@ -1497,78 +1502,128 @@ class TripMapViewModel(
     private val segmentLock = Mutex()
 
     /**
-     * Anreise und Abreise der Reise gemeinsam setzen. Es gibt höchstens zwei
-     * markierte Pins. Alle anderen Häkchen werden entfernt, damit ein alter
-     * Endpin nicht irgendwo in der Mitte aus Datum und Kilometern fällt.
-     * Die Änderungen laufen nacheinander in einer Coroutine – ein gleichzeitiges
-     * Setzen und Löschen desselben Pins kann so nicht mehr gewinnen.
+     * Alle Pins der An- und Abreise gemeinsam setzen. Jedes andere Häkchen wird
+     * entfernt, damit ein alter Endpin nicht irgendwo in der Mitte aus Datum und
+     * Kilometern fällt. Die Änderungen laufen nacheinander in einer Coroutine –
+     * ein gleichzeitiges Setzen und Löschen desselben Pins kann nicht gewinnen.
      */
-    fun setTripBoundaries(anreiseStopId: String?, abreiseStopId: String?) {
+    fun setOuterStops(stopIds: Set<String>) {
         change("An-/Abreise geändert") {
             // Schnelles Umschalten: jede Änderung wartet, bis die vorige fertig
             // geschrieben ist. Sonst könnte ein älterer Stand gewinnen.
-            boundaryLock.withLock { applyTripBoundaries(anreiseStopId, abreiseStopId) }
+            boundaryLock.withLock {
+                val changes = repository.observeStops(tripId).first()
+                    .filter { it.isArrivalDeparture != (it.id in stopIds) }
+                    .map { it.copy(isArrivalDeparture = it.id in stopIds) }
+                changes.filterNot { it.isArrivalDeparture }.forEach { repository.updateStop(it) }
+                changes.filter { it.isArrivalDeparture }.forEach { repository.updateStop(it) }
+            }
         }
     }
 
     private val boundaryLock = Mutex()
 
-    private suspend fun applyTripBoundaries(anreiseStopId: String?, abreiseStopId: String?) {
-        run {
-            val marked = setOfNotNull(anreiseStopId, abreiseStopId)
-            val changes = repository.observeStops(tripId).first()
-                .filter { it.isArrivalDeparture != (it.id in marked) }
-                .map { it.copy(isArrivalDeparture = it.id in marked) }
-            changes.filterNot { it.isArrivalDeparture }.forEach { repository.updateStop(it) }
-            changes.filter { it.isArrivalDeparture }.forEach { repository.updateStop(it) }
-        }
+    private suspend fun orderedStopsNow(): List<Stop> = chronologicalStops(
+        repository.observeStops(tripId).first(),
+        repository.observeEntriesForTrip(tripId).first(),
+        repository.observePhotos(tripId).first(),
+    )
+
+    /** Zeit ganz außen: vor (Anreise) bzw. nach (Abreise) allem anderen. */
+    private suspend fun outermostTime(end: TripEnd, exceptStopId: String? = null): Long =
+        timeForTripEnd(
+            end,
+            repository.observeStops(tripId).first().filter { it.id != exceptStopId },
+            repository.observeEntriesForTrip(tripId).first(),
+            repository.observePhotos(tripId).first(),
+        )
+
+    /** Zeit genau zwischen den beiden Pins, zwischen denen ein Zwischenstopp liegt. */
+    private suspend fun timeBefore(position: Int, ordered: List<Stop>): Long {
+        val times = stopTimes(
+            ordered,
+            repository.observeEntriesForTrip(tripId).first(),
+            repository.observePhotos(tripId).first(),
+        )
+        val before = times.getValue(ordered[position - 1].id)
+        val after = times.getValue(ordered[position].id)
+        return before + (after - before) / 2L
     }
 
     /**
-     * Neuer Pin als An- oder Abreise. Seine Zeit liegt vor bzw. nach allem
-     * anderen, damit er sicher am Anfang oder Ende der Route steht. Ist die
-     * Seite schon belegt (Doppeltipp), passiert nichts.
+     * Neuer Pin als An- oder Abreise. Gibt es sie noch nicht, liegt seine Zeit
+     * vor bzw. nach allem anderen, damit er sicher am Anfang oder Ende steht.
+     * Mit [stopover] wird er ein Zwischenstopp: Die Strecke, in der er liegt,
+     * teilt sich in zwei, und beide behalten ihr Verkehrsmittel.
      */
-    fun createTripEnd(end: TripEnd, latitude: Double, longitude: Double) {
+    fun createTripEnd(
+        end: TripEnd,
+        latitude: Double,
+        longitude: Double,
+        stopover: Boolean = false,
+    ) {
         change(if (end == TripEnd.ARRIVAL) "Anreise angelegt" else "Abreise angelegt") {
             val stop = boundaryLock.withLock {
-                val stopsNow = repository.observeStops(tripId).first()
-                val entriesNow = repository.observeEntriesForTrip(tripId).first()
-                val photosNow = repository.observePhotos(tripId).first()
-                val ends = tripEnds(chronologicalStops(stopsNow, entriesNow, photosNow))
-                if (ends.at(end) != null) return@change
-                repository.addStop(
+                val ordered = orderedStopsNow()
+                val position = if (stopover) {
+                    stopoverPosition(end, latitude, longitude, ordered) ?: return@change
+                } else {
+                    // Schon belegt (Doppeltipp): nichts tun.
+                    if (tripEnds(ordered).at(end).isNotEmpty()) return@change
+                    null
+                }
+                val added = repository.addStop(
                     tripId = tripId,
-                    title = if (end == TripEnd.ARRIVAL) "Startort" else "Zielort",
+                    title = when {
+                        stopover -> "Zwischenstopp"
+                        end == TripEnd.ARRIVAL -> "Startort"
+                        else -> "Zielort"
+                    },
                     latitude = latitude,
                     longitude = longitude,
-                    visitedAt = timeForTripEnd(end, stopsNow, entriesNow, photosNow),
+                    visitedAt = position?.let { timeBefore(it, ordered) } ?: outermostTime(end),
                     source = StopSource.MANUAL,
-                ).also { repository.updateStop(it.copy(isArrivalDeparture = true)) }
+                )
+                repository.updateStop(added.copy(isArrivalDeparture = true))
+                if (position != null) {
+                    splitSegmentMode(ordered[position - 1].id, added.id, ordered[position].id)
+                }
+                added
             }
             // Die Reise selbst heißt nicht nach dem Ort der An- oder Abreise.
             renameStopFromPlace(stop.id, latitude, longitude)
         }
     }
 
+    /** Beide Hälften einer geteilten Strecke fahren so weiter wie die ganze. */
+    private suspend fun splitSegmentMode(fromId: String, middleId: String, toId: String) {
+        val whole = repository.observeSegmentModes(tripId).first()
+            .firstOrNull { it.id == segmentKey(fromId, toId) } ?: return
+        listOf(fromId to middleId, middleId to toId).forEach { (from, to) ->
+            repository.upsertSegmentMode(
+                whole.copy(id = segmentKey(from, to), fromStopId = from, toStopId = to),
+            )
+        }
+    }
+
     /**
-     * Vorhandenen Pin zur An- oder Abreise machen. Liegt er noch nicht am
-     * passenden Ende der Route, bekommt er eine Zeit davor bzw. danach.
+     * Vorhandenen Pin zur An- oder Abreise dazunehmen. Schließt er noch nicht
+     * an sie an, bekommt er eine passende Zeit am Anfang bzw. Ende der Reise.
      */
     fun markTripEnd(end: TripEnd, stopId: String) {
         change("An-/Abreise geändert") {
             boundaryLock.withLock {
-                val stopsNow = repository.observeStops(tripId).first()
-                val entriesNow = repository.observeEntriesForTrip(tripId).first()
-                val photosNow = repository.observePhotos(tripId).first()
-                val ordered = chronologicalStops(stopsNow, entriesNow, photosNow)
-                if (tripEnds(ordered).at(end) != null) return@withLock
+                val ordered = orderedStopsNow()
+                val stop = ordered.firstOrNull { it.id == stopId } ?: return@withLock
+                if (stop in tripEnds(ordered).at(end)) return@withLock
                 setArrivalDeparture(stopId, true)
-                val atEnd = if (end == TripEnd.ARRIVAL) ordered.firstOrNull() else ordered.lastOrNull()
-                if (atEnd?.id != stopId) {
-                    val others = stopsNow.filter { it.id != stopId }
-                    setStopTimeNow(stopId, timeForTripEnd(end, others, entriesNow, photosNow))
-                }
+                if (tripEndCandidate(end, ordered)?.id == stopId) return@withLock
+                val others = ordered.filter { it.id != stopId }
+                val position = stopoverPosition(end, stop.latitude, stop.longitude, others)
+                setStopTimeNow(
+                    stopId,
+                    position?.let { timeBefore(it, others) } ?: outermostTime(end, stopId),
+                )
             }
         }
     }

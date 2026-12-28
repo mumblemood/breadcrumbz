@@ -111,4 +111,23 @@ class ParkingRouteTest {
         assertEquals("r-park", mapStopId("park") { "r-$it" })
         assertEquals(null, mapStopId("weg#zurueck") { null })
     }
+
+    @Test
+    fun zuFussInDieAbreiseMitMehrerenStreckenOhneRueckweg() {
+        val stops = listOf(
+            start, park, see,
+            stop("bahnhof", 47.6, outer = true), stop("zuhause", 49.0, outer = true),
+        )
+        val modes = mapOf("park>see" to WALK, "see>bahnhof" to WALK)
+        assertEquals(listOf("start", "park", "see", "bahnhof", "zuhause"), ids(stops, modes))
+    }
+
+    @Test
+    fun wanderungInnerhalbDerAnreiseBleibtAnreise() {
+        val stops = listOf(
+            stop("park", 47.5, parking = true, outer = true), stop("see", 47.51, outer = true), hotel,
+        )
+        val visits = routeVisits(stops, mapOf("park>see" to WALK), CAR)
+        assertEquals(listOf(true, true, true, false), visits.map { it.isArrivalDeparture })
+    }
 }

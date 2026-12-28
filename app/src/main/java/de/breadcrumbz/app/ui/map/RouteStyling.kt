@@ -8,6 +8,7 @@ import de.breadcrumbz.app.domain.model.RouteMode
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.util.haversineMeters
+import de.breadcrumbz.app.domain.util.outerLegs
 import de.breadcrumbz.app.domain.util.segmentKey
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
@@ -109,6 +110,7 @@ object RouteStyling {
             )
         }
 
+        val outer = outerLegs(ordered)
         return buildList {
             for (index in 1 until ordered.size) {
                 val from = ordered[index - 1]
@@ -159,8 +161,7 @@ object RouteStyling {
                 }
                 legPaths?.put(key, points)
                 // An- und Abreise sind nur Rahmen der Reise: dünner und blasser.
-                val subtle = (index == 1 && from.isArrivalDeparture) ||
-                    (index == ordered.lastIndex && to.isArrivalDeparture)
+                val subtle = index - 1 in outer
                 val track = trackStyle(mode, routeMode)
                 if (track != TrackStyle.DASHED && trackPaths != null) {
                     if (pieces != null && pieces.any { it.offroad } && offroadLines != null) {

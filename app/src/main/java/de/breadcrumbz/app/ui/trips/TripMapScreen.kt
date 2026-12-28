@@ -142,7 +142,9 @@ import de.breadcrumbz.app.domain.util.chronologicalStops
 import de.breadcrumbz.app.domain.util.fitsTripEnd
 import de.breadcrumbz.app.domain.util.haversineMeters
 import de.breadcrumbz.app.domain.util.isParkingReturn
+import de.breadcrumbz.app.domain.util.legCountsTo
 import de.breadcrumbz.app.domain.util.legModes
+import de.breadcrumbz.app.domain.util.outerStopsAfterReorder
 import de.breadcrumbz.app.domain.util.realStopId
 import de.breadcrumbz.app.domain.util.routeLegs
 import de.breadcrumbz.app.domain.util.routeVisits
@@ -156,7 +158,7 @@ import de.breadcrumbz.app.domain.util.stopTimes
 import de.breadcrumbz.app.domain.util.timeForTimelineSpot
 import de.breadcrumbz.app.domain.util.timelineRows
 import de.breadcrumbz.app.domain.util.tripEnds
-import de.breadcrumbz.app.domain.util.tripEndsAfterReorder
+import de.breadcrumbz.app.domain.util.withLegCounting
 import de.breadcrumbz.app.domain.util.tripTimeRange
 import de.breadcrumbz.app.state.DuplicateCleanup
 import de.breadcrumbz.app.state.LooseImportResult
@@ -1313,9 +1315,8 @@ fun TripMapScreen(
         // z. B. ein neuer Pin ohne Zeit, der deshalb ans Ende rutscht –, bleiben
         // An- und Abreise dort, wo sie gesetzt wurden.
         if (oldIds.toSet() != ids.toSet()) return@LaunchedEffect
-        val flagged = stops.filter { it.isArrivalDeparture }.map { it.id }.toSet()
-        val (nextAnreise, nextAbreise) = tripEndsAfterReorder(oldIds, ids, flagged)
-        viewModel.setTripBoundaries(nextAnreise, nextAbreise)
+        val byId = stops.associateBy { it.id }
+        viewModel.setOuterStops(outerStopsAfterReorder(oldIds.mapNotNull { byId[it] }, ids))
     }
 
     // Jeder Abschnitt mit allen selbst gesetzten Zwischenpunkten in Fahrtrichtung.
@@ -1801,14 +1802,14 @@ fun TripMapScreen(
     /** Pin aus der zl: Zeit aus der Lage dort, Vorschlag für den Ort auf der Route. */
     fun createPinBetween(before: TimelineItem?, after: TimelineItem?, part: Float, dayTime: Long?) {
         val times = stopTimes(stops, allEntries, photos)
-        fun outerTime(stop: Stop?) = stop?.takeIf { it.isArrivalDeparture }?.let { times[it.id] }
+        val ends = tripEnds(orderedRouteStops)
         val time = timeForTimelineSpot(
             before = before?.time,
             after = after?.time,
             part = part,
             dayTime = dayTime,
-            notBefore = outerTime(orderedRouteStops.firstOrNull()),
-            notAfter = outerTime(orderedRouteStops.lastOrNull()),
+            notBefore = ends.arrival.lastOrNull()?.let { times[it.id] },
+            notAfter = ends.departure.firstOrNull()?.let { times[it.id] },
         )
         val from = before?.let { geoFor(it) }
         val to = after?.let { geoFor(it) }
@@ -2526,10 +2527,14 @@ fun TripMapScreen(
                         },
                         onCancel = { viewModel.cancelPlacement() },
                         modifier = Modifier.align(Alignment.BottomCenter),
-                        title = when (pendingPin?.tripEnd) {
-                            TripEnd.ARRIVAL -> "🏠  Startort der Anreise"
-                            TripEnd.DEPARTURE -> "🏠  Zielort der Abreise"
-                            null -> null
+                        title = pendingPin?.let { pin ->
+                            when (pin.tripEnd) {
+                                TripEnd.ARRIVAL ->
+                                    if (pin.stopover) "Zwischenstopp der Anreise" else "🏠  Startort der Anreise"
+                                TripEnd.DEPARTURE ->
+                                    if (pin.stopover) "Zwischenstopp der Abreise" else "🏠  Zielort der Abreise"
+                                null -> null
+                            }
                         },
                     )
                 }
@@ -2818,54 +2823,34 @@ fun TripMapScreen(
         return "Abschnitt: ${label(from)} → ${label(to)}"
     }
 
-    /** Setzt genau die gewählte Endrolle und räumt die andere Seite mit auf. */
-    fun applyBoundary(isAnreise: Boolean, value: Boolean) {
-        val firstId = orderedRouteStops.firstOrNull()?.id
-        val lastId = orderedRouteStops.lastOrNull()?.id
-        val currentAnreise = firstId?.takeIf { id ->
-            stops.firstOrNull { it.id == id }?.isArrivalDeparture == true
-        }
-        val currentAbreise = lastId?.takeIf { id ->
-            id != firstId && stops.firstOrNull { it.id == id }?.isArrivalDeparture == true
-        }
-        val nextAnreise = if (isAnreise) firstId?.takeIf { value } else currentAnreise
-        var nextAbreise = if (isAnreise) currentAbreise else lastId?.takeIf { value }
-        if (nextAnreise != null && nextAnreise == nextAbreise) nextAbreise = null
-        viewModel.setTripBoundaries(nextAnreise, nextAbreise)
-    }
-
     // Vor dem Abschnitts-Pop-up, damit dieses darüber liegt.
     if (tripEndsOpen && !placing && !readOnly) {
         val times = remember(stops, allEntries, photos) { stopTimes(stops, allEntries, photos) }
-        fun segmentAt(end: TripEnd): RouteSegment? {
-            val ends = tripEnds(orderedRouteStops)
-            return if (end == TripEnd.ARRIVAL) {
-                routeSegments.firstOrNull()?.takeIf { it.fromStopId == ends.arrival?.id }
-            } else {
-                routeSegments.lastOrNull()?.takeIf { it.arrivalStopId == ends.departure?.id }
-            }
+        // Anreise: die Strecke ab diesem Pin, Abreise: die Strecke zu ihm hin.
+        fun segmentAt(end: TripEnd, stop: Stop): RouteSegment? = routeSegments.firstOrNull {
+            stop.id == if (end == TripEnd.ARRIVAL) it.fromStopId else it.arrivalStopId
         }
         TripEndsDialog(
             orderedStops = orderedRouteStops,
             stopTimes = times,
-            modeAt = { end -> segmentAt(end)?.let { segmentModes[it.key] ?: tripDefaultMode } },
+            modeAt = { end, stop -> segmentAt(end, stop)?.let { segmentModes[it.key] ?: tripDefaultMode } },
             actions = TripEndActions(
-                onPickPlace = { end -> viewModel.beginTripEnd(end) },
+                onPickPlace = { end, stopover -> viewModel.beginTripEnd(end, stopover) },
                 onSamePlace = { end, other ->
                     viewModel.createTripEnd(end, other.latitude, other.longitude)
                 },
                 onUseStop = { end, stop -> viewModel.markTripEnd(end, stop.id) },
                 onChangeTime = { end, stop ->
                     pickDateTime(context, times[stop.id]) { chosen ->
-                        if (fitsTripEnd(end, stop.id, chosen, times)) {
+                        if (fitsTripEnd(end, stop.id, chosen, orderedRouteStops, times)) {
                             viewModel.setStopVisitedAt(stop.id, chosen)
                         } else {
                             Toast.makeText(
                                 context,
                                 if (end == TripEnd.ARRIVAL) {
-                                    "Die Anreise muss vor allen anderen Pins liegen."
+                                    "Die Anreise muss vor den Pins der Reise liegen."
                                 } else {
-                                    "Die Abreise muss nach allen anderen Pins liegen."
+                                    "Die Abreise muss nach den Pins der Reise liegen."
                                 },
                                 Toast.LENGTH_LONG,
                             ).show()
@@ -2873,8 +2858,8 @@ fun TripMapScreen(
                     }
                 },
                 onChangePlace = { stop -> viewModel.beginStopPlacement(stop.id) },
-                onChangeMode = { end ->
-                    segmentAt(end)?.let { segmentDialog = SegmentDialog.Detail(it) }
+                onChangeMode = { end, stop ->
+                    segmentAt(end, stop)?.let { segmentDialog = SegmentDialog.Detail(it) }
                 },
                 onOpenPin = { stop ->
                     tripEndsOpen = false
@@ -2896,30 +2881,6 @@ fun TripMapScreen(
             val effectiveMode = segmentModes[segment.key]
                 ?: trip?.defaultTransportMode
                 ?: TransportMode.CAR
-            val firstStop = orderedRouteStops.firstOrNull()
-            val lastStop = orderedRouteStops.lastOrNull()
-            val segmentIndex = routeSegments.indexOfFirst { it.key == segment.key }
-            val isCurrentSegment = segmentIndex >= 0 &&
-                routeStations.getOrNull(segmentIndex)?.id == segment.fromStopId &&
-                routeStations.getOrNull(segmentIndex + 1)?.id == segment.arrivalStopId
-            // Der Index der Strecke entscheidet – nicht nur ein einzelner Pin.
-            // Bei zwei Pins ist derselbe Abschnitt erster und letzter und bekommt
-            // deshalb zwei Häkchen in einem Pop-up.
-            val endpointRows = buildList<Triple<Boolean, String, String>> {
-                if (isCurrentSegment && segmentIndex == 0) {
-                    firstStop?.let {
-                        add(Triple(true, it.id, "Anreise: erster Pin zählt nicht mit"))
-                    }
-                }
-                // Ein Rückweg zum Parkplatz am Ende ist keine Abreise.
-                if (isCurrentSegment && segmentIndex == routeSegments.lastIndex &&
-                    segment.arrivalStopId == lastStop?.id
-                ) {
-                    lastStop?.takeIf { it.id != firstStop?.id }?.let {
-                        add(Triple(false, it.id, "Abreise: letzter Pin zählt nicht mit"))
-                    }
-                }
-            }
             // Gewählt, aber noch nicht gespeichert: das Rad dreht sich noch.
             var pickedMode by remember(segment.key) { mutableStateOf<TransportMode?>(null) }
             fun savePickedMode() {
@@ -3021,15 +2982,32 @@ fun TripMapScreen(
                                 modifier = Modifier.padding(top = 6.dp),
                             )
                         }
-                        endpointRows.forEach { (isAnreise, endpointId, label) ->
-                            val checked = stops.firstOrNull { it.id == endpointId }
-                                ?.isArrivalDeparture == true
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(
-                                    checked = checked,
-                                    onCheckedChange = { applyBoundary(isAnreise, it) },
-                                )
-                                Text(label, style = MaterialTheme.typography.bodySmall)
+                        // Nur an Strecken, die an die An- oder Abreise anschließen.
+                        // Der Rückweg zum Parkplatz ist keine eigene Strecke.
+                        TripEnd.entries.forEach { end ->
+                            val from = segment.fromStopId
+                            val to = segment.arrivalStopId
+                            legCountsTo(end, from, to, orderedRouteStops)?.let { counts ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(
+                                        checked = counts,
+                                        onCheckedChange = { checked ->
+                                            viewModel.setOuterStops(
+                                                withLegCounting(
+                                                    end, from, to, checked, orderedRouteStops,
+                                                ),
+                                            )
+                                        },
+                                    )
+                                    Text(
+                                        if (end == TripEnd.ARRIVAL) {
+                                            "Zählt zur Anreise"
+                                        } else {
+                                            "Zählt zur Abreise"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
                             }
                         }
                     }
