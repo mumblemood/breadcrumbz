@@ -22,6 +22,13 @@ class InternalPhotoStore(context: Context) {
     private val receivedDirectory =
         File(context.applicationContext.filesDir, "received_photos").apply { mkdirs() }
 
+    /**
+     * Gelöschte Fotos liegen hier, solange die App läuft, damit „Rückgängig“
+     * sie zurückholen kann. Der Ordner ist in keiner Sicherung enthalten.
+     */
+    private val trashDirectory =
+        File(context.applicationContext.noBackupFilesDir, "photo_trash").apply { mkdirs() }
+
     private fun dirFor(fileName: String): File =
         if (fileName.startsWith(RECEIVED_PREFIX)) receivedDirectory else directory
 
@@ -119,8 +126,23 @@ class InternalPhotoStore(context: Context) {
         if (fileName.contains('/') || fileName.contains('\\')) {
             false
         } else {
-            fileFor(fileName).delete()
+            val file = fileFor(fileName)
+            file.renameTo(File(trashDirectory, fileName)) || file.delete()
         }
+    }
+
+    /** Holt die Datei eines gelöschten Fotos zurück, falls sie noch da ist. */
+    suspend fun restore(fileName: String): Boolean = withContext(Dispatchers.IO) {
+        val target = fileFor(fileName)
+        isSafe(fileName) && !target.exists() && File(trashDirectory, fileName).renameTo(target)
+    }
+
+    /**
+     * Nur beim Start der App aufrufen: Der Verlauf ist dann leer, und nichts
+     * im Papierkorb lässt sich noch zurückholen.
+     */
+    fun emptyTrash() {
+        trashDirectory.listFiles()?.forEach { it.delete() }
     }
 
     companion object {

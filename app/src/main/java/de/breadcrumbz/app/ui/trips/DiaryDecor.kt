@@ -168,7 +168,16 @@ internal class DecorSession(
         addingEmoji = false
         if (emojis.isEmpty()) return
         val placed = emojis.mapIndexed { index, emoji ->
-            place(PageItem(id = "", sticker = emojiStickerName(emoji), size = EMOJI_SIZE), items.size + index)
+            val item = place(PageItem(id = "", sticker = emojiStickerName(emoji), size = EMOJI_SIZE), items.size)
+            // Mehrere liegen in Reihen nebeneinander statt aufeinander.
+            val row = index / EMOJIS_PER_ROW
+            val inRow = minOf(emojis.size - row * EMOJIS_PER_ROW, EMOJIS_PER_ROW)
+            if (emojis.size == 1) {
+                item
+            } else {
+                item.copy(x = 0.5f + (index % EMOJIS_PER_ROW - (inRow - 1) / 2f) * 0.19f, y = 0.4f + row * 0.1f)
+                    .moved() // bleibt auf der Seite, auch bei sehr vielen
+            }
         }
         edit { it + placed }
         selectedId = placed.last().id
@@ -220,6 +229,7 @@ internal class DecorSession(
     private companion object {
         const val MAX_UNDO = 60
         const val EMOJI_SIZE = 120f
+        const val EMOJIS_PER_ROW = 5
     }
 }
 

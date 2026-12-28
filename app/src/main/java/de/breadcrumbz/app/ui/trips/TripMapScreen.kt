@@ -1,5 +1,6 @@
 package de.breadcrumbz.app.ui.trips
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
@@ -52,6 +53,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -154,6 +160,7 @@ import de.breadcrumbz.app.state.TripMapViewModel
 import de.breadcrumbz.app.ui.map.AdventureTimeline
 import de.breadcrumbz.app.ui.map.MapCamera
 import de.breadcrumbz.app.ui.map.ScrollSync
+import de.breadcrumbz.app.ui.map.DraftPinOverlay
 import de.breadcrumbz.app.ui.map.PinInteractionOverlay
 import de.breadcrumbz.app.ui.map.ModeStampOverlay
 import de.breadcrumbz.app.ui.map.StampPath
@@ -307,6 +314,9 @@ private fun distanceToPolylineMeters(point: GeoPoint, points: List<GeoPoint>): D
     }
     return best
 }
+
+/** Vorgeschlagener neuer Pin. Die Frage steht oben, wenn sie ihn unten verdecken würde. */
+private data class DraftPin(val point: GeoPoint, val askAtTop: Boolean)
 
 /** Das Pop-up zu einem Abschnitt der Route. */
 private sealed interface SegmentDialog {
@@ -543,6 +553,8 @@ fun TripMapScreen(
     val pendingPin by viewModel.pendingPin.collectAsStateWithLifecycle()
     val createdStopId by viewModel.createdStopId.collectAsStateWithLifecycle()
     val placing = pendingPhotoId != null || pendingEntryId != null || pendingPin != null
+    /** Nach langem Halten vorgeschlagener Pin; erst „Hier setzen“ speichert ihn. */
+    var draftPin by remember { mutableStateOf<DraftPin?>(null) }
 
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -614,6 +626,12 @@ fun TripMapScreen(
     var appliedOverlayMode by remember { mutableStateOf<OverlayMode?>(null) }
     var appliedTheme by remember { mutableStateOf<AppTheme?>(null) }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val undoState by viewModel.undoState.collectAsStateWithLifecycle()
+    val undoMessages = remember { SnackbarHostState() }
+    // Nach einer neuen Änderung gibt es nichts mehr zu wiederholen.
+    LaunchedEffect(undoState.redoLabel) {
+        if (undoState.redoLabel == null) undoMessages.currentSnackbarData?.dismiss()
+    }
 
     val thumbnails = rememberThumbnails(viewModel, photos)
     // Stabile Lambda: sonst wird die Zeitleiste bei jeder Recomposition neu vermessen.
@@ -712,11 +730,41 @@ fun TripMapScreen(
         if (!editingTitle) titleDraft = trip?.title.orEmpty()
     }
 
+    /** Letzte Änderung zurücknehmen ([again] = wiederholen) und sagen, was es war. */
+    fun stepBack(again: Boolean = false) {
+        scope.launch {
+            val label = try {
+                if (again) viewModel.redo() else viewModel.undo()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                Toast.makeText(
+                    context,
+                    "Das hat nicht geklappt. Es wurde nichts geändert.",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                return@launch
+            } ?: return@launch
+            // Fotos oder Pins können gerade verschwunden sein.
+            focusKey = null
+            highlightedPhotoId = null
+            stackPhotoIds = emptyList()
+            undoMessages.currentSnackbarData?.dismiss()
+            val answer = undoMessages.showSnackbar(
+                message = if (again) "Wiederholt: $label" else "Rückgängig gemacht: $label",
+                actionLabel = if (again) "Rückgängig" else "Wiederholen",
+                duration = SnackbarDuration.Short,
+            )
+            if (answer == SnackbarResult.ActionPerformed) stepBack(!again)
+        }
+    }
+
     BackHandler {
         val dialog = segmentDialog
         when {
             fullscreenKey != null -> fullscreenKey = null
             placing -> viewModel.cancelPlacement()
+            draftPin != null && !listView -> draftPin = null
             photoTargetEntryId != null -> photoTargetEntryId = null
             coverPickerOpen -> coverPickerOpen = false
             defaultModePickerOpen -> defaultModePickerOpen = false
@@ -1523,9 +1571,16 @@ fun TripMapScreen(
                 viewModel.selectStop(id)
                 fullscreenKey = "stop-$id"
             },
-            onEmptyTap = { viewModel.selectStop(null) },
+            onEmptyTap = {
+                draftPin = null
+                viewModel.selectStop(null)
+            },
             onCreateStop = { latitude, longitude ->
-                viewModel.onMapLongPress(latitude, longitude)
+                if (!viewModel.onMapLongPress(latitude, longitude)) {
+                    val point = GeoPoint(latitude, longitude)
+                    val y = mapView.projection.toPixels(point, null).y
+                    draftPin = DraftPin(point, askAtTop = y > mapView.height * 0.6f)
+                }
             },
             onMove = { id, latitude, longitude, moveLinkedContent ->
                 viewModel.moveStop(
@@ -1541,6 +1596,17 @@ fun TripMapScreen(
             },
             isPinHidden = { id, x, y -> polaroidOverlay.isPinCoveredAt(id, x, y) },
         )
+    }
+
+    val draftPinOverlay = remember(draftPin) {
+        val point = draftPin?.point ?: return@remember null
+        ContextCompat.getDrawable(context, R.drawable.ic_stop_marker)?.mutate()
+            ?.let { DraftPinOverlay(point, it) }
+    }
+
+    // Wer etwas anderes öffnet, wollte den vorgeschlagenen Pin nicht.
+    LaunchedEffect(placing, listView, fullscreenKey) {
+        if (placing || listView || fullscreenKey != null) draftPin = null
     }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -1919,7 +1985,7 @@ fun TripMapScreen(
     // „+“ immer unten rechts, auf der Karte wie in der Liste: Auswahl Neuer
     // Eintrag, Pin oder Bilder. Nur eine der beiden Ansichten zeigt ihn.
     val addButton: @Composable (Modifier) -> Unit = { place ->
-        if (!readOnly && !placing) Box(
+        if (!readOnly && !placing && draftPin == null) Box(
             modifier = place.padding(16.dp),
         ) {
         FloatingActionButton(
@@ -1988,6 +2054,16 @@ fun TripMapScreen(
 
     Scaffold(
         modifier = modifier,
+        snackbarHost = {
+            SnackbarHost(undoMessages) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = PaperCard,
+                    contentColor = Ink,
+                    actionColor = Ink,
+                )
+            }
+        },
         topBar = {
             if (!placing) TopAppBar(
                 title = {
@@ -2036,6 +2112,14 @@ fun TripMapScreen(
                     }
                 },
                 actions = {
+                    if (undoState.undoLabel != null) {
+                        IconButton(onClick = { stepBack() }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_undo),
+                                contentDescription = "Rückgängig: ${undoState.undoLabel}",
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = {
                             if (!listView) {
@@ -2080,6 +2164,24 @@ fun TripMapScreen(
                             expanded = tripMenuExpanded,
                             onDismissRequest = { tripMenuExpanded = false },
                         ) {
+                          undoState.undoLabel?.let { label ->
+                            DropdownMenuItem(
+                                text = { Text("Rückgängig: $label") },
+                                onClick = {
+                                    tripMenuExpanded = false
+                                    stepBack()
+                                },
+                            )
+                          }
+                          undoState.redoLabel?.let { label ->
+                            DropdownMenuItem(
+                                text = { Text("Wiederholen: $label") },
+                                onClick = {
+                                    tripMenuExpanded = false
+                                    stepBack(again = true)
+                                },
+                            )
+                          }
                           if (recap != null) {
                             DropdownMenuItem(
                                 text = { Text("Reise-Rückblick") },
@@ -2283,6 +2385,7 @@ fun TripMapScreen(
                         view.overlays.add(polaroidOverlay)
 
                         view.overlays.add(pinOverlay)
+                        draftPinOverlay?.let { view.overlays.add(it) }
                         // Empfangene Reise: keine Griffe zum Verbiegen der Linie.
                         if (!readOnly) view.overlays.add(routeEditOverlay)
                         view.invalidate()
@@ -2424,7 +2527,25 @@ fun TripMapScreen(
                     )
                 }
 
-                if (!placing) TimelineTab(
+                // Langes Halten legt nicht gleich einen Pin an: erst nachfragen.
+                draftPin?.let { draft ->
+                    PlacementConfirmBar(
+                        title = "Neuen Pin an dieser Stelle?",
+                        onConfirm = {
+                            draftPin = null
+                            viewModel.addPinFromMap(draft.point.latitude, draft.point.longitude)
+                        },
+                        onCancel = { draftPin = null },
+                        // Oben unter den Kartenknöpfen, wenn der Pin unten liegt.
+                        modifier = if (draft.askAtTop) {
+                            Modifier.align(Alignment.TopCenter).padding(top = 56.dp)
+                        } else {
+                            Modifier.align(Alignment.BottomCenter)
+                        },
+                    )
+                }
+
+                if (!placing && draftPin == null) TimelineTab(
                     collapsed = timelineCollapsed,
                     onToggle = { timelineCollapsed = !timelineCollapsed },
                     modifier = Modifier.align(Alignment.BottomCenter),

@@ -56,6 +56,9 @@ interface TripDao {
 
 @Dao
 interface StopDao {
+    @Query("SELECT * FROM stops WHERE id = :id")
+    suspend fun findById(id: String): StopEntity?
+
     /** Backup-Import: nur einfügen, wenn es die Zeile noch nicht gibt (-1 = schon da). */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfMissing(row: StopEntity): Long
@@ -86,6 +89,9 @@ interface StopDao {
 
 @Dao
 interface WaypointDao {
+    @Query("SELECT * FROM route_waypoints WHERE id = :id")
+    suspend fun findById(id: String): RouteWaypointEntity?
+
     /** Backup-Import: nur einfügen, wenn es die Zeile noch nicht gibt (-1 = schon da). */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfMissing(row: RouteWaypointEntity): Long
@@ -108,6 +114,9 @@ interface WaypointDao {
 
 @Dao
 interface SegmentModeDao {
+    @Query("SELECT * FROM route_segment_modes WHERE id = :id")
+    suspend fun findById(id: String): RouteSegmentModeEntity?
+
     /** Backup-Import: nur einfügen, wenn es die Zeile noch nicht gibt (-1 = schon da). */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfMissing(row: RouteSegmentModeEntity): Long
@@ -133,6 +142,9 @@ interface SegmentModeDao {
 
 @Dao
 interface EntryDao {
+    @Query("SELECT * FROM entries WHERE id = :id")
+    suspend fun findById(id: String): EntryEntity?
+
     /** Backup-Import: nur einfügen, wenn es die Zeile noch nicht gibt (-1 = schon da). */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfMissing(row: EntryEntity): Long

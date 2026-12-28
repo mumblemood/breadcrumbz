@@ -1,7 +1,7 @@
 # Breadcrumbz
 
 <!-- download:start (wird nach jedem Build automatisch ersetzt, nicht von Hand ändern) -->
-**[⬇ Breadcrumbz v0.72 herunterladen](https://github.com/mumblemood/breadcrumbz/releases/download/latest/Breadcrumbz_v0.72.apk)**
+**[⬇ Breadcrumbz v0.73 herunterladen](https://github.com/mumblemood/breadcrumbz/releases/download/latest/Breadcrumbz_v0.73.apk)**
 <!-- download:end -->
 
 Breadcrumbz ist eine quelloffene Android-App zum Dokumentieren von Reisen,
@@ -20,8 +20,9 @@ veröffentlicht.
   und umschreiben.
 - **Karte erkunden:** Die Karte ist heran- und herauszoombar. Beim Öffnen einer
   Reise werden alle Pins und Fotos mit etwas Rand sichtbar gemacht. Ein langes
-  Drücken (etwa zwei Sekunden) auf freie Karte setzt einen Pin. Auch in der
-  Zeitleiste geht das: freie Stelle lange drücken, dann den Ort auf der Karte
+  Drücken (etwa zwei Sekunden) auf freie Karte schlägt dort einen Pin vor;
+  „Hier setzen“ legt ihn an, Abbrechen oder Tippen daneben verwirft ihn. Auch in
+  der Zeitleiste geht das: freie Stelle lange drücken, dann den Ort auf der Karte
   wählen. Zeit und Ort eines Pins lassen sich jederzeit ändern. Ortsnamen werden
   automatisch als „Stadt, Staat" aus den Koordinaten ermittelt; ohne Verbindung
   wird ein Wegpunkt angezeigt.
@@ -65,6 +66,9 @@ veröffentlicht.
   Pins in einen Eintrag ziehen oder Einträge auf der Karte neu verorten.
   Tippen auf ein Foto richtet Karte und Zeitleiste danach aus und markiert es
   mit einem leichten Leuchten.
+- **Rückgängig machen:** Der Pfeil oben in der Reise nimmt die letzten 50
+  Änderungen Schritt für Schritt zurück, auch gelöschte Fotos, Pins und
+  Einträge. Der Verlauf gilt, bis die App beendet wird.
 - **Aussehen wählen:** Im Menü der Reiseliste stellst du unter „Aussehen“ Theme
   und Schrift der App ein. Jede Reise kann über ihr eigenes Menü davon abweichen.
 - **Details ansehen:** Ein Tippen auf ein Foto, einen Pin oder einen Eintrag

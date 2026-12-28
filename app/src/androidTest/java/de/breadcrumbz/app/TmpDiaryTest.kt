@@ -63,7 +63,8 @@ class TmpDiaryTest {
         dev.pressBack(); Thread.sleep(600)
         dev.pressBack(); Thread.sleep(600)
         repo.setPageDecor(e1.id, PageDecor(row, 1150f).encode()); Thread.sleep(600)
-        tap(By.text("Vulkan")); shot("10-buch")
+        dev.swipe((w * .2).toInt(), (h * .85).toInt(), (w * .75).toInt(), (h * .85).toInt(), 40); Thread.sleep(1200); shot("10-zl")
+        dev.findObject(By.text("Vulkan"))?.let { it.click(); shot("11-buch") }
         val pdf = File(dir, "tagebuch.pdf")
         DiaryExporter(app, de.breadcrumbz.app.ui.theme.FontChoice.HANDSCHRIFT, app.container.weatherService) { app.container.photoStore.fileFor(it).path }.write(pdf.outputStream(), repo.observeTrips().first().single { it.id == trip.id },
             repo.observeEntriesForTrip(trip.id).first(), repo.observeStops(trip.id).first(), repo.observePhotos(trip.id).first(), null, true) {}
