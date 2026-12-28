@@ -47,12 +47,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
@@ -74,10 +75,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.breadcrumbz.app.R
 import de.breadcrumbz.app.domain.model.TransportMode
+import de.breadcrumbz.app.domain.util.besideThreads
+import de.breadcrumbz.app.domain.util.pictureCenters
 import de.breadcrumbz.app.domain.util.isParkingReturn
 import de.breadcrumbz.app.domain.util.segmentKey
 import de.breadcrumbz.app.domain.util.stopPositions
@@ -157,7 +161,12 @@ private data class TimelinePoint(
     val cardContentPx: Float = 0f,
     /** Höhe auf der Welle: -1 = oben, 1 = unten. */
     val wave: Float = 0f,
-)
+    /** Mitten der Bilder eines Eintrags: dort hängt jedes an der Linie. */
+    val photoXs: List<Float> = emptyList(),
+) {
+    /** Stelle des Pins auf der Linie: mittig über dem ersten Bild. */
+    val hangX: Float get() = photoXs.firstOrNull() ?: x
+}
 
 /** Fertig berechnetes Stück der Linie in einer Linienart. */
 private class TimelineRun(
@@ -176,6 +185,22 @@ private data class TimelineSegmentHit(
 ) {
     val center: Float get() = (left + right) / 2f
 }
+
+/**
+ * Faden, an dem ein Bild von der Linie hängt – wie die Nadel auf der Karte: von
+ * [above] über dem Bild bis [into] unter seine Oberkante, genau in der Mitte.
+ * Ohne Pin sitzt an der Linie ein Tintenpunkt.
+ */
+private fun Modifier.hangingThread(above: Dp, into: Dp, dot: Boolean) = drawWithContent {
+    drawContent()
+    val top = Offset(size.width / 2f, -above.toPx())
+    drawLine(ink, top, Offset(size.width / 2f, into.toPx()), strokeWidth = 1.6.dp.toPx())
+    if (dot) drawCircle(ink, radius = 3.5.dp.toPx(), center = top)
+}
+
+/** Drehpunkt genau auf der Linie, [above] über der Mitte der Oberkante. */
+private fun GraphicsLayerScope.hangingOrigin(above: Dp) =
+    TransformOrigin(0.5f, if (size.height > 0f) -above.toPx() / size.height else 0f)
 
 private val ink: Color get() = Ink
 private val paper: Color get() = PaperCard
@@ -479,7 +504,7 @@ fun AdventureTimeline(
     // wenn beide 10 dp Innenabstand zum Kartenrand haben.
     val itemGapPx = with(density) { 30.dp.toPx() }
     val entryPadPx = with(density) { 10.dp.toPx() }
-    // Rotierte Polaroids (8°) und der Schatten ragen seitlich über ihre Karte.
+    // Hängende, leicht schräge Polaroids (4°) ragen seitlich über ihre Karte.
     val photoVisualExtraPx = with(density) { 16.dp.toPx() } + photoHeightPx * 0.15f
 
     // Die Pins kommen bereits in Reisezeit-Reihenfolge vom Kartenbildschirm.
@@ -661,7 +686,19 @@ fun AdventureTimeline(
             // nie dem Lesezeichen „Tag N“ in die Quere.
             val wave = cos(dayIndex * WAVE_FREQUENCY)
             dayIndex++
-            result[index] = point.copy(x = cursor + point.slot / 2f, wave = wave)
+            val x = cursor + point.slot / 2f
+            // Dieselbe Aufteilung wie in der Karte: Rand, Text, Abstand, Bilder.
+            val stripLeft = x - point.cardContentPx / 2f + padPx / 2f +
+                if (point.textWidthPx > 0f) point.textWidthPx + innerGapPx else 0f
+            result[index] = point.copy(
+                x = x,
+                wave = wave,
+                photoXs = if (point.kind == 2) {
+                    pictureCenters(stripLeft, point.photoWidthsPx, innerGapPx)
+                } else {
+                    emptyList()
+                },
+            )
             val nextIsDay = result.getOrNull(index + 1)?.kind == 0
             cursor += point.slot + when {
                 point.kind == 0 -> dayGapPx
@@ -682,37 +719,6 @@ fun AdventureTimeline(
     fun pointY(index: Int): Float =
         baseY + (points.getOrNull(index)?.wave ?: 0f) * waveAmpPx
 
-    /**
-     * Höhe der gezeichneten Linie an der Stelle [x] – exakt auf der Kurve.
-     * km-Steine, Verkehrsmittel-Stempel und Markierung sitzen so wirklich
-     * auf der Linie statt knapp daneben.
-     */
-    fun curveY(x: Float): Float {
-        if (points.isEmpty()) return baseY
-        if (x <= points.first().x) return pointY(0)
-        if (x >= points.last().x) return pointY(points.lastIndex)
-        val next = points.indexOfFirst { it.x >= x }.coerceAtLeast(1)
-        val x0 = points[next - 1].x
-        val x1 = points[next].x
-        val y0 = pointY(next - 1)
-        val y1 = pointY(next)
-        val mid = (x0 + x1) / 2f
-        // Kubische Kurve wie im Canvas: (x0,y0) (mid,y0) (mid,y1) (x1,y1).
-        fun bx(t: Float): Float {
-            val u = 1f - t
-            return u * u * u * x0 + 3f * u * u * t * mid + 3f * u * t * t * mid + t * t * t * x1
-        }
-        var lo = 0f
-        var hi = 1f
-        repeat(24) {
-            val m = (lo + hi) / 2f
-            if (bx(m) < x) lo = m else hi = m
-        }
-        val t = (lo + hi) / 2f
-        val u = 1f - t
-        return y0 * (u * u * u + 3f * u * u * t) + y1 * (3f * u * t * t + t * t * t)
-    }
-
     // An-/Abreise-Pins haben keinen eigenen Punkt in der zl. Ihr Abschnitt
     // wird trotzdem gezeichnet: als Linie vom ersten sichtbaren Punkt nach
     // links bzw. vom letzten sichtbaren Punkt nach rechts.
@@ -728,7 +734,10 @@ fun AdventureTimeline(
     val lineStartX = if (hasAnreiseLine) anreiseEndX else points.firstOrNull()?.x ?: startPx
     // Endet die Reise mit dem Rückweg zum Parkplatz, läuft er ebenso hinaus.
     val endsAtParking = stops.lastOrNull()?.isParkingReturn == true
-    val lineEndX = if (hasAbreiseLine || endsAtParking) abreiseEndX else points.lastOrNull()?.x ?: startPx
+    val lineEndX = if (hasAbreiseLine || endsAtParking) abreiseEndX else {
+        // Auch das letzte Bild des letzten Eintrags braucht Linie über sich.
+        points.lastOrNull()?.let { it.photoXs.lastOrNull() ?: it.x } ?: startPx
+    }
     // Eingeklappte Pins liegen am Eintrag: Davor und danach läuft die Linie so
     // weiter, wie man beim ersten Pin ankommt und vom letzten wegfährt.
     val stopXs = remember(stops, points, pinHosts, lineStartX, lineEndX) {
@@ -737,7 +746,7 @@ fun AdventureTimeline(
                 val entryId = pinHosts[stop.id] ?: stop.entryId
                 val point = points.firstOrNull { it.item?.stopId == stop.id }
                     ?: entryId?.let { id -> points.firstOrNull { it.entryId == id } }
-                point?.x
+                point?.hangX
             },
             start = lineStartX,
             end = lineEndX,
@@ -757,8 +766,8 @@ fun AdventureTimeline(
     val linePoints = remember(points, lineStartX, lineEndX, baseY, waveAmpPx) {
         val nodes = buildList {
             if (points.isNotEmpty() && lineStartX < points.first().x) add(Offset(lineStartX, baseY))
-            points.forEachIndexed { index, point -> add(Offset(point.x, pointY(index))) }
-            if (points.isNotEmpty() && lineEndX > points.last().x) add(Offset(lineEndX, baseY))
+            points.forEachIndexed { index, point -> add(Offset(point.hangX, pointY(index))) }
+            if (points.isNotEmpty() && lineEndX > points.last().hangX) add(Offset(lineEndX, baseY))
         }
         buildList {
             nodes.firstOrNull()?.let(::add)
@@ -967,7 +976,7 @@ fun AdventureTimeline(
     /** Kilometer-Marke liegt genau zwischen den beiden Punkten, die sie umschließen. */
     fun milestoneX(target: Double): Float {
         if (points.isEmpty()) return 0f
-        if (points.first().km >= target) return points.first().x
+        if (points.first().km >= target) return points.first().hangX
         for (index in 1 until points.size) {
             val previous = points[index - 1]
             val current = points[index]
@@ -978,10 +987,10 @@ fun AdventureTimeline(
                 } else {
                     1f
                 }
-                return previous.x + (current.x - previous.x) * fraction
+                return previous.hangX + (current.hangX - previous.hangX) * fraction
             }
         }
-        return points.last().x
+        return points.last().hangX
     }
 
     val kmTargets = remember(totalKm) {
@@ -996,13 +1005,13 @@ fun AdventureTimeline(
         }
     }
 
-    val milestones = remember(points, kmTargets) {
+    val milestones = remember(points, linePoints, kmTargets) {
         if (points.isEmpty()) {
             emptyList()
         } else {
             kmTargets.map { target ->
                 val x = milestoneX(target)
-                target to Offset(x, curveY(x))
+                target to Offset(x, lineYAt(x))
             }
         }
     }
@@ -1159,10 +1168,10 @@ fun AdventureTimeline(
             val liveCreatePin = rememberUpdatedState(onCreatePin)
             fun createPinAt(x: Float) {
                 val withItem = livePoints.value.filter { it.item != null }
-                val before = withItem.lastOrNull { it.x <= x }
-                val after = withItem.firstOrNull { it.x > x }
+                val before = withItem.lastOrNull { it.hangX <= x }
+                val after = withItem.firstOrNull { it.hangX > x }
                 val part = if (before != null && after != null) {
-                    ((x - before.x) / (after.x - before.x).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    ((x - before.hangX) / (after.hangX - before.hangX).coerceAtLeast(1f)).coerceIn(0f, 1f)
                 } else {
                     0.5f
                 }
@@ -1297,17 +1306,23 @@ fun AdventureTimeline(
                 // Stempel, mit Abstand zu den Pins an beiden Enden.
                 val stampSpacingPx = with(density) { 140.dp.toPx() }
                 val stampEndGapPx = with(density) { 30.dp.toPx() }
+                // Abstand, damit kein Bilderfaden durch einen Stempel läuft.
+                val stampThreadGapPx = with(density) { (ModeStampSize.CIRCLE / 2f + 6f).dp.toPx() }
+                val threads = remember(points) {
+                    points.flatMap { if (it.kind == 3) listOf(it.x) else it.photoXs }
+                }
                 if (points.size > 1) segmentHits.forEach { hit ->
                     val mode = segmentModes[segmentKey(hit.fromStopId, hit.toStopId)]
                         ?: return@forEach
                     val usable = (hit.right - hit.left - 2 * stampEndGapPx).coerceAtLeast(0f)
                     val count = 1 + (usable / stampSpacingPx).toInt()
                     repeat(count) { stampIndex ->
-                    val stampX = if (count == 1) {
+                    val wishedX = if (count == 1) {
                         hit.center
                     } else {
                         hit.left + stampEndGapPx + usable * stampIndex / (count - 1)
                     }
+                    val stampX = besideThreads(wishedX, threads, stampThreadGapPx)
                     if (!shown(stampX, stampX)) return@repeat
                     val half = (ModeStampSize.CIRCLE / 2f).dp
                     ModeStamp(
@@ -1407,7 +1422,7 @@ fun AdventureTimeline(
                     }
                     key(point.key) {
                     val item = point.item
-                    // Dieselbe Welle wie die gezeichnete Linie (6 dp, nicht 6 px),
+                    // Dieselbe Welle wie die gezeichnete Linie (12 dp, nicht 12 px),
                     // damit Pins und Karten genau auf der Linie sitzen.
                     val lineY = with(density) { pointY(index).toDp() }
                     val cardY = cardTopDp
@@ -1416,6 +1431,12 @@ fun AdventureTimeline(
                     val livePoint = rememberUpdatedState(point)
                     val cardWidth = with(density) { point.slot.toDp() }
                     val halfCardPx = point.slot / 2f
+                    // Nur minimal vergrößern, sonst schiebt die Karte in den
+                    // Rahmen des Nachbarn.
+                    val cardScale = if (highlighted) 1.03f else 1f
+                    // Der Pin bleibt auch über der vergrößerten Karte mittig
+                    // über seinem Bild.
+                    val pinX = point.x + (point.hangX - point.x) * cardScale
 
                     // Genau ein Pin je Ereignis: Eintrag oder einzelner Pin.
                     // Fotos bekommen keinen eigenen Pin mehr.
@@ -1433,7 +1454,7 @@ fun AdventureTimeline(
                             tint = Color.Unspecified,
                             modifier = Modifier
                                 .offset(
-                                    x = with(density) { (point.x - 17.dp.toPx()).toDp() },
+                                    x = with(density) { (pinX - 17.dp.toPx()).toDp() },
                                     y = lineY - 32.dp,
                                 )
                                 .size(34.dp)
@@ -1454,9 +1475,12 @@ fun AdventureTimeline(
                                 y = cardY + with(density) { dragOffset.value.y.toDp() },
                             )
                             .width(cardWidth)
-                            // Nur minimal vergrößern, sonst schiebt die Karte
-                            // in den Rahmen des Nachbarn.
-                            .scale(if (highlighted) 1.03f else 1f)
+                            // Von der Linie aus vergrößern: Dort hängt das Bild fest.
+                            .graphicsLayer {
+                                scaleX = cardScale
+                                scaleY = cardScale
+                                transformOrigin = hangingOrigin(cardY - lineY)
+                            }
                             .zIndex(
                                 if (dragOffset.value != Offset.Zero ||
                                     (point.entryId != null && point.entryId == draggingPhotoEntryId)
@@ -1632,7 +1656,14 @@ fun AdventureTimeline(
                                     sideways = sideways,
                                     captionSize = captionSize,
                                     modifier = Modifier
-                                        .rotate(if (point.photoId == centerPhotoId) -4f else -8f)
+                                        // Hängt mittig an der Linie und pendelt um
+                                        // diesen Punkt, wie auf der Karte.
+                                        .graphicsLayer {
+                                            rotationZ = if (point.photoId == centerPhotoId) -2f else -4f
+                                            transformOrigin = hangingOrigin(cardY - lineY)
+                                        }
+                                        // Bis in die Mitte des oberen weißen Rands.
+                                        .hangingThread(cardY - lineY, into = 2.dp, dot = true)
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(PhotoPaper)
                                         .border(
@@ -1732,17 +1763,9 @@ fun AdventureTimeline(
                                 val entryId = item?.entryId
                                 val entryPhotos = entryId?.let { photosByEntry[it] }.orEmpty()
                                 val body = entryId?.let { entryBodies[it] }.orEmpty()
-                                val ordered = if (centerPhotoId != null &&
-                                    entryPhotos.contains(centerPhotoId)
-                                ) {
-                                    listOf(centerPhotoId) + entryPhotos.filter { it != centerPhotoId }
-                                } else {
-                                    entryPhotos
-                                }
                                 // Genau die gemessenen Breiten verwenden, die auch
                                 // für Slot und Rahmen berechnet wurden.
-                                val orderedWidths = ordered.map { id ->
-                                    val index = entryPhotos.indexOf(id)
+                                val photoWidths = entryPhotos.indices.map { index ->
                                     point.photoWidthsPx.getOrNull(index)
                                         ?: with(density) { 96.dp.toPx() }
                                 }
@@ -1780,7 +1803,7 @@ fun AdventureTimeline(
                                             }
                                         }
                                     }
-                                    if (ordered.isNotEmpty()) {
+                                    if (entryPhotos.isNotEmpty()) {
                                         if (point.textWidthPx > 0f) Spacer(Modifier.width(8.dp))
                                         // Derselbe Abstand wie bei der Breitenberechnung,
                                         // sonst ragt der Streifen über den Rahmen hinaus.
@@ -1792,10 +1815,13 @@ fun AdventureTimeline(
                                                 .width(with(density) { stripWidth.toDp() }),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            ordered.forEachIndexed { index, photoId ->
+                                            entryPhotos.forEachIndexed { index, photoId ->
                                                 val bitmap = photoBitmap(photoId)
-                                                val widthPx = orderedWidths[index]
-                                                // Zuletzt geöffnet: roter Rand.
+                                                val widthPx = photoWidths[index]
+                                                // Oberkante des Bildes: Karte plus 4 dp Rand.
+                                                val threadLength = cardY + 4.dp - with(density) {
+                                                    lineYAt(point.photoXs.getOrElse(index) { point.x }).toDp()
+                                                }
                                                 var photoDragOffset by remember(photoId) {
                                                     mutableStateOf(Offset.Zero)
                                                 }
@@ -1922,6 +1948,10 @@ fun AdventureTimeline(
                                                                 },
                                                             )
                                                         }
+                                                        // Über dem ersten Bild steckt der Pin.
+                                                        .hangingThread(
+                                                            threadLength, into = 1.dp, dot = index > 0,
+                                                        )
                                                         .clip(RoundedCornerShape(4.dp))
                                                         .background(PhotoPaper)
                                                         .border(

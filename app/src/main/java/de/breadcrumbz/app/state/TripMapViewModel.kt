@@ -25,6 +25,11 @@ import de.breadcrumbz.app.domain.model.TripLook
 import de.breadcrumbz.app.domain.model.TimelineItem
 import de.breadcrumbz.app.domain.model.TimelineKind
 import de.breadcrumbz.app.domain.repository.BreadcrumbzRepository
+import de.breadcrumbz.app.domain.undo.RowKind
+import de.breadcrumbz.app.domain.undo.RowRef
+import de.breadcrumbz.app.domain.undo.TripRows
+import de.breadcrumbz.app.domain.undo.UndoHistory
+import de.breadcrumbz.app.domain.undo.UndoState
 import de.breadcrumbz.app.domain.util.chronologicalStops
 import de.breadcrumbz.app.domain.util.clusterPhotos
 import de.breadcrumbz.app.domain.util.haversineMeters
@@ -118,13 +123,47 @@ data class LooseImportResult(
 
 /** Zustand für die Kartenansicht einer Reise. */
 class TripMapViewModel(
-    private val repository: BreadcrumbzRepository,
+    storedTrip: BreadcrumbzRepository,
+    private val tripRows: TripRows,
     private val photoStore: InternalPhotoStore,
     private val placeNameResolver: PlaceNameResolver,
     private val settingsStore: SettingsStore,
     val weatherService: WeatherService,
     private val tripId: String,
 ) : ViewModel() {
+
+    private val undoHistory = UndoHistory()
+    private val repository: BreadcrumbzRepository =
+        UndoRepository(storedTrip, tripRows, undoHistory, tripId)
+
+    /** Letzter Schritt, der sich zurücknehmen bzw. wiederholen lässt. */
+    val undoState: StateFlow<UndoState> = undoHistory.state
+
+    /** Schnelles Tippen: ein Schritt nach dem anderen. */
+    private val undoLock = Mutex()
+
+    /** Nimmt die letzte Änderung zurück und nennt sie. null = nichts zu tun. */
+    suspend fun undo(): String? = withContext(Dispatchers.IO) {
+        undoLock.withLock {
+            // Gerade getippter Text ist die jüngste Änderung.
+            savePendingTexts()
+            undoHistory.undo(tripRows)?.label
+        }
+    }
+
+    /** Stellt die zuletzt zurückgenommene Änderung wieder her. */
+    suspend fun redo(): String? = withContext(Dispatchers.IO) {
+        undoLock.withLock { undoHistory.redo(tripRows)?.label }
+    }
+
+    /** Wie [change], aber mit Ergebnis für den Aufrufer. */
+    private suspend fun <T> recorded(label: String, block: suspend () -> T): T =
+        withContext(Dispatchers.IO) { undoHistory.record(label, block = block) }
+
+    /** Eine Änderung des Nutzers: läuft im Hintergrund und lässt sich zurücknehmen. */
+    private fun change(label: String, block: suspend () -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) { undoHistory.record(label, block = block) }
+    }
 
     /** Eigener Bereich fürs Speichern von Text – läuft auch nach dem Schließen weiter. */
     private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -373,9 +412,9 @@ class TripMapViewModel(
     /** Titel direkt in der Kopfleiste ändern – danach bleibt er fest. */
     fun setTripTitle(title: String) {
         if (title.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Reisetitel geändert") {
             val current = repository.observeTrips().first().firstOrNull { it.id == tripId }
-                ?: return@launch
+                ?: return@change
             repository.updateTrip(current.copy(title = title.trim(), titleIsAuto = false))
         }
     }
@@ -385,7 +424,7 @@ class TripMapViewModel(
      * Die Zeit bleibt leer, damit das erste Foto sie übernehmen kann. Hat der
      * Pin eine Zeit, wird sie vom Pin übernommen.
      */
-    suspend fun createEntry(stopId: String? = null): Entry = withContext(Dispatchers.IO) {
+    suspend fun createEntry(stopId: String? = null): Entry = recorded("Eintrag angelegt") {
         val stop = stopId?.let { id ->
             repository.observeStops(tripId).first().firstOrNull { it.id == id }
         }
@@ -410,9 +449,9 @@ class TripMapViewModel(
      * Foto. Hat das Foto einen Pin, bekommt der tbe diesen Ort; die Zeit
      * kommt aus dem Foto, damit der tbe an derselben Stelle der zl steht.
      */
-    suspend fun createEntryFromPhoto(photoId: String): Entry? = withContext(Dispatchers.IO) {
+    suspend fun createEntryFromPhoto(photoId: String): Entry? = recorded("Eintrag angelegt") {
         val photo = repository.observePhotos(tripId).first()
-            .firstOrNull { it.id == photoId } ?: return@withContext null
+            .firstOrNull { it.id == photoId } ?: return@recorded null
         // Auch ein Foto aus einem Eintrag darf einen eigenen Eintrag bekommen;
         // der alte Eintrag bleibt mit seinen übrigen Fotos bestehen.
         var entry = createEntry(photo.stopId)
@@ -462,7 +501,10 @@ class TripMapViewModel(
         val isEmpty = entry.title.isBlank() && entry.body.isBlank() &&
             entry.stopId == null && entry.entryAt == null && !hasPhotos && !hasPins &&
             entry.pageDecor.isBlank()
-        if (isEmpty) repository.deleteEntry(entryId)
+        if (isEmpty) {
+            repository.deleteEntry(entryId)
+            undoHistory.forget(RowRef(RowKind.ENTRY, entryId))
+        }
     }
 
     /** Direkte Bearbeitung im geöffneten Eintrag – kein Dialog mehr. */
@@ -481,16 +523,23 @@ class TripMapViewModel(
     }
 
     private suspend fun flushPageDecor(entryId: String): Unit = textWriteLock.withLock {
-        pendingDecor.remove(entryId)?.let { repository.setPageDecor(entryId, it) }
+        pendingDecor.remove(entryId)?.let { decor ->
+            undoHistory.record("Seite gestaltet", mergeKey = "decor-$entryId", separate = true) {
+                repository.setPageDecor(entryId, decor)
+            }
+        }
         Unit
     }
 
     /** Wartende Texte sofort speichern, z. B. beim Schließen des Detailfensters. */
     fun flushPendingTexts() {
-        saveScope.launch {
-            pendingEntryTexts.keys.toList().forEach { flushEntryText(it) }
-            pendingCaptions.keys.toList().forEach { flushCaption(it) }
-        }
+        saveScope.launch { savePendingTexts() }
+    }
+
+    private suspend fun savePendingTexts() {
+        pendingEntryTexts.keys.toList().forEach { flushEntryText(it) }
+        pendingCaptions.keys.toList().forEach { flushCaption(it) }
+        pendingDecor.keys.toList().forEach { flushPageDecor(it) }
     }
 
     private fun scheduleTextSave(key: String, save: suspend () -> Unit) {
@@ -509,7 +558,9 @@ class TripMapViewModel(
         val entry = repository.observeEntriesForTrip(tripId)
             .first().firstOrNull { it.id == entryId } ?: return@withLock
         if (entry.title != title || entry.body != body) {
-            repository.updateEntry(entry.copy(title = title, body = body))
+            undoHistory.record("Text geändert", mergeKey = "entry-$entryId", separate = true) {
+                repository.updateEntry(entry.copy(title = title, body = body))
+            }
         }
         Unit
     }
@@ -518,7 +569,11 @@ class TripMapViewModel(
         val caption = pendingCaptions.remove(photoId) ?: return@withLock
         val photo = repository.observePhotos(tripId).first()
             .firstOrNull { it.id == photoId } ?: return@withLock
-        if (photo.caption != caption) repository.updatePhoto(photo.copy(caption = caption))
+        if (photo.caption != caption) {
+            undoHistory.record("Fototitel geändert", mergeKey = "photo-$photoId", separate = true) {
+                repository.updatePhoto(photo.copy(caption = caption))
+            }
+        }
         Unit
     }
 
@@ -532,12 +587,12 @@ class TripMapViewModel(
     }
 
     fun setEntryTime(entryId: String, time: Long?) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Zeit geändert") {
             // Erst den getippten Text sichern, sonst würde die Zeitänderung
             // den alten Text zurückschreiben.
             flushEntryText(entryId)
             val entry = repository.observeEntriesForTrip(tripId)
-                .first().firstOrNull { it.id == entryId } ?: return@launch
+                .first().firstOrNull { it.id == entryId } ?: return@change
             repository.updateEntry(entry.copy(entryAt = time, timeFromPhoto = false))
             // Der verlinkte Pin übernimmt dieselbe Zeit. Damit wandert der
             // Abschnitt in der Route, sobald der Zeitpunkt geändert wird.
@@ -561,7 +616,7 @@ class TripMapViewModel(
      * er in der Zeitleiste an der alten Stelle stehen bleiben.
      */
     fun setStopVisitedAt(stopId: String, time: Long?) {
-        viewModelScope.launch(Dispatchers.IO) { setStopTimeNow(stopId, time) }
+        change("Zeit geändert") { setStopTimeNow(stopId, time) }
     }
 
     private suspend fun setStopTimeNow(stopId: String, time: Long?) {
@@ -579,24 +634,24 @@ class TripMapViewModel(
 
     /** Häkchen am Pin: in der Zeitleiste anzeigen oder ausblenden. */
     fun setStopShowInTimeline(stopId: String, show: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Pin-Häkchen geändert") {
             val stop = repository.observeStops(tripId).first()
-                .firstOrNull { it.id == stopId } ?: return@launch
+                .firstOrNull { it.id == stopId } ?: return@change
             repository.updateStop(stop.copy(showInTimeline = show))
         }
     }
 
     /** Häkchen am Pin: Parkplatz, zu dem Wanderungen von selbst zurückführen. */
     fun setStopParking(stopId: String, parking: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Parkplatz geändert") {
             val stop = repository.observeStops(tripId).first()
-                .firstOrNull { it.id == stopId } ?: return@launch
+                .firstOrNull { it.id == stopId } ?: return@change
             repository.updateStop(stop.copy(isParking = parking))
         }
     }
 
     fun deleteEntry(entryId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Eintrag gelöscht") {
             repository.deleteEntry(entryId)
         }
     }
@@ -684,7 +739,7 @@ class TripMapViewModel(
         time: Long?,
         openWindow: Boolean = true,
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Pin gesetzt") {
             val stopsNow = repository.observeStops(tripId).first()
             val stop = repository.addStop(
                 tripId = tripId,
@@ -710,14 +765,14 @@ class TripMapViewModel(
      * Eintrag, ziehen Eintrag und Fotos mit; sonst wandert nur der Pin.
      */
     private fun relocateStop(stopId: String, latitude: Double, longitude: Double) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Pin verschoben") {
             val stop = repository.observeStops(tripId).first()
-                .firstOrNull { it.id == stopId } ?: return@launch
+                .firstOrNull { it.id == stopId } ?: return@change
             val entry = repository.observeEntriesForTrip(tripId).first()
                 .firstOrNull { it.stopId == stopId }
             if (entry != null) {
                 relocateEntry(entry.id, latitude, longitude)
-                return@launch
+                return@change
             }
             moveStopNow(stopId, latitude, longitude, moveLinkedContent = stop.entryId != null)
             renameStopFromPlace(stopId, latitude, longitude)
@@ -742,15 +797,15 @@ class TripMapViewModel(
      * Pin samt Fotos um und bekommt den neuen Ortsnamen; sonst entsteht ein Pin.
      */
     fun relocateEntry(entryId: String, latitude: Double, longitude: Double) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Ort des Eintrags geändert") {
             val entry = repository.observeEntriesForTrip(tripId).first()
-                .firstOrNull { it.id == entryId } ?: return@launch
+                .firstOrNull { it.id == entryId } ?: return@change
             val stop = entry.stopId?.let { id ->
                 repository.observeStops(tripId).first().firstOrNull { it.id == id }
             }
             if (stop == null) {
                 placeEntryAt(entryId, latitude, longitude)
-                return@launch
+                return@change
             }
             moveStopNow(stop.id, latitude, longitude)
             repository.observeEntriesForTrip(tripId).first().firstOrNull { it.id == entryId }
@@ -783,11 +838,11 @@ class TripMapViewModel(
      * aus EXIF, aber nur in noch leere Felder: vorhandene Werte bleiben stehen.
      */
     suspend fun addPhotosToEntry(entryId: String, images: List<ImportedPhoto>) =
-        withContext(Dispatchers.IO) {
-            if (images.isEmpty()) return@withContext
+        recorded("Fotos eingefügt") {
+            if (images.isEmpty()) return@recorded
             flushEntryText(entryId)
             val entry = repository.observeEntriesForTrip(tripId).first()
-                .firstOrNull { it.id == entryId } ?: return@withContext
+                .firstOrNull { it.id == entryId } ?: return@recorded
             val now = System.currentTimeMillis()
             val startIndex = repository.observePhotos(tripId).first().size
             val created = mutableListOf<Photo>()
@@ -834,7 +889,7 @@ class TripMapViewModel(
             }
             // Vorläufige Kopien sind jetzt im Foto-Ordner – aufräumen.
             images.forEach { runCatching { it.file.delete() } }
-            if (created.isEmpty()) return@withContext
+            if (created.isEmpty()) return@recorded
 
             // Zeit und Ort dürfen aus verschiedenen Bildern kommen: hat das
             // erste nur eine Zeit und das nächste GPS, übernehmen wir beides.
@@ -915,8 +970,8 @@ class TripMapViewModel(
      * bekommen – wenn möglich – einen aus der Reise geschätzten Ort.
      */
     suspend fun addLoosePhotos(images: List<ImportedPhoto>): LooseImportResult =
-        withContext(Dispatchers.IO) {
-            if (images.isEmpty()) return@withContext LooseImportResult()
+        recorded("Fotos eingefügt") {
+            if (images.isEmpty()) return@recorded LooseImportResult()
             val now = System.currentTimeMillis()
             val existingPhotos = repository.observePhotos(tripId).first()
             val startIndex = existingPhotos.size
@@ -987,7 +1042,7 @@ class TripMapViewModel(
             // Vorläufige Kopien sind jetzt im Foto-Ordner – aufräumen.
             images.forEach { runCatching { it.file.delete() } }
             if (addedIds.isEmpty() && completed == 0) {
-                return@withContext LooseImportResult(
+                return@recorded LooseImportResult(
                     duplicates = duplicates,
                     failed = images.size - duplicates,
                 )
@@ -1063,7 +1118,7 @@ class TripMapViewModel(
     }
 
     /** Löscht die gefundenen Doppelten und danach leer gewordene Foto-Pins. */
-    suspend fun removeDuplicates(cleanup: DuplicateCleanup): Int = withContext(Dispatchers.IO) {
+    suspend fun removeDuplicates(cleanup: DuplicateCleanup): Int = recorded("Doppelte Fotos gelöscht") {
         var removed = 0
         val photosNow = repository.observePhotos(tripId).first()
         cleanup.photoIds.forEach { id ->
@@ -1192,7 +1247,7 @@ class TripMapViewModel(
     /** Fotos ohne offenen Eintrag landen in einem neuen Eintrag. */
     fun importPhotos(items: List<ImportedPhoto>) {
         if (items.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Fotos eingefügt") {
             val entry = createEntry()
             addPhotosToEntry(entry.id, items)
         }
@@ -1204,7 +1259,7 @@ class TripMapViewModel(
      * ein zugeordnetes Bild dorthin.
      */
     fun assignElementToEntry(elementKey: String, entryId: String?) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change(if (entryId == null) "Aus Eintrag gelöst" else "Eintrag zugeordnet") {
             val stopsNow = repository.observeStops(tripId).first()
             val entry = entryId?.let { id ->
                 repository.observeEntriesForTrip(tripId).first().firstOrNull { it.id == id }
@@ -1219,7 +1274,7 @@ class TripMapViewModel(
                 elementKey.startsWith("photo-") -> {
                     val id = elementKey.removePrefix("photo-")
                     val photo = repository.observePhotos(tripId).first()
-                        .firstOrNull { it.id == id } ?: return@launch
+                        .firstOrNull { it.id == id } ?: return@change
                     // Ein Bild kann in jeden anderen Eintrag wandern. Der
                     // bisherige Eintrag bleibt dabei unverändert bestehen.
                     repository.updatePhoto(
@@ -1237,7 +1292,7 @@ class TripMapViewModel(
                 }
                 elementKey.startsWith("stop-") -> {
                     val id = elementKey.removePrefix("stop-")
-                    val stop = stopsNow.firstOrNull { it.id == id } ?: return@launch
+                    val stop = stopsNow.firstOrNull { it.id == id } ?: return@change
                     repository.updateStop(stop.copy(entryId = entryId))
                     if (entryId != null && entry?.stopId == null) {
                         entry?.copy(stopId = stop.id, placeFromPhoto = false)
@@ -1254,7 +1309,7 @@ class TripMapViewModel(
     }
 
     fun deletePhoto(photoId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Foto gelöscht") {
             val cover = repository.observeTrips().first()
                 .firstOrNull { it.id == tripId }?.coverPhotoId
             if (cover == photoId) repository.clearCoverPhoto(tripId)
@@ -1271,13 +1326,13 @@ class TripMapViewModel(
     }
 
     fun setCoverPhoto(photoId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Titelbild geändert") {
             repository.setCoverPhoto(tripId, photoId)
         }
     }
 
     fun clearCoverPhoto() {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Titelbild geändert") {
             repository.clearCoverPhoto(tripId)
         }
     }
@@ -1287,13 +1342,13 @@ class TripMapViewModel(
      * bekommt genau diesen Pin, und alle Bilder des Eintrags wandern dorthin.
      */
     fun adoptPhotoLocation(photoId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Ort des Eintrags geändert") {
             val photo = repository.observePhotos(tripId).first()
-                .firstOrNull { it.id == photoId } ?: return@launch
-            val latitude = photo.latitude ?: return@launch
-            val longitude = photo.longitude ?: return@launch
+                .firstOrNull { it.id == photoId } ?: return@change
+            val latitude = photo.latitude ?: return@change
+            val longitude = photo.longitude ?: return@change
             val entry = repository.observeEntriesForTrip(tripId).first()
-                .firstOrNull { it.id == photo.entryId } ?: return@launch
+                .firstOrNull { it.id == photo.entryId } ?: return@change
 
             val stop = repository.observeStops(tripId).first().firstOrNull { candidate ->
                 photoMatchesStop(
@@ -1334,36 +1389,36 @@ class TripMapViewModel(
 
     /** Kartenstil aus dem Reise-Menü. */
     fun setOverlayMode(mode: OverlayMode) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Kartenstil geändert") {
             val current = repository.observeTrips().first().firstOrNull { it.id == tripId }
-                ?: return@launch
+                ?: return@change
             repository.updateTrip(current.copy(overlayMode = mode))
         }
     }
 
     /** Eigenes Aussehen dieser Reise; leer = wie die App. */
     fun setLook(look: TripLook) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Aussehen geändert") {
             val current = repository.observeTrips().first().firstOrNull { it.id == tripId }
-                ?: return@launch
+                ?: return@change
             repository.updateTrip(current.copy(look = look))
         }
     }
 
     /** Standard-Verkehrsmittel der Reise aus dem Reise-Menü. */
     fun setDefaultTransportMode(mode: TransportMode) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Verkehrsmittel geändert") {
             val current = repository.observeTrips().first().firstOrNull { it.id == tripId }
-                ?: return@launch
+                ?: return@change
             repository.updateTrip(current.copy(defaultTransportMode = mode))
         }
     }
 
     /** Umschalter zwischen automatischem Linien-Stil und glattem Direkt-Spline. */
     fun setRouteMode(routeMode: RouteMode) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Linie geändert") {
             val current = repository.observeTrips().first().firstOrNull { it.id == tripId }
-                ?: return@launch
+                ?: return@change
             repository.updateTrip(current.copy(routeMode = routeMode))
         }
     }
@@ -1379,7 +1434,7 @@ class TripMapViewModel(
         mode: TransportMode,
         automatic: TransportMode,
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Verkehrsmittel geändert") {
             segmentLock.withLock {
                 val id = segmentKey(fromStopId, toStopId)
                 val existing = repository.observeSegmentModes(tripId).first()
@@ -1417,7 +1472,7 @@ class TripMapViewModel(
         routing: RouteChoice?,
         currentMode: TransportMode,
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Routenführung geändert") {
             segmentLock.withLock {
                 val id = segmentKey(fromStopId, toStopId)
                 val existing = repository.observeSegmentModes(tripId).first()
@@ -1449,7 +1504,7 @@ class TripMapViewModel(
      * Setzen und Löschen desselben Pins kann so nicht mehr gewinnen.
      */
     fun setTripBoundaries(anreiseStopId: String?, abreiseStopId: String?) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("An-/Abreise geändert") {
             // Schnelles Umschalten: jede Änderung wartet, bis die vorige fertig
             // geschrieben ist. Sonst könnte ein älterer Stand gewinnen.
             boundaryLock.withLock { applyTripBoundaries(anreiseStopId, abreiseStopId) }
@@ -1475,13 +1530,13 @@ class TripMapViewModel(
      * Seite schon belegt (Doppeltipp), passiert nichts.
      */
     fun createTripEnd(end: TripEnd, latitude: Double, longitude: Double, title: String? = null) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change(if (end == TripEnd.ARRIVAL) "Anreise angelegt" else "Abreise angelegt") {
             val stop = boundaryLock.withLock {
                 val stopsNow = repository.observeStops(tripId).first()
                 val entriesNow = repository.observeEntriesForTrip(tripId).first()
                 val photosNow = repository.observePhotos(tripId).first()
                 val ends = tripEnds(chronologicalStops(stopsNow, entriesNow, photosNow))
-                if (ends.at(end) != null) return@launch
+                if (ends.at(end) != null) return@change
                 val fallback = if (end == TripEnd.ARRIVAL) "Startort" else "Zielort"
                 repository.addStop(
                     tripId = tripId,
@@ -1502,7 +1557,7 @@ class TripMapViewModel(
      * passenden Ende der Route, bekommt er eine Zeit davor bzw. danach.
      */
     fun markTripEnd(end: TripEnd, stopId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("An-/Abreise geändert") {
             boundaryLock.withLock {
                 val stopsNow = repository.observeStops(tripId).first()
                 val entriesNow = repository.observeEntriesForTrip(tripId).first()
@@ -1521,7 +1576,7 @@ class TripMapViewModel(
 
     /** Markierung weg: Der Pin zählt wieder ganz normal zur Reise. */
     fun unmarkTripEnd(stopId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("An-/Abreise geändert") {
             boundaryLock.withLock { setArrivalDeparture(stopId, false) }
         }
     }
@@ -1536,7 +1591,7 @@ class TripMapViewModel(
      * (Datenbank-Regel ON DELETE SET NULL) und bleiben erhalten.
      */
     fun deleteStop(stopId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Pin gelöscht") {
             repository.deleteStop(stopId)
         }
     }
@@ -1551,7 +1606,7 @@ class TripMapViewModel(
         longitude: Double,
         moveLinkedContent: Boolean = true,
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Pin verschoben") {
             moveStopNow(stopId, latitude, longitude, moveLinkedContent)
         }
     }
@@ -1618,7 +1673,7 @@ class TripMapViewModel(
      * der zl auf die Karte ziehen). Ein geschätzter Ort gilt danach als echt.
      */
     fun placePhotoAt(photoId: String, latitude: Double, longitude: Double) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Ort des Fotos geändert") {
             val photo = repository.observePhotos(tripId).first().firstOrNull { it.id == photoId }
             if (photo?.entryId != null) {
                 // Foto im Eintrag: nur sein eigener Platz auf der Karte ändert
@@ -1727,14 +1782,14 @@ class TripMapViewModel(
 
     /** Zeit eines Fotos ändern; es wandert in der Zeitleiste an die neue Stelle. */
     fun setPhotoTime(photoId: String, time: Long?) {
-        viewModelScope.launch(Dispatchers.IO) { setPhotoTimeNow(photoId, time) }
+        change("Zeit des Fotos geändert") { setPhotoTimeNow(photoId, time) }
     }
 
     /** Zeit des Fotos wieder wie bei der Aufnahme. */
     fun resetPhotoTime(photoId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Zeit des Fotos geändert") {
             val photo = repository.observePhotos(tripId).first()
-                .firstOrNull { it.id == photoId } ?: return@launch
+                .firstOrNull { it.id == photoId } ?: return@change
             setPhotoTimeNow(photoId, originalOf(photo).capturedAt)
         }
     }
@@ -1745,9 +1800,9 @@ class TripMapViewModel(
      * Ort, wird er wie beim Import aus der Reise geschätzt.
      */
     fun resetPhotoPlace(photoId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Ort des Fotos geändert") {
             val photo = repository.observePhotos(tripId).first()
-                .firstOrNull { it.id == photoId } ?: return@launch
+                .firstOrNull { it.id == photoId } ?: return@change
             val original = originalOf(photo)
             when {
                 photo.entryId == null -> {
@@ -1824,11 +1879,11 @@ class TripMapViewModel(
 
     /** Foto aus der zl auf einen vorhandenen Pin gezogen. */
     fun assignPhotoToStop(photoId: String, stopId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Ort des Fotos geändert") {
             val photo = repository.observePhotos(tripId).first().firstOrNull { it.id == photoId }
-                ?: return@launch
+                ?: return@change
             val stop = repository.observeStops(tripId).first().firstOrNull { it.id == stopId }
-                ?: return@launch
+                ?: return@change
             repository.updatePhoto(
                 photo.copy(
                     latitude = stop.latitude,
@@ -1842,10 +1897,10 @@ class TripMapViewModel(
 
     /** Gibt einem Eintrag ohne Ort einen neuen Pin – auch per Drag & Drop. */
     fun placeEntryAt(entryId: String, latitude: Double, longitude: Double) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Ort des Eintrags geändert") {
             val entry = repository.observeEntriesForTrip(tripId)
                 .first().firstOrNull { it.id == entryId }
-                ?: return@launch
+                ?: return@change
             val number = stops.value.size + 1
             val name = placeNameResolver.resolve(latitude, longitude)
             val stop = repository.addStop(tripId, name ?: "Wegpunkt $number", latitude, longitude)
@@ -1861,11 +1916,11 @@ class TripMapViewModel(
 
     /** Eintrag aus der Timeline auf einen vorhandenen Pin ablegen. */
     fun assignEntryToStop(entryId: String, stopId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Ort des Eintrags geändert") {
             val entry = repository.observeEntriesForTrip(tripId)
-                .first().firstOrNull { it.id == entryId } ?: return@launch
+                .first().firstOrNull { it.id == entryId } ?: return@change
             val stop = repository.observeStops(tripId).first()
-                .firstOrNull { it.id == stopId } ?: return@launch
+                .firstOrNull { it.id == stopId } ?: return@change
             autoNameTripFrom(stop.title)
             repository.updateEntry(entry.copy(stopId = stop.id, placeFromPhoto = false))
             repository.updateStop(stop.copy(entryId = entryId))
@@ -1951,13 +2006,13 @@ class TripMapViewModel(
         latitude: Double,
         longitude: Double,
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Linie verbogen") {
             repository.addWaypoint(tripId, afterStopId, latitude, longitude)
         }
     }
 
     fun moveWaypoint(waypoint: RouteWaypoint, latitude: Double, longitude: Double) {
-        viewModelScope.launch(Dispatchers.IO) {
+        change("Linie verbogen") {
             repository.updateWaypoint(
                 waypoint.copy(
                     latitude = latitude,
@@ -1968,7 +2023,7 @@ class TripMapViewModel(
     }
 
     fun deleteWaypoint(id: String) {
-        viewModelScope.launch(Dispatchers.IO) { repository.deleteWaypoint(id) }
+        change("Linienpunkt gelöscht") { repository.deleteWaypoint(id) }
     }
 
     // Ganz am Ende: alle Felder sind gesetzt, bevor die Umstellung startet.

@@ -36,7 +36,9 @@ import de.breadcrumbz.app.data.place.PlaceNameResolver
 import de.breadcrumbz.app.data.weather.WeatherService
 import de.breadcrumbz.app.data.weather.WeatherStore
 import de.breadcrumbz.app.data.repository.RoomBreadcrumbzRepository
+import de.breadcrumbz.app.data.repository.RoomTripRows
 import de.breadcrumbz.app.domain.repository.BreadcrumbzRepository
+import de.breadcrumbz.app.domain.undo.TripRows
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -97,7 +99,7 @@ class AppContainer(context: Context) {
     private val waypointDao = database.waypointDao()
     private val segmentModeDao = database.segmentModeDao()
 
-    val photoStore = InternalPhotoStore(appContext)
+    val photoStore = InternalPhotoStore(appContext).apply { emptyTrash() }
 
     val placeNameResolver = PlaceNameResolver(placeNameDao)
 
@@ -110,6 +112,9 @@ class AppContainer(context: Context) {
         segmentModeDao = segmentModeDao,
         photoStore = photoStore,
     )
+
+    /** Einzelne Zeilen einer Reise für „Rückgängig“. */
+    val tripRows: TripRows = RoomTripRows(database, photoStore)
 
     val backupManager = BackupManager(
         context = appContext,
