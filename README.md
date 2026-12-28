@@ -1,7 +1,7 @@
 # Breadcrumbz
 
 <!-- download:start (wird nach jedem Build automatisch ersetzt, nicht von Hand ändern) -->
-**[⬇ Breadcrumbz v0.81 herunterladen](https://github.com/mumblemood/breadcrumbz/releases/download/latest/Breadcrumbz_v0.81.apk)**
+**[⬇ Breadcrumbz v0.82 herunterladen](https://github.com/mumblemood/breadcrumbz/releases/download/latest/Breadcrumbz_v0.82.apk)**
 <!-- download:end -->
 
 Breadcrumbz ist eine quelloffene Android-App zum Dokumentieren von Reisen,
@@ -42,6 +42,8 @@ veröffentlicht.
   Koordinaten, kein Konto). In den Einstellungen lässt sich das ausschalten.
   Geladene Routen bleiben auf dem Handy gespeichert. Neu geladen wird nur ein
   Abschnitt, der sich geändert hat.
+  Einzelne Abschnitte lassen sich auf der Karte ausblenden; Pins, Fotos und
+  Kilometer bleiben erhalten.
   Punkte auf der Linie kannst du ziehen: langes Halten und Ziehen setzt einen
   eigenen Zwischenpunkt für die Routenführung.
   Darunter liegt eine Anzeige der Luftlinie in Kilometern.

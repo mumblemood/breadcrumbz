@@ -179,6 +179,7 @@ import de.breadcrumbz.app.ui.map.RouteEditOverlay
 import de.breadcrumbz.app.ui.map.RouteStyling
 import de.breadcrumbz.app.ui.map.TrackOverlay
 import de.breadcrumbz.app.ui.map.TrackPath
+import de.breadcrumbz.app.ui.map.TrackStyle
 import de.breadcrumbz.app.ui.map.TimelineTab
 import de.breadcrumbz.app.ui.map.VerticalTimeline
 import de.breadcrumbz.app.ui.theme.ActiveFonts
@@ -611,6 +612,7 @@ fun TripMapScreen(
     var defaultModePickerOpen by remember { mutableStateOf(false) }
     /** Menü „An- und Abreise“; bleibt während der Ortsauswahl vorgemerkt. */
     var tripEndsOpen by remember { mutableStateOf(false) }
+    var hiddenLegsOpen by remember { mutableStateOf(false) }
     // Überlebt auch, wenn Android die App während der Fotoauswahl beendet.
     var photoTargetEntryId by rememberSaveable { mutableStateOf<String?>(null) }
     // „+“ → „Bild einfügen“: Auswahl landet als lose Fotos in der zl.
@@ -1359,9 +1361,15 @@ fun TripMapScreen(
         legModes(legs, storedModes, tripDefaultMode)
     }
 
+    // Ausgeblendete Abschnitte: auf der Karte keine Linie, in zl und Liste blass.
+    val hiddenLegs = remember(legs, storedSegmentModes) {
+        val stored = storedSegmentModes.filter { it.hidden }.mapTo(mutableSetOf()) { it.id }
+        legs.filter { it.storedKey in stored }.mapTo(mutableSetOf()) { it.key }
+    }
+
     // Symbole auf der Linie: von Hand gewählte Verkehrsmittel und jeder Flug.
     // Karte, zl und Liste zeigen genau diese.
-    val stampModes = remember(legs, segmentModes, storedModes) {
+    val stampModes = remember(legs, segmentModes, storedModes, hiddenLegs) {
         val manual = buildSet {
             legs.forEachIndexed { index, leg ->
                 // Der Rückweg zum Parkplatz gehört zur Wanderung davor.
@@ -1369,12 +1377,16 @@ fun TripMapScreen(
                 if (leg.storedKey in storedModes || walk?.storedKey in storedModes) add(leg.key)
             }
         }
-        segmentModes.filter { (key, mode) -> key in manual || mode == TransportMode.PLANE }
+        segmentModes.filter { (key, mode) ->
+            key !in hiddenLegs && (key in manual || mode == TransportMode.PLANE)
+        }
     }
     // Linienart je Abschnitt, ebenfalls für alle drei Ansichten.
     val routeMode = trip?.routeMode ?: RouteMode.AUTO
-    val segmentStyles = remember(segmentModes, routeMode) {
-        segmentModes.mapValues { (_, mode) -> RouteStyling.trackStyle(mode, routeMode) }
+    val segmentStyles = remember(segmentModes, routeMode, hiddenLegs) {
+        segmentModes.mapValues { (key, mode) ->
+            if (key in hiddenLegs) TrackStyle.HIDDEN else RouteStyling.trackStyle(mode, routeMode)
+        }
     }
     val defaultStyle = RouteStyling.trackStyle(
         trip?.defaultTransportMode ?: TransportMode.CAR, routeMode,
@@ -1444,8 +1456,9 @@ fun TripMapScreen(
     }
 
     // Zum Antippen zählt die gezeichnete Linie, nicht die gerade Verbindung.
-    val routeEditSegments = remember(routeSegments, effectiveOnlinePoints) {
-        routeSegments.map { segment ->
+    // Ausgeblendetes lässt sich auf der Karte nicht antippen oder ziehen.
+    val routeEditSegments = remember(routeSegments, effectiveOnlinePoints, hiddenLegs) {
+        routeSegments.filterNot { it.key in hiddenLegs }.map { segment ->
             segment.key to (effectiveOnlinePoints[segment.key]?.points ?: segment.points)
         }
     }
@@ -1456,17 +1469,20 @@ fun TripMapScreen(
     val trackPaths = remember { mutableListOf<TrackPath>() }
     val storedRoutesChecked = onlinePoints != null
     // Verworrene Stadtwege erscheinen von weitem als ein Bogen durch alle Pins.
-    val cityRoutes = remember(storedRoutesChecked, routeStations, segmentModes, tripDefaultMode, routeMode) {
+    val cityRoutes = remember(
+        storedRoutesChecked, routeStations, segmentModes, tripDefaultMode, routeMode, hiddenLegs,
+    ) {
         CityRoutes.of(
             stations = if (storedRoutesChecked) routeStations else emptyList(),
             segmentModes = segmentModes,
             defaultMode = trip?.defaultTransportMode ?: TransportMode.CAR,
             routeMode = routeMode,
+            hidden = hiddenLegs,
         )
     }
     val routeLines = remember(
         storedRoutesChecked, routeStations, segmentModes, trip?.defaultTransportMode, trip?.routeMode,
-        effectiveOnlinePoints, waypointPointsByStop, routeEditSegments, segmentRouting, cityRoutes,
+        effectiveOnlinePoints, waypointPointsByStop, routeEditSegments, segmentRouting, cityRoutes, hiddenLegs,
     ) {
         legPaths.clear()
         trackPaths.clear()
@@ -1482,6 +1498,7 @@ fun TripMapScreen(
             segmentModes = segmentModes,
             overridePoints = effectiveOnlinePoints,
             waypoints = waypointPointsByStop,
+            hidden = hiddenLegs,
             // Tippen auf die Linie öffnet die Verkehrsmittelwahl,
             // keine Sprechblase (InfoWindow ist in RouteStyling null).
             onLineClick = { clicked ->
@@ -1555,9 +1572,10 @@ fun TripMapScreen(
 
     // Griffe auf der Linie: ziehen verschiebt, langes Halten setzt einen neuen Punkt.
     val routeEditOverlay = remember(mapView, waypoints, routeEditSegments, cityRoutes) {
+        val hiddenTargets = routeSegments.filter { it.key in hiddenLegs }.map { it.arrivalStopId }
         RouteEditOverlay(
             mapView = mapView,
-            waypoints = waypoints,
+            waypoints = waypoints.filterNot { it.afterStopId in hiddenTargets },
             segments = routeEditSegments,
             isHidden = { key -> cityRoutes.isHidden(key, mapView) },
             segmentOf = { point ->
@@ -2229,6 +2247,13 @@ fun TripMapScreen(
                                     tripEndsOpen = true
                                 },
                             )
+                            if (hiddenLegs.isNotEmpty()) DropdownMenuItem(
+                                text = { Text("Ausgeblendete Abschnitte (${hiddenLegs.size}) …") },
+                                onClick = {
+                                    tripMenuExpanded = false
+                                    hiddenLegsOpen = true
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text("Reise verschicken …") },
                                 onClick = {
@@ -2768,6 +2793,11 @@ fun TripMapScreen(
                 segmentModes = stampModes,
                 segmentStyles = segmentStyles,
                 defaultStyle = defaultStyle,
+                onHiddenClick = { fromId, toId ->
+                    routeSegments.firstOrNull { it.key == segmentKey(fromId, toId) }
+                        ?.takeIf { !readOnly }
+                        ?.let { segmentDialog = SegmentDialog.Detail(it) }
+                },
                 pinHosts = pinHosts,
                 openPinEntries = openPinEntries,
                 onTogglePins = { togglePins(it) },
@@ -2810,6 +2840,43 @@ fun TripMapScreen(
         val to = stops.firstOrNull { it.id == realStopId(segment.arrivalStopId) }
         fun label(stop: Stop?) = stop?.title?.takeIf { it.isNotBlank() } ?: "Pin"
         return "Abschnitt: ${label(from)} → ${label(to)}"
+    }
+
+    // Verkehrsmittel ohne eigene Wahl; der Rückweg zum Parkplatz ist zu Fuß.
+    fun automaticMode(segment: RouteSegment): TransportMode =
+        if (segment.arrivalStopId != segment.storedToId) TransportMode.WALK else tripDefaultMode
+
+    fun setHidden(segment: RouteSegment, hidden: Boolean, mode: TransportMode) =
+        viewModel.setSegmentHidden(
+            segment.storedFromId, segment.storedToId, hidden, mode, automaticMode(segment),
+        )
+
+    if (hiddenLegsOpen && !readOnly) {
+        PaperAlertDialog(
+            onDismissRequest = { hiddenLegsOpen = false },
+            title = { Text("Ausgeblendete Abschnitte") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    val hidden = routeSegments.filter { it.key in hiddenLegs }
+                    if (hidden.isEmpty()) Text("Alle Abschnitte sind wieder auf der Karte.")
+                    hidden.forEach { segment ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                segmentTitle(segment).removePrefix("Abschnitt: "),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = {
+                                setHidden(segment, false, segmentModes[segment.key] ?: tripDefaultMode)
+                            }) { Text("Einblenden") }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { hiddenLegsOpen = false }) { Text("Fertig") }
+            },
+        )
     }
 
     // Vor dem Abschnitts-Pop-up, damit dieses darüber liegt.
@@ -2879,12 +2946,7 @@ fun TripMapScreen(
                     segment.storedFromId,
                     segment.storedToId,
                     mode,
-                    // Der Rückweg zum Parkplatz ist ohne eigene Wahl zu Fuß.
-                    automatic = if (segment.arrivalStopId != segment.storedToId) {
-                        TransportMode.WALK
-                    } else {
-                        tripDefaultMode
-                    },
+                    automatic = automaticMode(segment),
                 )
                 // Direktmodus ignoriert Verkehrsmittel – einmal umstellen.
                 if (trip?.routeMode == RouteMode.DIRECT) viewModel.setRouteMode(RouteMode.AUTO)
@@ -2969,6 +3031,32 @@ fun TripMapScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MutedInk,
                                 modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
+                        val hidden = segment.key in hiddenLegs
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(top = 6.dp),
+                        ) {
+                            Checkbox(
+                                checked = hidden,
+                                onCheckedChange = { checked ->
+                                    val mode = pickedMode ?: effectiveMode
+                                    savePickedMode()
+                                    setHidden(segment, checked, mode)
+                                },
+                            )
+                            Text(
+                                "Auf der Karte ausblenden",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        if (hidden) {
+                            Text(
+                                "Pins, Fotos und Kilometer bleiben. Wieder einblenden: auf das " +
+                                    "Auge in der Zeitleiste tippen oder im Reise-Menü.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedInk,
                             )
                         }
                         // Nur an Strecken, die an die An- oder Abreise anschließen.

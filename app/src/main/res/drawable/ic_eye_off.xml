@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Durchgestrichenes Auge: ausgeblendeter Abschnitt. Die Farbe setzt der Code über tint. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="26"
+    android:viewportHeight="26">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M3,13C6,8 9.5,6 13,6S20,8 23,13C20,18 16.5,20 13,20S6,18 3,13Z"
+        android:strokeColor="#FF3B2B20"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M10,13a3,3 0,1 0,6 0a3,3 0,1 0,-6 0M5,22L21,4"
+        android:strokeColor="#FF3B2B20"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

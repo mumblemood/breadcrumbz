@@ -120,3 +120,17 @@ fun legModes(
         stored[leg.storedKey] ?: if (leg.to.isParkingReturn) TransportMode.WALK else default
         )
 }
+
+/**
+ * Pins aus [routeVisits] ohne An-/Abreise, geteilt an jedem ausgeblendeten
+ * Abschnitt. [hidden]: gespeicherte Schlüssel ([RouteLeg.storedKey]).
+ */
+fun visibleRuns(visits: List<Stop>, hidden: Set<String>): List<List<Stop>> {
+    val runs = mutableListOf(mutableListOf<Stop>())
+    val legs = routeLegs(visits)
+    visits.forEachIndexed { index, stop ->
+        if (index > 0 && legs[index - 1].storedKey in hidden) runs.add(mutableListOf())
+        if (!stop.isArrivalDeparture) runs.last().add(stop)
+    }
+    return runs.filter { it.isNotEmpty() }
+}

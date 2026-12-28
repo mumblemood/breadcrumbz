@@ -100,6 +100,9 @@ data class RouteSegmentModeEntity(
     val updatedAt: Long,
     /** ROADS / ALL_PATHS / DIRECT oder null (automatisch). Seit DB v16. */
     val routing: String? = null,
+    /** Linie auf der Karte ausgeblendet. Seit DB v22. */
+    @ColumnInfo(defaultValue = "0")
+    val hidden: Boolean = false,
 )
 
 /**

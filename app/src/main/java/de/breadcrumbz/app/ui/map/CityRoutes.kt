@@ -56,12 +56,14 @@ class CityRoutes private constructor(internal val cities: List<City>) {
             segmentModes: Map<String, TransportMode>,
             defaultMode: TransportMode,
             routeMode: RouteMode,
+            /** Ausgeblendete Abschnitte gehören nicht in den Bogen. */
+            hidden: Set<String> = emptySet(),
         ): CityRoutes {
             val outer = outerLegs(stations)
             fun key(leg: Int) = segmentKey(stations[leg].id, stations[leg + 1].id)
             fun mode(leg: Int) = segmentModes[key(leg)] ?: defaultMode
             val loops = cityLoops(stations.map { LoopStation(it.latitude, it.longitude) }) { leg ->
-                leg !in outer && mode(leg) != TransportMode.PLANE
+                leg !in outer && key(leg) !in hidden && mode(leg) != TransportMode.PLANE
             }
             return CityRoutes(
                 loops.map { loop ->
