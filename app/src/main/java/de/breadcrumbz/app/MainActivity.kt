@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
             container.placeNameResolver,
             container.settingsStore,
             container.weatherService,
+            container.tripRows,
         )
     }
 
@@ -181,6 +182,7 @@ class MainActivity : ComponentActivity() {
                                 container.placeNameResolver,
                                 container.settingsStore,
                                 container.weatherService,
+                                container.tripRows,
                                 tripId,
                             )
                         }

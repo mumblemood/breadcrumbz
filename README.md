@@ -66,6 +66,9 @@ veröffentlicht.
   Pins in einen Eintrag ziehen oder Einträge auf der Karte neu verorten.
   Tippen auf ein Foto richtet Karte und Zeitleiste danach aus und markiert es
   mit einem leichten Leuchten.
+- **Rückgängig machen:** Der Pfeil oben in der Reise nimmt die letzten 50
+  Änderungen Schritt für Schritt zurück, auch gelöschte Fotos, Pins und
+  Einträge. Der Verlauf gilt, bis die App beendet wird.
 - **Aussehen wählen:** Im Menü der Reiseliste stellst du unter „Aussehen“ Theme
   und Schrift der App ein. Jede Reise kann über ihr eigenes Menü davon abweichen.
 - **Details ansehen:** Ein Tippen auf ein Foto, einen Pin oder einen Eintrag

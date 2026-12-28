@@ -7,6 +7,7 @@ import de.breadcrumbz.app.data.place.PlaceNameResolver
 import de.breadcrumbz.app.data.settings.SettingsStore
 import de.breadcrumbz.app.data.weather.WeatherService
 import de.breadcrumbz.app.domain.repository.BreadcrumbzRepository
+import de.breadcrumbz.app.domain.undo.TripRows
 
 class BreadcrumbzViewModelFactory(
     private val repository: BreadcrumbzRepository,
@@ -14,6 +15,7 @@ class BreadcrumbzViewModelFactory(
     private val placeNameResolver: PlaceNameResolver,
     private val settingsStore: SettingsStore,
     private val weatherService: WeatherService,
+    private val tripRows: TripRows,
     private val tripId: String? = null,
 ) : ViewModelProvider.Factory {
 
@@ -26,7 +28,7 @@ class BreadcrumbzViewModelFactory(
             modelClass.isAssignableFrom(TripMapViewModel::class.java) && tripId != null ->
                 return TripMapViewModel(
                     // Empfangene Reisen: alle Änderungen werden hier abgefangen.
-                    ReceivedTripGuard(repository, tripId), photoStore, placeNameResolver, settingsStore,
+                    ReceivedTripGuard(repository, tripId), tripRows, photoStore, placeNameResolver, settingsStore,
                     weatherService, tripId,
                 ) as T
         }
