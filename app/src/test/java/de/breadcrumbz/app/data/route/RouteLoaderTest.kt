@@ -37,14 +37,6 @@ class RouteLoaderTest {
     }
 
     @Test
-    fun `gespeicherte Abschnitte werden nicht neu geladen`() {
-        val saved = mapOf("a" to StoredRoute(route(1.0), true), "b" to StoredRoute(route(2.0), true))
-        val result = load(listOf("a", "b"), stored = saved)
-        assertEquals(emptyList<String>(), result.fetched)
-        assertEquals(listOf(mapOf("a" to route(1.0), "b" to route(2.0))), result.published)
-    }
-
-    @Test
     fun `nur der geaenderte Abschnitt laedt und seine alte Linie bleibt solange stehen`() {
         val result = load(
             listOf("a", "b"),

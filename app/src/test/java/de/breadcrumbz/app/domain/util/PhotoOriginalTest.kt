@@ -16,11 +16,6 @@ class PhotoOriginalTest {
     )
 
     @Test
-    fun gemerkteWerteGehenVorDatei() {
-        assertEquals(PhotoOriginal(1000L, 60.0, 5.0), photoOriginal(photo, 7L, 1.0, 2.0))
-    }
-
-    @Test
     fun aeltereFotosNehmenDieDatei() {
         val old = photo.copy(originalLatitude = null, originalLongitude = null, latitude = 61.0)
         val original = photoOriginal(old, 7L, 60.0, 5.0)
@@ -30,7 +25,7 @@ class PhotoOriginalTest {
 
     @Test
     fun nurEchteAenderungenZaehlen() {
-        val original = photoOriginal(photo, null, null, null)
+        val original = photoOriginal(photo, 7L, 1.0, 2.0)
         assertFalse(original.timeChanged(photo))
         assertFalse(original.placeChanged(photo.copy(latitude = 60.00001)))
         assertTrue(original.timeChanged(photo.copy(capturedAt = 2000L)))

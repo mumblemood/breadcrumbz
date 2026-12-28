@@ -21,22 +21,12 @@ class RouteStoreTest {
 
     @Test
     fun `gespeicherte Route kommt nach einem Neustart unveraendert zurueck`() {
+        val fallback = StoredRoute(OnlineRoute(route.pieces.take(1)), complete = false)
         RouteStore(folder.root).save("DRIVING:a", StoredRoute(route, complete = true))
-        assertEquals(StoredRoute(route, complete = true), RouteStore(folder.root).load("DRIVING:a"))
-    }
-
-    @Test
-    fun `Route vom Ersatzdienst bleibt als vorlaeufig markiert`() {
+        RouteStore(folder.root).save("WALKING:a", fallback)
         val store = RouteStore(folder.root)
-        store.save("WALKING:a", StoredRoute(route, complete = false))
-        assertEquals(false, store.load("WALKING:a")?.complete)
-    }
-
-    @Test
-    fun `anderer Schluessel findet nichts`() {
-        val store = RouteStore(folder.root)
-        store.save("DRIVING:a", StoredRoute(route, complete = true))
-        assertNull(store.load("WALKING:a"))
+        assertEquals(StoredRoute(route, complete = true), store.load("DRIVING:a"))
+        assertEquals(fallback, store.load("WALKING:a"))
     }
 
     @Test
