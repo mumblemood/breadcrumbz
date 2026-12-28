@@ -95,7 +95,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -446,6 +450,12 @@ fun FullscreenElement(
     }
     val bookPages = if (recap == null) orderedEntries else orderedEntries + recapPage
 
+    // Ab Android 15 sitzt das Pop-up-Fenster um die Statusleiste tiefer und
+    // reicht unten aus dem Bild, ohne dass Android das als Abstand meldet.
+    // Darum hier selbst messen, wie viel unten verdeckt ist (in Pixeln).
+    val hostView = LocalView.current
+    var hiddenBottom by remember { mutableStateOf(0) }
+
     Dialog(
         onDismissRequest = closeStep,
         properties = DialogProperties(
@@ -470,6 +480,16 @@ fun FullscreenElement(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onGloballyPositioned { area ->
+                    val location = IntArray(2)
+                    dialogView.getLocationOnScreen(location)
+                    val areaBottom = location[1] + area.positionInRoot().y.toInt() + area.size.height
+                    hostView.rootView.getLocationOnScreen(location)
+                    val bars = ViewCompat.getRootWindowInsets(hostView)
+                        ?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+                    val visibleBottom = location[1] + hostView.rootView.height - bars
+                    hiddenBottom = (areaBottom - visibleBottom).coerceAtLeast(0)
+                }
                 .then(
                     if (photoOnly || entryOnly) Modifier else Modifier.padding(20.dp),
                 )
@@ -541,7 +561,7 @@ fun FullscreenElement(
                         session = session,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
+                            .padding(bottom = with(density) { hiddenBottom.toDp() })
                             .padding(horizontal = 8.dp, vertical = 6.dp)
                             .fillMaxWidth()
                             .fillMaxHeight(0.27f),

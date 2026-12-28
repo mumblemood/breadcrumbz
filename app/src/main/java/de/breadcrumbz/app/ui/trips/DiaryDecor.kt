@@ -11,20 +11,24 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -44,6 +49,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -61,13 +68,17 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import de.breadcrumbz.app.domain.model.PAGE_UNITS
 import de.breadcrumbz.app.domain.model.PageColor
 import de.breadcrumbz.app.domain.model.PageDecor
 import de.breadcrumbz.app.domain.model.PageFont
 import de.breadcrumbz.app.domain.model.PageItem
+import de.breadcrumbz.app.domain.model.emojiStickerName
+import de.breadcrumbz.app.domain.model.emojisIn
 import de.breadcrumbz.app.ui.theme.FontChoice
 import de.breadcrumbz.app.ui.theme.Ink
 import de.breadcrumbz.app.ui.theme.PaperAlertDialog
@@ -102,6 +113,9 @@ internal class DecorSession(
     /** Text, der gerade im Dialog bearbeitet wird; leere id = neuer Text. */
     var editingText by mutableStateOf<PageItem?>(null)
 
+    /** Ist die Eingabe für Emojis offen? */
+    var addingEmoji by mutableStateOf(false)
+
     private val history = mutableStateListOf<List<PageItem>>()
 
     val selected: PageItem? get() = items.firstOrNull { it.id == selectedId }
@@ -114,6 +128,7 @@ internal class DecorSession(
     fun finish() {
         selectedId = null
         editingText = null
+        addingEmoji = false
         active = false
         persist()
     }
@@ -148,18 +163,40 @@ internal class DecorSession(
 
     fun addSticker(sticker: PageSticker) = add(PageItem(id = "", sticker = sticker.name, size = sticker.startSize))
 
+    /** Klebt jedes Emoji als eigenen Sticker auf; „Rückgängig“ nimmt alle zusammen zurück. */
+    fun addEmojis(emojis: List<String>) {
+        addingEmoji = false
+        if (emojis.isEmpty()) return
+        val placed = emojis.mapIndexed { index, emoji ->
+            val item = place(PageItem(id = "", sticker = emojiStickerName(emoji), size = EMOJI_SIZE), items.size)
+            // Mehrere liegen in Reihen nebeneinander statt aufeinander.
+            val row = index / EMOJIS_PER_ROW
+            val inRow = minOf(emojis.size - row * EMOJIS_PER_ROW, EMOJIS_PER_ROW)
+            if (emojis.size == 1) {
+                item
+            } else {
+                item.copy(x = 0.5f + (index % EMOJIS_PER_ROW - (inRow - 1) / 2f) * 0.19f, y = 0.4f + row * 0.1f)
+                    .moved() // bleibt auf der Seite, auch bei sehr vielen
+            }
+        }
+        edit { it + placed }
+        selectedId = placed.last().id
+    }
+
     private fun add(item: PageItem) {
-        // Etwas versetzt und leicht schief, damit nichts genau übereinander klebt.
-        val step = items.size
-        val placed = item.copy(
+        val placed = place(item, items.size)
+        edit { it + placed }
+        selectedId = placed.id
+    }
+
+    /** Etwas versetzt und leicht schief, damit nichts genau übereinander klebt. */
+    private fun place(item: PageItem, step: Int): PageItem =
+        item.copy(
             id = UUID.randomUUID().toString(),
             x = 0.5f + (step % 5 - 2) * 0.07f,
             y = 0.45f + (step % 4 - 1.5f) * 0.06f,
             rotation = if (item.isText) 0f else Random.nextInt(-8, 9).toFloat(),
         )
-        edit { it + placed }
-        selectedId = placed.id
-    }
 
     fun saveText(item: PageItem) {
         editingText = null
@@ -191,6 +228,8 @@ internal class DecorSession(
 
     private companion object {
         const val MAX_UNDO = 60
+        const val EMOJI_SIZE = 120f
+        const val EMOJIS_PER_ROW = 5
     }
 }
 
@@ -303,7 +342,7 @@ internal fun PageDecorPanel(session: DecorSession, modifier: Modifier = Modifier
             .border(2.dp, Ink, RoundedCornerShape(16.dp))
             // Tippen in den Kasten beendet das Gestalten nicht.
             .pointerInput(Unit) { detectTapGestures { } }
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -323,42 +362,89 @@ internal fun PageDecorPanel(session: DecorSession, modifier: Modifier = Modifier
         }
     }
     session.editingText?.let { PageTextDialog(it, session) }
+    if (session.addingEmoji) PageEmojiDialog(session)
 }
 
+/**
+ * Auswahl der Sticker. Es sind immer nur ganze Reihen zu sehen: Die Höhe wird
+ * gleichmäßig auf sie verteilt, und das Scrollen rastet an einer Reihe ein.
+ */
 @Composable
 private fun StickerPicker(session: DecorSession, modifier: Modifier) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(56.dp),
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        item {
-            Column(
-                modifier = Modifier
-                    .size(56.dp)
-                    .border(1.5.dp, Sepia, RoundedCornerShape(10.dp))
-                    .clickable(role = Role.Button) {
-                        session.editingText = PageItem(id = "", size = 52f)
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val columns = (maxWidth / 58.dp).toInt().coerceAtLeast(1)
+        val visibleRows = (maxHeight / 50.dp).toInt().coerceAtLeast(1)
+        val rowHeight = maxHeight / visibleRows
+        val cell = min(rowHeight - 2.dp, 56.dp)
+        // Vor den Stickern stehen die Felder für Text und Emoji.
+        val rows = remember(columns) { (listOf(TEXT_CELL, EMOJI_CELL) + pageStickers).chunked(columns) }
+        val listState = rememberLazyListState()
+        LazyColumn(
+            state = listState,
+            flingBehavior = rememberSnapFlingBehavior(listState, SnapPosition.Start),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            items(rows.size) { index ->
+                Row(Modifier.fillMaxWidth().height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
+                    rows[index].forEach { entry ->
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            when (entry) {
+                                TEXT_CELL -> AddCell("Aa", "Text", "Text hinzufügen", cell) {
+                                    session.editingText = PageItem(id = "", size = 52f)
+                                }
+                                EMOJI_CELL -> AddCell("😀", "Emoji", "Emoji hinzufügen", cell) {
+                                    session.addingEmoji = true
+                                }
+                                is PageSticker -> Image(
+                                    painter = painterResource(entry.image),
+                                    contentDescription = entry.label,
+                                    modifier = Modifier
+                                        .size(cell)
+                                        .clickable(role = Role.Button) { session.addSticker(entry) }
+                                        .padding(3.dp),
+                                )
+                            }
+                        }
                     }
-                    .semantics { contentDescription = "Text hinzufügen" },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text("Aa", fontFamily = pageFonts.title, fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 26.sp, color = Ink)
-                Text("Text", style = MaterialTheme.typography.labelSmall, color = Sepia)
+                    repeat(columns - rows[index].size) { Spacer(Modifier.weight(1f)) }
+                }
             }
         }
-        items(pageStickers, key = { it.name }) { sticker ->
-            Image(
-                painter = painterResource(sticker.image),
-                contentDescription = sticker.label,
-                modifier = Modifier
-                    .size(56.dp)
-                    .clickable(role = Role.Button) { session.addSticker(sticker) }
-                    .padding(3.dp),
-            )
+        // Schmaler Balken am Rand: zeigt, dass es weiter unten mehr gibt.
+        if (rows.size > visibleRows) {
+            Canvas(Modifier.align(Alignment.CenterEnd).width(3.dp).fillMaxHeight()) {
+                val scrolled = listState.firstVisibleItemIndex +
+                    listState.firstVisibleItemScrollOffset / rowHeight.toPx()
+                val radius = CornerRadius(size.width / 2f)
+                drawRoundRect(Sepia.copy(alpha = 0.2f), cornerRadius = radius)
+                drawRoundRect(
+                    color = Sepia,
+                    topLeft = Offset(0f, size.height * scrolled / rows.size),
+                    size = Size(size.width, size.height * visibleRows / rows.size),
+                    cornerRadius = radius,
+                )
+            }
         }
+    }
+}
+
+private const val TEXT_CELL = "text"
+private const val EMOJI_CELL = "emoji"
+
+/** Feld in der Auswahl, das eine Eingabe öffnet. */
+@Composable
+private fun AddCell(symbol: String, label: String, description: String, size: Dp, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .size(size)
+            .border(1.5.dp, Sepia, RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(symbol, fontFamily = pageFonts.title, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 25.sp, color = Ink)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Sepia, maxLines = 1)
     }
 }
 
@@ -491,6 +577,52 @@ private fun PageTextDialog(initial: PageItem, session: DecorSession) {
         },
         dismissButton = {
             TextButton(onClick = { session.editingText = null }) { Text("Abbrechen") }
+        },
+    )
+}
+
+/** Emojis über die normale Tastatur eingeben; jedes wird ein eigener Sticker. */
+@Composable
+private fun PageEmojiDialog(session: DecorSession) {
+    var input by remember { mutableStateOf("") }
+    val emojis = remember(input) { emojisIn(input) }
+    val usable = remember(emojis) { emojis.filter(::canDrawEmoji) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    PaperAlertDialog(
+        onDismissRequest = { session.addingEmoji = false },
+        title = { Text("Emoji aufkleben") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Öffne auf deiner Tastatur die Emojis (Smiley-Taste) und tippe eines oder mehrere an.")
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it.take(200) },
+                    label = { Text("Deine Emojis") },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 30.sp, lineHeight = 38.sp),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 140.dp).focusRequester(focus),
+                )
+                val hint = when {
+                    usable.size < emojis.size -> "Dein Handy kann nicht alle davon zeichnen. Diese werden weggelassen."
+                    input.isNotBlank() && emojis.isEmpty() ->
+                        "Das ist kein Emoji. Für Buchstaben gibt es das Feld „Text“."
+                    else -> null
+                }
+                if (hint != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(hint, style = MaterialTheme.typography.bodySmall, color = SealRed)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = usable.isNotEmpty(),
+                onClick = { session.addEmojis(usable) },
+            ) { Text("Aufkleben") }
+        },
+        dismissButton = {
+            TextButton(onClick = { session.addingEmoji = false }) { Text("Abbrechen") }
         },
     )
 }
