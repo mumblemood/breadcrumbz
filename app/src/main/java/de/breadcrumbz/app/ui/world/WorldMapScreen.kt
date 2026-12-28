@@ -97,7 +97,9 @@ fun WorldMapScreen(
         val finder = shapes?.finder ?: return@produceState
         value = withContext(Dispatchers.Default) {
             Travels(
-                routes = own.filter { it.routePoints.isNotEmpty() }.map { RouteShape(it.routePoints) },
+                routes = own.flatMap { it.routeRuns }.map { run ->
+                    RouteShape(run.map { it.latitude to it.longitude })
+                },
                 countries = visitedCountries(own.map { it.trip.title to it.visitedPlaces }, finder),
                 trips = own.size,
                 kilometers = own.sumOf { it.distanceKm },

@@ -14,9 +14,11 @@ import kotlin.math.hypot
 /**
  * Linienart eines Abschnitts. Karte, zl und Liste benutzen dieselbe:
  * FOOTPRINTS = zu Fuß, ROAD = Auto/Campingbus als Landstraße alter Karten,
- * DASHED = alles andere (schwarz gestrichelt mit weißem Unterzug).
+ * DASHED = alles andere (schwarz gestrichelt mit weißem Unterzug),
+ * HIDDEN = ausgeblendet: auf der Karte keine Linie, in zl und Liste nur feine
+ * blasse Punkte, damit Pins und Bilder nicht in der Luft hängen.
  */
-enum class TrackStyle { FOOTPRINTS, ROAD, DASHED }
+enum class TrackStyle { FOOTPRINTS, ROAD, DASHED, HIDDEN }
 
 /**
  * Der eine Stift für alle Reiselinien. Er zeichnet auf Bildschirmpunkte,
@@ -51,6 +53,12 @@ class LegPainter {
     private val dashUnder = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val dashTop = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
+    private val dots = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#733B2B20")
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+
     /**
      * [visible]: Fußabdrücke außerhalb werden übersprungen (null = alles zeichnen).
      * [startLength]: Länge der Linie vor dem ersten Punkt, wenn nur ein Stück
@@ -72,6 +80,7 @@ class LegPainter {
         when (style) {
             TrackStyle.ROAD -> drawRoad(canvas, xs, ys, subtle, density)
             TrackStyle.DASHED -> drawDashed(canvas, xs, ys, subtle, density, startLength)
+            TrackStyle.HIDDEN -> drawDots(canvas, xs, ys, density, startLength)
             TrackStyle.FOOTPRINTS -> drawFootprints(canvas, xs, ys, density, visible, startLength)
         }
     }
@@ -154,6 +163,16 @@ class LegPainter {
             (startLength % ((RouteStyling.DASH_DP + RouteStyling.GAP_DP) * scale)).toFloat(),
         )
         canvas.drawPath(roadPath, dashTop)
+    }
+
+    /** Ausgeblendeter Abschnitt in zl und Liste. */
+    private fun drawDots(canvas: Canvas, xs: FloatArray, ys: FloatArray, density: Float, startLength: Double) {
+        tracePath(xs, ys)
+        val gap = 8f * density
+        dots.strokeWidth = 2.4f * density
+        // Striche der Länge fast 0 mit runden Enden ergeben Punkte.
+        dots.pathEffect = DashPathEffect(floatArrayOf(0.1f, gap), (startLength % (gap + 0.1f)).toFloat())
+        canvas.drawPath(roadPath, dots)
     }
 
     private fun tracePath(xs: FloatArray, ys: FloatArray) {

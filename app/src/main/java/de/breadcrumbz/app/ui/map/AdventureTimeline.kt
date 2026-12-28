@@ -1333,7 +1333,21 @@ fun AdventureTimeline(
                     points.flatMap { if (it.kind == 3) listOf(it.x) else it.photoXs }
                 }
                 if (points.size > 1) segmentHits.forEach { hit ->
-                    val mode = segmentModes[segmentKey(hit.fromStopId, hit.toStopId)]
+                    val legKey = segmentKey(hit.fromStopId, hit.toStopId)
+                    if (segmentStyles[legKey] == TrackStyle.HIDDEN) {
+                        val eyeX = besideThreads(hit.center, threads, stampThreadGapPx)
+                        if (shown(eyeX, eyeX)) {
+                            val half = (ModeStampSize.CIRCLE / 2f).dp
+                            HiddenStamp(
+                                Modifier.offset(
+                                    x = with(density) { eyeX.toDp() } - half,
+                                    y = with(density) { lineYAt(eyeX).toDp() } - half,
+                                ),
+                            )
+                        }
+                        return@forEach
+                    }
+                    val mode = segmentModes[legKey]
                         ?: return@forEach
                     val usable = (hit.right - hit.left - 2 * stampEndGapPx).coerceAtLeast(0f)
                     val count = 1 + (usable / stampSpacingPx).toInt()

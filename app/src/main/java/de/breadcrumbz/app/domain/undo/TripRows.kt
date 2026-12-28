@@ -167,6 +167,7 @@ private fun mergeRow(from: Any, to: Any, current: Any): Any = when {
     from is SegmentMode && to is SegmentMode && current is SegmentMode -> current.copy(
         mode = pick(from.mode, to.mode, current.mode),
         routing = pick(from.routing, to.routing, current.routing),
+        hidden = pick(from.hidden, to.hidden, current.hidden),
     )
     else -> current
 }

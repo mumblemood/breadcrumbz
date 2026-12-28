@@ -73,6 +73,8 @@ data class SegmentMode(
     val updatedAt: Long,
     /** Eigene Routenführung; null = automatisch passend zum Verkehrsmittel. */
     val routing: RouteChoice? = null,
+    /** Die Linie dieses Abschnitts fehlt auf der Karte; gezählt wird er weiter. */
+    val hidden: Boolean = false,
 )
 
 /**

@@ -15,6 +15,7 @@ import de.breadcrumbz.app.domain.util.haversineMeters
 import de.breadcrumbz.app.domain.util.routeVisits
 import de.breadcrumbz.app.domain.util.tripTimeRange
 import de.breadcrumbz.app.domain.util.VisitedPlace
+import de.breadcrumbz.app.domain.util.visibleRuns
 import de.breadcrumbz.app.domain.util.visitedPlaces
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -40,6 +41,8 @@ data class TripOverview(
     val distanceKm: Double = 0.0,
     /** Alle Pins in Reisereihenfolge (mit An-/Abreise) – für die echte Mini-Karte. */
     val routeStops: List<Stop> = emptyList(),
+    /** Dieselben Pins ohne An-/Abreise, an ausgeblendeten Abschnitten getrennt. */
+    val routeRuns: List<List<Stop>> = emptyList(),
     /** Pins und Fotos der Reise – daraus entstehen die Länder der Weltkarte. */
     val visitedPlaces: List<VisitedPlace> = emptyList(),
 )
@@ -70,7 +73,8 @@ class TripsViewModel(
 
             // An-/Abreise-Pins und ihre Inhalte zählen nicht zur Gesamtreise.
             val range = tripTimeRange(tripStops, tripEntries, tripPhotos)
-            val stored = modes.filter { it.tripId == trip.id }.associate { it.id to it.mode }
+            val tripModes = modes.filter { it.tripId == trip.id }
+            val stored = tripModes.associate { it.id to it.mode }
             // Mit Rückwegen zum Parkplatz, wie auf dem Kartenbildschirm.
             val visits = routeVisits(
                 chronologicalStops(tripStops, tripEntries, tripPhotos),
@@ -96,6 +100,9 @@ class TripsViewModel(
                 routePoints = ordered.map { it.latitude to it.longitude },
                 distanceKm = meters / 1_000.0,
                 routeStops = visits,
+                routeRuns = visibleRuns(
+                    visits, tripModes.filter { it.hidden }.mapTo(mutableSetOf()) { it.id },
+                ),
                 visitedPlaces = visitedPlaces(tripStops, tripEntries, tripPhotos),
             )
         }
