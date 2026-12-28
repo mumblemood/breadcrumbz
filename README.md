@@ -39,7 +39,7 @@ veröffentlicht.
   wählen. Für Auto und Campingbus wird die Strecke offline handgezeichnet.
   Die Pins werden dabei chronologisch nach dem Datum ihrer Fotos abgefahren.
   Für Auto und Campingbus holt Breadcrumbz die Straßenführung online (nur
-  Koordinaten, kein Konto). In den Einstellungen lässt sich das ausschalten.
+  Koordinaten, kein Konto), für die Bahn den Verlauf der Gleise. In den Einstellungen lässt sich das ausschalten.
   Geladene Routen bleiben auf dem Handy gespeichert. Neu geladen wird nur ein
   Abschnitt, der sich geändert hat.
   Einzelne Abschnitte lassen sich auf der Karte ausblenden; Pins, Fotos und

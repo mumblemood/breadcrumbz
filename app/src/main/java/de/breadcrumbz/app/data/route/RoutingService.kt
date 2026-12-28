@@ -21,6 +21,8 @@ import java.util.Locale
  *   „hiking-mountain“. Es nimmt alle begehbaren Wege inkl. kleiner Wanderpfade
  *   (bis SAC T3) und zieht markierte Wanderwege vor. Fällt BRouter aus, hilft
  *   der Fuß-Router der FOSSGIS (routing.openstreetmap.de) aus.
+ * - Bahn ([Profile.RAIL]): BRouter mit dem Profil „rail“. Es fährt nur auf
+ *   Gleisen (Bahn, Schmalspur, Straßenbahn, U-Bahn).
  *
  * Gemischte Strecken: Liegt ein Pin abseits von Straße/Weg, wird das Stück bis
  * zur Straße als Luftlinie angehängt. Gibt es zwischen zwei Punkten gar keine
@@ -31,8 +33,12 @@ import java.util.Locale
  *
  * Fällt der Dienst ganz aus, gibt es null: die lokale Linie bleibt sichtbar.
  */
-class RoutingService(private val store: RouteStore) {
-    enum class Profile { DRIVING, WALKING }
+class RoutingService(
+    private val store: RouteStore,
+    /** Adresse und Zeitlimit in ms → HTTP-Status und Text, null = keine Verbindung. */
+    private val fetch: (String, Int) -> Pair<Int, String>? = ::download,
+) {
+    enum class Profile { DRIVING, WALKING, RAIL }
 
     private sealed interface Outcome {
         /** [substitute] = nur vom Ersatzdienst, nicht vom eigentlichen Wanderweg-Router. */
@@ -66,18 +72,19 @@ class RoutingService(private val store: RouteStore) {
             return@withContext saved.route
         }
 
-        val fetch: (List<GeoPoint>) -> Outcome = when (profile) {
+        val ask: (List<GeoPoint>) -> Outcome = when (profile) {
             Profile.DRIVING -> { legPoints -> osrm(OSRM_DRIVING, legPoints) }
             Profile.WALKING -> { legPoints ->
-                brouterHiking(legPoints).takeIf { it is Outcome.Found }
+                brouter("hiking-mountain", legPoints, timeoutMs = 12_000).takeIf { it is Outcome.Found }
                     ?: when (val other = osrm(OSRM_FOOT, legPoints)) {
                         is Outcome.Found -> other.copy(substitute = true)
                         is Outcome.NoRoute -> other.copy(substitute = true)
                         Outcome.Failed -> other
                     }
             }
+            Profile.RAIL -> ::railway
         }
-        val result = assemble(points, fetch) ?: return@withContext null
+        val result = assemble(points, ask) ?: return@withContext null
         synchronized(cache) { cache[key] = result }
         store.save(key, result)
         result.route
@@ -99,10 +106,10 @@ class RoutingService(private val store: RouteStore) {
 
     private fun assemble(
         points: List<GeoPoint>,
-        fetch: (List<GeoPoint>) -> Outcome,
+        ask: (List<GeoPoint>) -> Outcome,
     ): StoredRoute? {
         var complete = true
-        val whole = fetch(points)
+        val whole = ask(points)
         when (whole) {
             is Outcome.Found -> return StoredRoute(
                 OnlineRoute(withConnectors(points, whole.line)),
@@ -116,7 +123,7 @@ class RoutingService(private val store: RouteStore) {
         val pieces = mutableListOf<RoutePiece>()
         for (index in 1 until points.size) {
             val leg = listOf(points[index - 1], points[index])
-            val outcome = if (points.size == 2) whole else fetch(leg)
+            val outcome = if (points.size == 2) whole else ask(leg)
             when (outcome) {
                 is Outcome.Found -> {
                     pieces += withConnectors(leg, outcome.line)
@@ -151,7 +158,7 @@ class RoutingService(private val store: RouteStore) {
         val address = base +
             URLEncoder.encode(points.joinToString(";") { coordinate(it) }, "UTF-8") +
             "?overview=full&geometries=geojson&alternatives=false&steps=false"
-        val (_, body) = fetch(address) ?: return Outcome.Failed
+        val (_, body) = fetch(address, 8_000) ?: return Outcome.Failed
         return try {
             val json = JSONObject(body)
             when (json.optString("code")) {
@@ -172,11 +179,32 @@ class RoutingService(private val store: RouteStore) {
         }
     }
 
-    private fun brouterHiking(points: List<GeoPoint>): Outcome {
+    /**
+     * BRouter sucht das nächste Gleis notfalls kilometerweit entfernt. Ist der Weg
+     * dorthin länger als die Strecke selbst, fährt hier keine Bahn.
+     */
+    private fun railway(points: List<GeoPoint>): Outcome {
+        // Lange Bahnfahrten rechnet der Dienst deutlich länger als Wanderungen.
+        // Die beiden Werte lassen ihn zielgerichtet suchen statt in alle Richtungen
+        // (gleiche Strecke, viel schneller); sonst bricht er ab etwa 500 km ab.
+        val outcome = brouter(
+            "rail&profile:pass1coefficient=1&profile:pass2coefficient=-1",
+            points,
+            timeoutMs = 40_000,
+        )
+        if (outcome !is Outcome.Found) return outcome
+        val toRails = distance(points.first(), outcome.line.first()) +
+            distance(outcome.line.last(), points.last())
+        return if (toRails > distance(points.first(), points.last())) Outcome.NoRoute() else outcome
+    }
+
+    private fun brouter(profile: String, points: List<GeoPoint>, timeoutMs: Int): Outcome {
         val address = "https://brouter.de/brouter?lonlats=" +
             URLEncoder.encode(points.joinToString("|") { coordinate(it) }, "UTF-8") +
-            "&profile=hiking-mountain&alternativeidx=0&format=geojson"
-        val (status, body) = fetch(address, timeoutMs = 12_000) ?: return Outcome.Failed
+            "&profile=$profile&alternativeidx=0&format=geojson"
+        val (status, body) = fetch(address, timeoutMs) ?: return Outcome.Failed
+        // Klare Absage statt Störung: Hier gibt es keine passende Verbindung.
+        if (status == 400 && NO_CONNECTION.any { it in body }) return Outcome.NoRoute()
         if (status !in 200..299) return Outcome.Failed
         return try {
             val coordinates = JSONObject(body).optJSONArray("features")
@@ -207,30 +235,6 @@ class RoutingService(private val store: RouteStore) {
         return result.takeIf { it.size >= 2 }
     }
 
-    /** HTTP-Status und Text – auch bei Fehlern (OSRM meldet „NoRoute“ mit 400). */
-    private fun fetch(address: String, timeoutMs: Int = 8_000): Pair<Int, String>? {
-        var connection: HttpURLConnection? = null
-        return try {
-            connection = URL(address).openConnection() as HttpURLConnection
-            connection.connectTimeout = timeoutMs
-            connection.readTimeout = timeoutMs
-            connection.requestMethod = "GET"
-            connection.setRequestProperty(
-                "User-Agent",
-                "Breadcrumbz/${BuildConfig.VERSION_NAME} (+https://github.com/mumblemood/breadcrumbz)",
-            )
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            status to body
-        } catch (_: Exception) {
-            // Offline oder Dienst nicht erreichbar: alte Zeichnung bleibt.
-            null
-        } finally {
-            connection?.disconnect()
-        }
-    }
-
     private fun coordinate(point: GeoPoint): String =
         String.format(Locale.US, "%.5f,%.5f", point.longitude, point.latitude)
 
@@ -242,5 +246,31 @@ class RoutingService(private val store: RouteStore) {
         const val OSRM_FOOT = "https://routing.openstreetmap.de/routed-foot/route/v1/driving/"
         /** Ab diesem Abstand zwischen Pin und Straße gibt es ein Luftlinien-Stück. */
         const val CONNECTOR_METERS = 25.0
+        /** So meldet BRouter, dass es keinen Weg gibt (Status 400, reiner Text). */
+        val NO_CONNECTION = listOf("not mapped in existing datafile", "no track found", "island detected")
+    }
+}
+
+/** HTTP-Status und Text – auch bei Fehlern (OSRM meldet „NoRoute“ mit 400). */
+private fun download(address: String, timeoutMs: Int): Pair<Int, String>? {
+    var connection: HttpURLConnection? = null
+    return try {
+        connection = URL(address).openConnection() as HttpURLConnection
+        connection.connectTimeout = timeoutMs
+        connection.readTimeout = timeoutMs
+        connection.requestMethod = "GET"
+        connection.setRequestProperty(
+            "User-Agent",
+            "Breadcrumbz/${BuildConfig.VERSION_NAME} (+https://github.com/mumblemood/breadcrumbz)",
+        )
+        val status = connection.responseCode
+        val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        status to body
+    } catch (_: Exception) {
+        // Offline oder Dienst nicht erreichbar: alte Zeichnung bleibt.
+        null
+    } finally {
+        connection?.disconnect()
     }
 }

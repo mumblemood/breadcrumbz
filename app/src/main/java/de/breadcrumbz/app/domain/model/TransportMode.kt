@@ -29,9 +29,12 @@ fun TransportMode.symbol(): String = when (this) {
 /**
  * Routenführung eines Abschnitts, per Häkchen im Abschnitts-Pop-up gewählt.
  * Nicht gesetzt (null) = automatisch passend zum Verkehrsmittel:
- * Auto/Campingbus → Straßen, zu Fuß → alle Wege, sonst gezeichnete Linie.
+ * Auto/Campingbus → Straßen, zu Fuß → alle Wege, Bahn → Gleise,
+ * sonst gezeichnete Linie.
  */
 enum class RouteChoice(val label: String) {
+    /** Gibt es nur bei der Bahn und dort automatisch; wird nie gespeichert. */
+    RAILS("Auf Gleisen"),
     ROADS("Nur Straßen"),
     ALL_PATHS("Alle Wege"),
     DIRECT("Luftlinie"),
@@ -41,6 +44,7 @@ enum class RouteChoice(val label: String) {
 fun TransportMode.defaultRouteChoice(): RouteChoice? = when (this) {
     TransportMode.CAR, TransportMode.CAMPER -> RouteChoice.ROADS
     TransportMode.WALK -> RouteChoice.ALL_PATHS
+    TransportMode.TRAIN -> RouteChoice.RAILS
     else -> null
 }
 

@@ -1400,7 +1400,7 @@ fun TripMapScreen(
     }
 
     // Routenführung pro Abschnitt: eigenes Häkchen oder automatisch passend
-    // zum Verkehrsmittel (Auto → Straßen, zu Fuß → alle Wege).
+    // zum Verkehrsmittel (Auto → Straßen, zu Fuß → alle Wege, Bahn → Gleise).
     val segmentRouting = remember(legs, storedSegmentModes, segmentModes) {
         val stored = storedSegmentModes.associate { it.id to it.routing }
         buildMap {
@@ -1415,6 +1415,7 @@ fun TripMapScreen(
     fun profileFor(choice: RouteChoice?): RoutingService.Profile? = when (choice) {
         RouteChoice.ROADS -> RoutingService.Profile.DRIVING
         RouteChoice.ALL_PATHS -> RoutingService.Profile.WALKING
+        RouteChoice.RAILS -> RoutingService.Profile.RAIL
         else -> null
     }
 
@@ -2983,18 +2984,22 @@ fun TripMapScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(top = 10.dp),
                             )
-                            RouteChoice.entries.forEach { choice ->
+                            RouteChoice.entries.filter {
+                                it != RouteChoice.RAILS || effectiveMode == TransportMode.TRAIN
+                            }.forEach { choice ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Checkbox(
                                         checked = shownChoice == choice,
                                         onCheckedChange = { checked ->
                                             val mode = pickedMode ?: effectiveMode
                                             savePickedMode()
-                                            // Häkchen weg = wieder automatisch.
+                                            // Häkchen weg = wieder automatisch. Gleise sind
+                                            // bei der Bahn automatisch: Wechselt später das
+                                            // Verkehrsmittel, fährt kein Auto auf Schienen.
                                             viewModel.setSegmentRouting(
                                                 segment.storedFromId,
                                                 segment.storedToId,
-                                                if (checked) choice else null,
+                                                choice.takeIf { checked && it != RouteChoice.RAILS },
                                                 mode,
                                             )
                                             if (trip?.routeMode == RouteMode.DIRECT) {
@@ -3012,6 +3017,11 @@ fun TripMapScreen(
                                 !onlineRouting ->
                                     "Online-Routing ist in den Einstellungen aus – " +
                                         "die Linie wird lokal gezeichnet."
+                                shownChoice == RouteChoice.RAILS ->
+                                    "Ohne Gleisverbindung wird das fehlende Stück " +
+                                        "automatisch als Luftlinie ergänzt. Fährt die Linie " +
+                                        "über die falsche Strecke, zieh sie mit einem " +
+                                        "Zwischenpunkt auf die richtige."
                                 else ->
                                     "Ohne Weg- oder Straßenverbindung wird das fehlende " +
                                         "Stück automatisch als Luftlinie ergänzt."
