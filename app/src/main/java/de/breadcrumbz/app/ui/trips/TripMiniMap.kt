@@ -32,6 +32,8 @@ import kotlin.math.log2
 @Composable
 fun TripMiniMap(
     stops: List<Stop>,
+    /** Zusammenhängende Stücke der Linie, ohne ausgeblendete Abschnitte. */
+    runs: List<List<Stop>>,
     /** Links liegt das Titelbild: dann rückt die Route nach rechts. */
     leaveRoomLeft: Boolean,
     /** So hoch ist der Teil über dem Etikett; dort liegt die Route. */
@@ -67,11 +69,11 @@ fun TripMiniMap(
                 view.overlayManager.tilesOverlay.setColorFilter(tileFilter(theme))
                 view.invalidate()
             }
-            val key = listOf(stops, leaveRoomLeft, freeHeight)
+            val key = listOf(stops, runs, leaveRoomLeft, freeHeight)
             if (view.tag == key) return@AndroidView
             view.tag = key
             view.overlays.clear()
-            view.overlays.add(PreviewLine(stops.filterNot { it.isArrivalDeparture }))
+            runs.forEach { view.overlays.add(PreviewLine(it)) }
             // Die Kachel wächst mit ihrem Text: dann den Ausschnitt neu einpassen.
             (view.getTag(R.id.preview_fit) as? View.OnLayoutChangeListener)
                 ?.let(view::removeOnLayoutChangeListener)
@@ -131,7 +133,7 @@ private fun fit(view: MapView, allStops: List<Stop>, leaveRoomLeft: Boolean, fre
 /** Kleinste Ausdehnung des Ausschnitts (etwa 0,002 Grad) als Anteil der Weltkarte. */
 private const val MIN_SPAN = 0.002 / 360.0
 
-/** Eine ruhige, durchgezogene Linie durch alle Pins, egal mit welchem Verkehrsmittel. */
+/** Eine ruhige, durchgezogene Linie durch die Pins eines Stücks, egal mit welchem Verkehrsmittel. */
 private class PreviewLine(stops: List<Stop>) : Overlay() {
     private val points = stops.map { GeoPoint(it.latitude, it.longitude) }
     private val under = linePaint(Color.WHITE)

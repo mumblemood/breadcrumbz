@@ -5,11 +5,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import de.breadcrumbz.app.R
 import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.ui.theme.Ink
 import de.breadcrumbz.app.ui.theme.PaperCard
@@ -41,6 +44,25 @@ fun ModeStamp(mode: TransportMode, heading: Float, modifier: Modifier = Modifier
             size = ModeStampSize.ICON.dp,
             // Die Nase des Flugzeugs zeigt im Symbol nach oben.
             modifier = Modifier.rotate(if (mode == TransportMode.PLANE) heading + 90f else 0f),
+        )
+    }
+}
+
+/** Kleines Auge auf einem ausgeblendeten Abschnitt, nur in zl und Liste. */
+@Composable
+fun HiddenStamp(modifier: Modifier = Modifier) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(ModeStampSize.CIRCLE.dp)
+            .background(PaperCard, CircleShape)
+            .border(ModeStampSize.RING.dp, Ink.copy(alpha = 0.45f), CircleShape),
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_eye_off),
+            contentDescription = "Ausgeblendeter Abschnitt",
+            tint = Ink.copy(alpha = 0.65f),
+            modifier = Modifier.size(ModeStampSize.ICON.dp),
         )
     }
 }

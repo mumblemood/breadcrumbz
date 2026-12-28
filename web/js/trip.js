@@ -112,7 +112,7 @@ function buildTrip(t, stopRows, entryRows, photoRows, waypointRows, modeRows) {
   photos.sort((a, b) => a.time - b.time || a.sortIndex - b.sortIndex);
   entries.sort((a, b) => a.time - b.time || a.sortIndex - b.sortIndex);
 
-  const modeOf = new Map(modeRows.map((m) => [`${m.fromStopId}>${m.toStopId}`, { mode: str(m.mode, 'CAR'), routing: m.routing ?? null }]));
+  const modeOf = new Map(modeRows.map((m) => [`${m.fromStopId}>${m.toStopId}`, { mode: str(m.mode, 'CAR'), routing: m.routing ?? null, hidden: m.hidden === true }]));
   const via = new Map();
   for (const w of [...waypointRows].sort((a, b) => (a.sortIndex ?? 0) - (b.sortIndex ?? 0))) {
     const k = w.afterStopId ?? '';
@@ -161,10 +161,12 @@ function meters(a, b) {
   return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+/** Gespeicherte Wahl zum Abschnitt a → b. Weiterfahrt vom Parkplatz: ab dem letzten Fußpunkt. */
+const storedLeg = (trip, a, b) => trip.modeOf.get(`${a.returnFrom ?? a.id}>${b.returnTo ?? b.id}`);
+
 /** Verkehrsmittel und Routenwahl des Abschnitts a → b. */
 export function segmentInfo(trip, a, b) {
-  // Weiterfahrt vom Parkplatz: gespeichert ab dem letzten Fußpunkt.
-  const s = trip.modeOf.get(`${a.returnFrom ?? a.id}>${b.returnTo ?? b.id}`);
+  const s = storedLeg(trip, a, b);
   if (b.returnTo && !MODES[s?.mode]) return { mode: 'WALK', routing: s?.routing ?? null };
   return { mode: MODES[s?.mode] ? s.mode : (MODES[trip.defaultMode] ? trip.defaultMode : 'CAR'), routing: s?.routing ?? null };
 }
@@ -178,17 +180,21 @@ export function routeLines(trip) {
   const s = trip.route;
   if (s.length < 2) return [];
   if (trip.routeMode === 'DIRECT') {
-    const pts = [];
+    const runs = [[]];
     s.forEach((stop, i) => {
-      if (i > 0) pts.push(...(trip.via.get(stop.id) || []));
-      pts.push([stop.lat, stop.lon]);
+      if (i > 0 && storedLeg(trip, s[i - 1], stop)?.hidden) runs.push([]);
+      else if (i > 0) runs.at(-1).push(...(trip.via.get(stop.id) || []));
+      runs.at(-1).push([stop.lat, stop.lon]);
     });
-    return [{ points: smooth(pts), subtle: false, mode: trip.defaultMode }];
+    return runs.filter((pts) => pts.length > 1)
+      .map((pts) => ({ points: smooth(pts), subtle: false, mode: trip.defaultMode }));
   }
   const out = [];
   for (let i = 1; i < s.length; i++) {
     const from = s[i - 1];
     const to = s[i];
+    // In der App ausgeblendet: keine Linie.
+    if (storedLeg(trip, from, to)?.hidden) continue;
     const { mode, routing } = segmentInfo(trip, from, to);
     const extra = trip.via.get(to.id) || [];
     const nodes = [[from.lat, from.lon], ...extra, [to.lat, to.lon]];
