@@ -34,6 +34,7 @@ class TmpHideTest {
             mode = m, createdAt = t, updatedAt = t, hidden = hide))
         leg(1, TransportMode.TRAIN, true); leg(2, TransportMode.TRAIN, false); leg(3, TransportMode.WALK, false)
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        dev.wait(Until.findObject(By.text("Wait")), 5000)?.click()
         dev.wait(Until.hasObject(By.textContains("Reise Eins")), 15000); Thread.sleep(4000)
         shot("01-reiseliste")
         tap(By.textContains("Reise Eins")); Thread.sleep(8000); shot("02-karte")
