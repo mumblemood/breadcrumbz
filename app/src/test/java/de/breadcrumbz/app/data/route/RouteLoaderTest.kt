@@ -21,6 +21,8 @@ class RouteLoaderTest {
         shown: Map<String, OnlineRoute> = emptyMap(),
         stored: Map<String, StoredRoute> = emptyMap(),
         online: Map<String, OnlineRoute> = emptyMap(),
+        /** So viele Anfragen scheitern zuerst. */
+        busy: Int = 0,
     ): Result {
         val fetched = mutableListOf<String>()
         val published = mutableListOf<Map<String, OnlineRoute>>()
@@ -29,7 +31,11 @@ class RouteLoaderTest {
                 requests = requests.map(::request),
                 shown = shown,
                 stored = { stored[it.segmentKey] },
-                fetch = { fetched += it.segmentKey; online[it.segmentKey] },
+                fetch = {
+                    fetched += it.segmentKey
+                    online[it.segmentKey].takeIf { fetched.size > busy }
+                },
+                pause = {},
                 publish = { published += it },
             )
         }
@@ -67,8 +73,16 @@ class RouteLoaderTest {
     @Test
     fun `vorlaeufige Route wird neu angefragt und bleibt ohne Internet stehen`() {
         val result = load(listOf("a"), stored = mapOf("a" to StoredRoute(route(1.0), false)))
-        assertEquals(listOf("a"), result.fetched)
+        assertEquals(setOf("a"), result.fetched.toSet())
         assertEquals(mapOf("a" to route(1.0)), result.published.last())
+    }
+
+    @Test
+    fun `nach einer Stoerung wird nur der fehlende Abschnitt noch einmal angefragt`() {
+        val online = mapOf("a" to route(1.0), "b" to route(2.0))
+        val result = load(listOf("a", "b"), online = online, busy = 1)
+        assertEquals(listOf("a", "b", "a"), result.fetched)
+        assertEquals(online, result.published.last())
     }
 
     @Test

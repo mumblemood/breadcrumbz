@@ -185,7 +185,13 @@ class RoutingService(
      */
     private fun railway(points: List<GeoPoint>): Outcome {
         // Lange Bahnfahrten rechnet der Dienst deutlich länger als Wanderungen.
-        val outcome = brouter("rail", points, timeoutMs = 40_000)
+        // Die beiden Werte lassen ihn zielgerichtet suchen statt in alle Richtungen
+        // (gleiche Strecke, viel schneller); sonst bricht er ab etwa 500 km ab.
+        val outcome = brouter(
+            "rail&profile:pass1coefficient=1&profile:pass2coefficient=-1",
+            points,
+            timeoutMs = 40_000,
+        )
         if (outcome !is Outcome.Found) return outcome
         val toRails = distance(points.first(), outcome.line.first()) +
             distance(outcome.line.last(), points.last())
