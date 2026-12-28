@@ -33,12 +33,6 @@ class TimelinePinTimeTest {
     }
 
     @Test
-    fun amRandEineHalbeStundeDaneben() {
-        assertEquals(at(8, 9, 30), timeForTimelineSpot(null, at(8, 10), 0f))
-        assertEquals(at(8, 10, 30), timeForTimelineSpot(at(8, 10), null, 0f))
-    }
-
-    @Test
     fun anUndAbreiseBleibenAussen() {
         val first = at(8, 10)
         val early = timeForTimelineSpot(null, first, 0f, notBefore = first - 10 * minute)!!

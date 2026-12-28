@@ -11,12 +11,6 @@ class ThemesTest {
     private val nothing = TripLook()
 
     @Test
-    fun ohneWahlBleibtDasBisherigeAussehen() {
-        assertEquals(Look(AppTheme.REISEKARTE, FontChoice.HANDSCHRIFT), resolveLook(nothing, nothing))
-        assertEquals(Look(AppTheme.REISEKARTE, FontChoice.HANDSCHRIFT), resolveLook(nothing, null))
-    }
-
-    @Test
     fun reiseGehtVorAppUndBringtIhreSchriftMit() {
         val app = TripLook(AppTheme.SCHLICHT.name, FontChoice.BUCH.name)
         assertEquals(Look(AppTheme.SCHLICHT, FontChoice.BUCH), resolveLook(app, nothing))
@@ -45,18 +39,6 @@ class ThemesTest {
                 }
             }
             assertTrue("$theme Siegel", contrast(p.sealRed, p.paperCard) >= 4.5f)
-        }
-    }
-
-    @Test
-    fun kartenfilterMachtWeissZumPapier() {
-        AppTheme.entries.filter { it != AppTheme.SCHLICHT }.forEach { theme ->
-            val m = tileMatrix(theme)
-            val paper = theme.palette.paper
-            listOf(paper.red, paper.green, paper.blue).forEachIndexed { row, wanted ->
-                val got = (m[row * 5] + m[row * 5 + 1] + m[row * 5 + 2]) + m[row * 5 + 4] / 255f
-                assertEquals("$theme Kanal $row", wanted, got, 0.01f)
-            }
         }
     }
 

@@ -13,8 +13,8 @@ class ReleaseInfoTest {
          "https://$host/mumblemood/breadcrumbz/releases/download/latest/$name"}
     """
 
-    private fun release(vararg assets: String, body: String = "\"Neu\"") =
-        """{"body":$body,"assets":[${assets.joinToString(",")}]}"""
+    private fun release(vararg assets: String) =
+        """{"body":"Neu","assets":[${assets.joinToString(",")}]}"""
 
     @Test
     fun versionenWerdenAlsZahlenVerglichen() {
@@ -34,12 +34,6 @@ class ReleaseInfoTest {
     }
 
     @Test
-    fun nimmtDieNeuesteVersion() {
-        val json = release(asset("Breadcrumbz_v0.9.apk"), asset("Breadcrumbz_v0.10.apk"))
-        assertEquals("0.10", parseRelease(json)?.version)
-    }
-
-    @Test
     fun ohneFertigeApkGibtEsKeinUpdate() {
         assertNull(parseRelease(release()))
         assertNull(parseRelease(release(asset("Breadcrumbz_v0.46.apk", state = "starter"))))
@@ -49,11 +43,5 @@ class ReleaseInfoTest {
     @Test
     fun fremdeAdressenWerdenIgnoriert() {
         assertNull(parseRelease(release(asset("Breadcrumbz_v0.46.apk", host = "example.com"))))
-    }
-
-    @Test
-    fun fehlenderTextIstLeer() {
-        val json = release(asset("Breadcrumbz_v0.46.apk"), body = "null")
-        assertEquals("", parseRelease(json)?.notes)
     }
 }

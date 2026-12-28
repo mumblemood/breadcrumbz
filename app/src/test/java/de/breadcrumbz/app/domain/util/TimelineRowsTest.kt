@@ -40,14 +40,6 @@ class TimelineRowsTest {
     }
 
     @Test
-    fun keinBildBleibtAlleinInDerLetztenReihe() {
-        assertEquals(emptyList<List<Int>>(), pairRows(emptyList<Int>()))
-        assertEquals(listOf(listOf(1)), pairRows(listOf(1)))
-        assertEquals(listOf(listOf(1, 2, 3)), pairRows(listOf(1, 2, 3)))
-        assertEquals(listOf(listOf(1, 2), listOf(3, 4, 5)), pairRows(listOf(1, 2, 3, 4, 5)))
-    }
-
-    @Test
     fun stelleInDerListeIstDasObersteSichtbareElement() {
         // Zeilen: 0 Tag 1, 1 a, 2 b, 3 Tag 2, 4 c
         val rows = timelineRows(

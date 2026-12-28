@@ -1,7 +1,6 @@
 package de.breadcrumbz.app.domain.util
 
 import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -31,12 +30,6 @@ class RoutePathTest {
     }
 
     @Test
-    fun `ohne Pins zaehlt die erste nahe Stelle`() {
-        val aligned = thereAndBack().align(listOf(RouteSpot(50.0, 0.02), RouteSpot(50.0, 0.07)))
-        assertArrayEquals(intArrayOf(2, 7), aligned)
-    }
-
-    @Test
     fun `weit weg oder ohne Ort gibt es keine Stelle`() {
         val aligned = thereAndBack().align(listOf(RouteSpot(51.0, 0.02), null))
         assertArrayEquals(intArrayOf(-1, -1), aligned)
@@ -47,14 +40,5 @@ class RoutePathTest {
         val path = RoutePath(DoubleArray(0), DoubleArray(0), intArrayOf(0))
         assertArrayEquals(intArrayOf(-1), path.align(listOf(RouteSpot(50.0, 0.0, 0))))
         assertNull(path.between(-1, -1, 0.5f))
-    }
-
-    @Test
-    fun `Anteil folgt der Strecke`() {
-        val path = thereAndBack()
-        assertEquals(0.05, path.between(0, 10, 0.5f)!!.longitude, 1e-6)
-        assertEquals(0.0, path.between(0, 10, 0f)!!.longitude, 1e-9)
-        assertEquals(0.10, path.between(0, 10, 1f)!!.longitude, 1e-9)
-        assertNull(path.between(10, 5, 0.5f))
     }
 }

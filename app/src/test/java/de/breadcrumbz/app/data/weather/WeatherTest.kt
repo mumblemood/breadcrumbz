@@ -41,10 +41,11 @@ class WeatherTest {
 
     @Test
     fun `Ort wird gerundet und die Zeit auf die naechste volle Stunde gelegt`() {
-        val query = WeatherQuery.of(47.123456, -11.987654, time, now)!!
+        val query = WeatherQuery.of(47.123456, -11.987654, millis("2024-07-10T23:45:00Z"), now)!!
         assertEquals("47.12", query.latitude)
         assertEquals("-11.99", query.longitude)
-        assertEquals(Instant.parse("2024-07-10T14:00:00Z").epochSecond, query.hour)
+        assertEquals(Instant.parse("2024-07-11T00:00:00Z").epochSecond, query.hour)
+        assertEquals(LocalDate.of(2024, 7, 11), query.date)
     }
 
     @Test
@@ -55,12 +56,6 @@ class WeatherTest {
         assertTrue(old, "start_date=2024-07-10&end_date=2024-07-10" in old)
         val recent = WeatherQuery.of(47.0, 11.0, millis("2026-12-25T08:00:00Z"), now)!!.address(today)
         assertTrue(recent, recent.startsWith("https://api.open-meteo.com/v1/forecast?"))
-    }
-
-    @Test
-    fun `kurz vor Mitternacht zaehlt der Tag der gerundeten Stunde`() {
-        val query = WeatherQuery.of(47.0, 11.0, millis("2024-07-10T23:45:00Z"), now)!!
-        assertEquals(LocalDate.of(2024, 7, 11), query.date)
     }
 
     @Test
