@@ -121,6 +121,8 @@ fun VerticalTimeline(
     segmentModes: Map<String, TransportMode>,
     segmentStyles: Map<String, TrackStyle>,
     defaultStyle: TrackStyle,
+    /** Tippen auf das Auge eines ausgeblendeten Abschnitts (Start, Ziel). */
+    onHiddenClick: (String, String) -> Unit,
     /** Zwischenstationen je Pin (Pin-ID → Eintrag-ID), wie in der zl. */
     pinHosts: Map<String, String>,
     openPinEntries: List<String>,
@@ -161,7 +163,15 @@ fun VerticalTimeline(
                                 val next = (first + 1).takeIf {
                                     stops[it].isParkingReturn && it < stops.lastIndex
                                 }
-                                listOfNotNull(first, next).mapNotNull { segmentModes[keyOf(it)] }
+                                listOfNotNull(first, next).mapNotNull { number ->
+                                    if (segmentStyles[keyOf(number)] == TrackStyle.HIDDEN) {
+                                        LegStamp(mode = null) {
+                                            onHiddenClick(stops[number].id, stops[number + 1].id)
+                                        }
+                                    } else {
+                                        segmentModes[keyOf(number)]?.let { LegStamp(it) }
+                                    }
+                                }
                             }.orEmpty(),
                             isParking = stops.any { it.isParking && it.id == row.item.stopId },
                             painter = painter,
@@ -246,6 +256,9 @@ private fun DayHeader(day: TimelineRow.Day) {
 /** Aussehen der Linie auf einem Abschnitt. */
 private data class LegLine(val style: TrackStyle, val subtle: Boolean)
 
+/** Zeichen auf einem Abschnitt: Verkehrsmittel oder, wenn [mode] fehlt, das Auge. */
+private class LegStamp(val mode: TransportMode?, val onClick: () -> Unit = {})
+
 /** Hier sitzt die Spitze des Pins: oberhalb kommt man an, unterhalb geht es weiter. */
 private val PinTip = 38.dp
 
@@ -256,7 +269,7 @@ private fun ElementRow(
     above: LegLine,
     below: LegLine,
     /** Verkehrsmittel der Abschnitte, die an diesem Pin beginnen. */
-    stamps: List<TransportMode>,
+    stamps: List<LegStamp>,
     isParking: Boolean,
     painter: LegPainter,
     content: @Composable () -> Unit,
@@ -322,12 +335,13 @@ private fun ElementRow(
                 verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
                 modifier = Modifier.matchParentSize().padding(top = PinTip),
             ) {
-                stamps.forEach { mode ->
-                    ModeStamp(
-                        mode = mode,
-                        heading = 90f,
-                        modifier = Modifier.offset(x = LineX - (ModeStampSize.CIRCLE / 2f).dp),
-                    )
+                stamps.forEach { stamp ->
+                    val place = Modifier.offset(x = LineX - (ModeStampSize.CIRCLE / 2f).dp)
+                    if (stamp.mode == null) {
+                        HiddenStamp(place.clip(CircleShape).clickable(onClick = stamp.onClick))
+                    } else {
+                        ModeStamp(mode = stamp.mode, heading = 90f, modifier = place)
+                    }
                 }
             }
         }

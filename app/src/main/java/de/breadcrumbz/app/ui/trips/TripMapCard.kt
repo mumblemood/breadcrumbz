@@ -106,6 +106,7 @@ fun TripMapCard(
             // Echte alte Papierkarte, auch hinter dem Etikett.
             TripMiniMap(
                 stops = overview.routeStops,
+                runs = overview.routeRuns,
                 leaveRoomLeft = coverBitmap != null,
                 routeHeight = MAP_HEIGHT,
                 modifier = Modifier.matchParentSize(),

@@ -42,6 +42,8 @@ veröffentlicht.
   Koordinaten, kein Konto). In den Einstellungen lässt sich das ausschalten.
   Geladene Routen bleiben auf dem Handy gespeichert. Neu geladen wird nur ein
   Abschnitt, der sich geändert hat.
+  Einzelne Abschnitte lassen sich auf der Karte ausblenden; Pins, Fotos und
+  Kilometer bleiben erhalten.
   Punkte auf der Linie kannst du ziehen: langes Halten und Ziehen setzt einen
   eigenen Zwischenpunkt für die Routenführung.
   Darunter liegt eine Anzeige der Luftlinie in Kilometern.

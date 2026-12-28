@@ -24,7 +24,7 @@ import java.util.UUID
         RouteWaypointEntity::class,
         RouteSegmentModeEntity::class,
     ],
-    version = 21,
+    version = 22,
     exportSchema = true,
 )
 abstract class BreadcrumbzDatabase : RoomDatabase() {
@@ -452,5 +452,14 @@ val MIGRATION_19_20 = object : Migration(19, 20) {
 val MIGRATION_20_21 = object : Migration(20, 21) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE `entries` ADD COLUMN `pageDecor` TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+/** v22: Abschnitte können auf der Karte ausgeblendet sein. Alle vorhandenen bleiben sichtbar. */
+val MIGRATION_21_22 = object : Migration(21, 22) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE `route_segment_modes` ADD COLUMN `hidden` INTEGER NOT NULL DEFAULT 0",
+        )
     }
 }

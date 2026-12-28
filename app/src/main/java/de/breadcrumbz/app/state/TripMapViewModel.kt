@@ -1430,7 +1430,7 @@ class TripMapViewModel(
                 val id = segmentKey(fromStopId, toStopId)
                 val existing = repository.observeSegmentModes(tripId).first()
                     .firstOrNull { it.id == id }
-                if (mode == automatic && existing?.routing == null) {
+                if (mode == automatic && existing?.routing == null && existing?.hidden != true) {
                     repository.deleteSegmentMode(id)
                     return@withLock
                 }
@@ -1446,6 +1446,7 @@ class TripMapViewModel(
                         updatedAt = now,
                         // Eine selbst gewählte Routenführung bleibt erhalten.
                         routing = existing?.routing,
+                        hidden = existing?.hidden ?: false,
                     ),
                 )
             }
@@ -1479,6 +1480,46 @@ class TripMapViewModel(
                         createdAt = existing?.createdAt ?: now,
                         updatedAt = now,
                         routing = routing,
+                        hidden = existing?.hidden ?: false,
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * Linie eines Abschnitts auf der Karte aus- oder einblenden. Pins, Fotos und
+     * Kilometer bleiben. [currentMode] und [automatic] wie oben: Braucht der
+     * Abschnitt nach dem Einblenden keinen eigenen Eintrag mehr, fällt er weg.
+     */
+    fun setSegmentHidden(
+        fromStopId: String,
+        toStopId: String,
+        hidden: Boolean,
+        currentMode: TransportMode,
+        automatic: TransportMode,
+    ) {
+        change(if (hidden) "Abschnitt ausgeblendet" else "Abschnitt eingeblendet") {
+            segmentLock.withLock {
+                val id = segmentKey(fromStopId, toStopId)
+                val existing = repository.observeSegmentModes(tripId).first()
+                    .firstOrNull { it.id == id }
+                if ((existing?.hidden ?: false) == hidden) return@withLock
+                if (!hidden && existing?.mode == automatic && existing.routing == null) {
+                    repository.deleteSegmentMode(id)
+                    return@withLock
+                }
+                val now = System.currentTimeMillis()
+                repository.upsertSegmentMode(
+                    existing?.copy(hidden = hidden) ?: SegmentMode(
+                        id = id,
+                        tripId = tripId,
+                        fromStopId = fromStopId,
+                        toStopId = toStopId,
+                        mode = currentMode,
+                        createdAt = now,
+                        updatedAt = now,
+                        hidden = hidden,
                     ),
                 )
             }

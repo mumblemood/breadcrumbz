@@ -61,6 +61,8 @@ object RouteStyling {
          * Fehlt ein Abschnitt, wird die Linie wie bisher lokal gezeichnet.
          */
         segmentRouting: Map<String, RouteChoice> = emptyMap(),
+        /** Ausgeblendete Abschnitte: kommen in [legPaths], werden aber nicht gezeichnet. */
+        hidden: Set<String> = emptySet(),
         /** Selbst gesetzte Punkte pro Abschnitt – auch offline sichtbar. */
         waypoints: Map<String, List<GeoPoint>> = emptyMap(),
         onLineClick: (GeoPoint) -> Unit = {},
@@ -97,10 +99,12 @@ object RouteStyling {
             val points = smooth(via)
             // smooth() macht aus jedem Teilstück gleich viele Punkte.
             val perStep = (points.size - 1) / (via.size - 1)
-            return (1 until ordered.size).map { index ->
+            return (1 until ordered.size).mapNotNull { index ->
                 val leg = points.subList(stopAt[index - 1] * perStep, stopAt[index] * perStep + 1)
                 val subtle = index - 1 in outer
-                legPaths?.put(segmentKey(ordered[index - 1].id, ordered[index].id), leg)
+                val key = segmentKey(ordered[index - 1].id, ordered[index].id)
+                legPaths?.put(key, leg)
+                if (key in hidden) return@mapNotNull null
                 trackPaths.add(TrackPath(leg, TrackStyle.DASHED, subtle))
                 tapLine(leg, ordered[index], subtle)
             }
@@ -155,6 +159,7 @@ object RouteStyling {
                     )
                 }
                 legPaths?.put(key, points)
+                if (key in hidden) continue
                 // An- und Abreise sind nur Rahmen der Reise: dünner und blasser.
                 val subtle = index - 1 in outer
                 val track = trackStyle(mode, routeMode)
