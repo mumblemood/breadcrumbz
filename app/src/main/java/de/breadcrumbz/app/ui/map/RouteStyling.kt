@@ -124,10 +124,10 @@ object RouteStyling {
                 // Flüge bleiben immer Bögen – Häkchen gelten nur am Boden/Wasser.
                 val choice = segmentRouting[key]?.takeIf { mode != TransportMode.PLANE }
                 val online = overridePoints[key]?.takeIf {
-                    choice == RouteChoice.ROADS || choice == RouteChoice.ALL_PATHS
+                    choice != null && choice != RouteChoice.DIRECT
                 }
                 // Online-Stücke: Straßen werden alle km gesampelt und als Spline
-                // gezeichnet; Wege genau so, wie sie liegen (Serpentinen!);
+                // gezeichnet; Wege und Gleise genau so, wie sie liegen (Serpentinen!);
                 // Luftlinien-Stücke bleiben gerade.
                 val pieces = online?.pieces?.map { piece ->
                     when {
