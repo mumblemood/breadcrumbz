@@ -25,15 +25,14 @@ fun visitedPlaces(
     entries: List<Entry>,
     photos: List<Photo>,
 ): List<VisitedPlace> {
-    val outerStops = stops.filter { it.isArrivalDeparture }.map { it.id }.toSet()
-    val outerEntries = outerEntryIds(stops, entries)
+    val outer = outerContent(stops, entries, photos)
     val pins = stops.filterNot { it.isArrivalDeparture }
         .map { VisitedPlace(it.latitude, it.longitude, it.title) }
     val shots = photos.mapNotNull { photo ->
         val latitude = photo.latitude
         val longitude = photo.longitude
         if (latitude == null || longitude == null || photo.locationEstimated ||
-            photo.stopId in outerStops || photo.entryId in outerEntries
+            photo.id in outer.photoIds
         ) {
             null
         } else {

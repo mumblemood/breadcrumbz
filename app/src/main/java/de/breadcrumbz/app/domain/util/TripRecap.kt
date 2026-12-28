@@ -35,6 +35,7 @@ fun tripRecap(
 ): TripRecap? {
     if (stops.isEmpty() && entries.isEmpty() && photos.isEmpty()) return null
     val range = tripTimeRange(stops, entries, photos)
+    val outer = outerContent(stops, entries, photos)
     val start = trip.startDate ?: range.first
     val end = trip.endDate ?: range.second
     return TripRecap(
@@ -45,8 +46,8 @@ fun tripRecap(
             .map { it.title.trim().lowercase() }
             .filter { it.isNotEmpty() }
             .distinct().size,
-        photos = photos.size,
-        entries = entries.size,
+        photos = photos.count { it.id !in outer.photoIds },
+        entries = entries.count { it.id !in outer.entryIds },
         kilometers = kilometersByMode(
             chronologicalStops(stops, entries, photos), storedModes, trip.defaultTransportMode,
         ),

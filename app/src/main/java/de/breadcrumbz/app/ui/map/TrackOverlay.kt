@@ -5,7 +5,7 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Overlay
 
-/** Ein Abschnitt, der als Spur statt als gestrichelte Linie gezeichnet wird. */
+/** Ein Stück der Route und seine Linienart. */
 data class TrackPath(
     val points: List<GeoPoint>,
     val style: TrackStyle,
@@ -13,8 +13,16 @@ data class TrackPath(
     val subtle: Boolean,
 )
 
-/** Zeichnet Fußspuren und Landstraßen auf die Karte, mit demselben Stift wie die zl. */
-class TrackOverlay(private val paths: List<TrackPath>) : Overlay() {
+/**
+ * Zeichnet alle Reiselinien auf die Karte, mit demselben Stift wie die zl. Auch
+ * die gestrichelten: osmdroid beginnt bei jedem Teilstück einer Linie einen neuen
+ * Strich. Weit herausgezoomt sind die Teilstücke kürzer als ein Strich, und die
+ * Lücken verschwinden.
+ */
+class TrackOverlay(tracks: List<TrackPath>) : Overlay() {
+
+    // Gestrichelte Stücke liegen unter Straßen und Fußspuren.
+    private val paths = tracks.sortedBy { it.style != TrackStyle.DASHED }
 
     private val painter = LegPainter()
     private val screenPaths = paths.map { screenPathOf(it.points) }

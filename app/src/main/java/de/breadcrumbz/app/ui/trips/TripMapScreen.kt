@@ -145,6 +145,7 @@ import de.breadcrumbz.app.domain.util.isParkingReturn
 import de.breadcrumbz.app.domain.util.legCountsTo
 import de.breadcrumbz.app.domain.util.legModes
 import de.breadcrumbz.app.domain.util.outerStopsAfterReorder
+import de.breadcrumbz.app.domain.util.overviewPoints
 import de.breadcrumbz.app.domain.util.realStopId
 import de.breadcrumbz.app.domain.util.routeLegs
 import de.breadcrumbz.app.domain.util.routeVisits
@@ -213,7 +214,6 @@ import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Polyline
 import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import java.text.SimpleDateFormat
@@ -1452,7 +1452,6 @@ fun TripMapScreen(
     // jeder Kartenbewegung. So bleiben die Striche der Reiselinie stabil.
     val legPaths = remember { mutableMapOf<String, List<GeoPoint>>() }
     val trackPaths = remember { mutableListOf<TrackPath>() }
-    val offroadLines = remember { mutableListOf<Polyline>() }
     val storedRoutesChecked = onlinePoints != null
     val routeLines = remember(
         storedRoutesChecked, routeStations, segmentModes, trip?.defaultTransportMode, trip?.routeMode,
@@ -1460,11 +1459,9 @@ fun TripMapScreen(
     ) {
         legPaths.clear()
         trackPaths.clear()
-        offroadLines.clear()
         RouteStyling.build(
             legPaths = legPaths,
             trackPaths = trackPaths,
-            offroadLines = offroadLines,
             segmentRouting = segmentRouting,
             mapView = mapView,
             stops = if (storedRoutesChecked) routeStations else emptyList(),
@@ -2356,29 +2353,27 @@ fun TripMapScreen(
                             view.invalidate()
                         }
 
-                        if (!didCenter && view.height > 0 &&
+                        // Erst wenn alles geladen ist: Einträge und Pins entscheiden,
+                        // welche Fotos zur An- und Abreise gehören.
+                        if (!didCenter && routeReady && view.height > 0 &&
                             (stops.isNotEmpty() || photos.isNotEmpty())
                         ) {
-                            // Beim Öffnen: ganze Reise inkl. An-/Abreise zeigen und
+                            // Beim Öffnen: dieselbe Gesamtansicht wie über den Knopf und
                             // die zl am Anfang lassen (kein Echo der Kartenbewegung).
                             syncLockUntil = System.currentTimeMillis() + 2_000L
                             rawMapCenter = null
-                            zoomToRelevant(view, stops, photos)
+                            overviewPoints(stops, allEntries, photos)
+                                .takeIf { it.isNotEmpty() }?.let { showWholeTrip(view, it) }
                             didCenter = true
                         }
 
                         view.overlays.clear()
                         view.overlays.add(locationOverlay)
 
-                        // Dieselben Polyline-Objekte bleiben erhalten – beim
-                        // Verschieben der Karte werden die Striche nicht neu
-                        // aufgebaut und springen dadurch nicht.
-                        // Die Route liegt unter den Bildern: Fotos sind immer
-                        // sichtbar und bekommen den Tap zuerst.
+                        // Die Linien reagieren auf Tippen; zu sehen sind sie im
+                        // trackOverlay. Es liegt unter den Bildern: Fotos sind
+                        // immer sichtbar und bekommen den Tap zuerst.
                         routeLines.forEach { view.overlays.add(it) }
-                        // Luftlinien-Stücke zwischen Straßen-/Fußspuren.
-                        offroadLines.forEach { view.overlays.add(it) }
-                        // Fußspuren und Reifenspuren statt gestrichelter Linie.
                         view.overlays.add(trackOverlay)
                         // Verkehrsmittel-Symbole, wie in zl und Liste.
                         view.overlays.add(stampOverlay)
@@ -2418,49 +2413,17 @@ fun TripMapScreen(
                     )
                     IconButton(
                         onClick = {
-                            // An-/Abreise-Pins und ihre Inhalte bleiben auf der
-                            // Karte sichtbar, bestimmen aber nicht den Ausschnitt
-                            // der Gesamtansicht.
-                            val outerStopIds = stops.filter { it.isArrivalDeparture }
-                                .map { it.id }.toSet()
-                            val outerEntryIds = buildSet {
-                                stops.filter { it.isArrivalDeparture }
-                                    .mapNotNull { it.entryId }.forEach(::add)
-                                allEntries.filter { it.stopId in outerStopIds }
-                                    .map { it.id }.forEach(::add)
-                            }
-                            val points = buildList {
-                                stops.filterNot { it.isArrivalDeparture }.forEach { stop ->
-                                    add(GeoPoint(stop.latitude, stop.longitude))
-                                }
-                                photos.filter {
-                                    it.stopId !in outerStopIds && it.entryId !in outerEntryIds
-                                }.forEach { photo ->
-                                    val latitude = photo.latitude
-                                    val longitude = photo.longitude
-                                    if (latitude != null && longitude != null) {
-                                        add(GeoPoint(latitude, longitude))
-                                    }
-                                }
-                            }
+                            // An- und Abreise bleiben auf der Karte sichtbar,
+                            // bestimmen aber nicht den Ausschnitt.
+                            val points = overviewPoints(stops, allEntries, photos)
                             if (points.isEmpty()) {
                                 // Ohne Einträge nur so weit raus, dass die Karte
                                 // die Höhe füllt – Mitte ist die aktuelle Position.
                                 zoomOutToCurrent = true
                                 showMyLocation()
                             } else {
-                                // Rand um die äußeren Fotos, damit nichts abgeschnitten wird.
-                                val box = BoundingBox.fromGeoPoints(points)
-                                val latMargin = maxOf((box.latNorth - box.latSouth) * 0.15, 0.02)
-                                val lonMargin = maxOf((box.lonEast - box.lonWest) * 0.15, 0.02)
-                                val padded = BoundingBox(
-                                    (box.latNorth + latMargin).coerceAtMost(85.0),
-                                    (box.lonEast + lonMargin).coerceAtMost(180.0),
-                                    (box.latSouth - latMargin).coerceAtLeast(-85.0),
-                                    (box.lonWest - lonMargin).coerceAtLeast(-180.0),
-                                )
                                 camera.stop()
-                                mapView.zoomToBoundingBox(padded, true, 140)
+                                showWholeTrip(mapView, points)
                             }
                         },
                         modifier = Modifier
@@ -3418,19 +3381,9 @@ private fun fillZoom(mapView: MapView): Double {
     return maxOf(1.0, log2(heightPx / 256.0))
 }
 
-/** Beim Öffnen der Reise alle Pins und platzierten Fotos mit Rand einpassen. */
-private fun zoomToRelevant(view: MapView, stops: List<Stop>, photos: List<Photo>) {
-    val points = buildList {
-        stops.forEach { add(GeoPoint(it.latitude, it.longitude)) }
-        photos.forEach { photo ->
-            val latitude = photo.latitude
-            val longitude = photo.longitude
-            if (latitude != null && longitude != null) {
-                add(GeoPoint(latitude, longitude))
-            }
-        }
-    }
-    if (points.isEmpty()) return
+/** Gesamtansicht: alle Orte aus [overviewPoints] mit Rand einpassen. */
+private fun showWholeTrip(view: MapView, places: List<Pair<Double, Double>>) {
+    val points = places.map { (latitude, longitude) -> GeoPoint(latitude, longitude) }
     val box = BoundingBox.fromGeoPoints(points)
     val latMargin = maxOf((box.latNorth - box.latSouth) * 0.15, 0.02)
     val lonMargin = maxOf((box.lonEast - box.lonWest) * 0.15, 0.02)

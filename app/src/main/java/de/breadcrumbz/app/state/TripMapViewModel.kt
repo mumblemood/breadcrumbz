@@ -33,6 +33,8 @@ import de.breadcrumbz.app.domain.undo.UndoState
 import de.breadcrumbz.app.domain.util.chronologicalStops
 import de.breadcrumbz.app.domain.util.clusterPhotos
 import de.breadcrumbz.app.domain.util.haversineMeters
+import de.breadcrumbz.app.domain.util.insideTripEnd
+import de.breadcrumbz.app.domain.util.outerContent
 import de.breadcrumbz.app.domain.util.PhotoOriginal
 import de.breadcrumbz.app.domain.util.photoMatchesStop
 import de.breadcrumbz.app.domain.util.photoOriginal
@@ -248,14 +250,7 @@ class TripMapViewModel(
     ) { allStops, allEntries, allPhotos ->
         // Alles, was an An-/Abreise-Pins hängt, bleibt auf der Karte sichtbar,
         // gehört aber nicht zur eigentlichen Reise in der Zeitleiste.
-        val outerStopIds = allStops.filter { it.isArrivalDeparture }
-            .map { it.id }.toSet()
-        val outerEntryIds = buildSet {
-            allStops.filter { it.isArrivalDeparture }
-                .mapNotNull { it.entryId }.forEach(::add)
-            allEntries.filter { it.stopId in outerStopIds }
-                .map { it.id }.forEach(::add)
-        }
+        val outer = outerContent(allStops, allEntries, allPhotos)
         // Die Reihenfolge kommt aus den Foto-Daten: Einträge mit automatisch
         // übernommener Zeit richten sich nach dem frühesten Bild des Eintrags.
         // Manuell gesetzte Zeiten bleiben davon unberührt.
@@ -268,13 +263,13 @@ class TripMapViewModel(
                 entry.entryAt ?: entry.createdAt
             }
         }
-        val innerEntries = allEntries.filterNot { it.id in outerEntryIds }
+        val innerEntries = allEntries.filterNot { it.id in outer.entryIds }
         val hosts = pinHosts(allStops, innerEntries, allPhotos)
         buildList {
             // Pins in Einträgen erscheinen nur im Eintrag, nicht noch einmal allein.
             // Ausgeblendete Pins (Häkchen aus) bleiben auf der Karte, fehlen aber hier.
             allStops.filter {
-                it.entryId == null && it.id !in outerStopIds && it.showInTimeline
+                it.entryId == null && it.id !in outer.stopIds && it.showInTimeline
             }.forEach { stop ->
                 add(
                     TimelineItem(
@@ -331,7 +326,7 @@ class TripMapViewModel(
             }
             // Fotos mit Eintrag erscheinen aufgeklappt im Eintrag, nicht doppelt.
             allPhotos.filter { photo ->
-                photo.entryId == null && photo.stopId !in outerStopIds
+                photo.entryId == null && photo.id !in outer.photoIds
             }.forEach { photo ->
                 add(
                     TimelineItem(
@@ -935,15 +930,8 @@ class TripMapViewModel(
                         } ?: "Foto"
                         "Foto · $stamp"
                     }
-                    targetStop = repository.addStop(
-                        tripId = tripId,
-                        title = name,
-                        latitude = photoLatitude,
-                        longitude = photoLongitude,
-                        visitedAt = photoTime,
-                        source = StopSource.PHOTO,
-                    )
-                    autoNameTripFrom(place)
+                    targetStop = addPhotoStop(name, photoLatitude, photoLongitude, photoTime)
+                    if (!targetStop.isArrivalDeparture) autoNameTripFrom(place)
                 }
                 targetStopId = targetStop.id
                 updated = updated.copy(stopId = targetStopId, placeFromPhoto = true)
@@ -1270,7 +1258,7 @@ class TripMapViewModel(
                 repository.observeEntriesForTrip(tripId).first().firstOrNull { it.id == id }
             }
             val targetStop = entry?.stopId?.let { id -> stopsNow.firstOrNull { it.id == id } }
-            autoNameTripFrom(targetStop?.title)
+            autoNameTripFrom(targetStop?.takeIf { !it.isArrivalDeparture }?.title)
             if (targetStop != null && entryId != null) {
                 repository.updateStop(targetStop.copy(entryId = entryId))
             }
@@ -1360,8 +1348,7 @@ class TripMapViewModel(
                     photo.latitude, photo.longitude, photo.capturedAt,
                     candidate.latitude, candidate.longitude, candidate.visitedAt,
                 )
-            } ?: repository.addStop(
-                tripId = tripId,
+            } ?: addPhotoStop(
                 title = placeNameResolver.resolve(latitude, longitude) ?: run {
                     val stamp = photo.capturedAt?.let {
                         SimpleDateFormat("dd.MM. HH:mm", Locale.GERMANY).format(Date(it))
@@ -1370,11 +1357,10 @@ class TripMapViewModel(
                 },
                 latitude = latitude,
                 longitude = longitude,
-                visitedAt = photo.capturedAt,
-                source = StopSource.PHOTO,
+                time = photo.capturedAt,
             )
 
-            autoNameTripFrom(stop.title)
+            if (!stop.isArrivalDeparture) autoNameTripFrom(stop.title)
             repository.updateStop(stop.copy(entryId = entry.id))
             repository.updateEntry(
                 entry.copy(
@@ -1626,6 +1612,34 @@ class TripMapViewModel(
                 )
             }
         }
+    }
+
+    /**
+     * Neuer Foto-Pin. Wurde das Foto unterwegs auf der An- oder Abreise
+     * aufgenommen, gehört er dazu; sonst risse er ihre Strecken auseinander.
+     */
+    private suspend fun addPhotoStop(
+        title: String,
+        latitude: Double,
+        longitude: Double,
+        time: Long?,
+    ): Stop = boundaryLock.withLock {
+        val underway = insideTripEnd(
+            time,
+            repository.observeStops(tripId).first(),
+            repository.observeEntriesForTrip(tripId).first(),
+            repository.observePhotos(tripId).first(),
+        )
+        val stop = repository.addStop(
+            tripId = tripId,
+            title = title,
+            latitude = latitude,
+            longitude = longitude,
+            visitedAt = time,
+            source = StopSource.PHOTO,
+        )
+        if (!underway) return@withLock stop
+        stop.copy(isArrivalDeparture = true).also { repository.updateStop(it) }
     }
 
     /** Markierung weg: Der Pin zählt wieder ganz normal zur Reise. */
@@ -2036,16 +2050,8 @@ class TripMapViewModel(
                 } ?: "Ohne Zeit"
                 val place = placeNameResolver.resolve(latitude, longitude)
                 val title = if (place != null) "$place · Fotos" else "Fotos · $formatted"
-                autoNameTripFrom(place)
-
-                val stop = repository.addStop(
-                    tripId = tripId,
-                    title = title,
-                    latitude = latitude,
-                    longitude = longitude,
-                    visitedAt = capturedAt,
-                    source = StopSource.PHOTO,
-                )
+                val stop = addPhotoStop(title, latitude, longitude, capturedAt)
+                if (!stop.isArrivalDeparture) autoNameTripFrom(place)
                 cluster.forEach { photo -> repository.updatePhoto(photo.copy(stopId = stop.id)) }
                 cluster.mapNotNull { it.entryId }.toSet().forEach { id ->
                     entries.firstOrNull { it.id == id && it.stopId == null }

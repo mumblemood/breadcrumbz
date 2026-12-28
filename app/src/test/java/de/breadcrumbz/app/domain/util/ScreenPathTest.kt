@@ -32,4 +32,13 @@ class ScreenPathTest {
         assertTrue(run.xs.size < 120)
         assertEquals(100f, run.xs.last(), 0.01f)
     }
+
+    @Test
+    fun `sehr lange gerade Linie wird auf das Bild gekuerzt`() {
+        val long = ScreenPath(doubleArrayOf(0.0, 1_000_000.0), doubleArrayOf(5.0, 5.0))
+        val run = long.visibleRuns(0.0, 0.0, 1.0, 5_000.0, 0.0, 5_100.0, 10.0).single()
+        assertEquals(5_000f, run.xs.first(), 0.1f)
+        assertEquals(5_100f, run.xs.last(), 0.1f)
+        assertEquals(5_000.0, run.startLength, 0.1)
+    }
 }
