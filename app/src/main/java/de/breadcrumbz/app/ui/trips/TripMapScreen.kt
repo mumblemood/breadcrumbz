@@ -1,5 +1,6 @@
 package de.breadcrumbz.app.ui.trips
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
@@ -52,6 +53,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -614,6 +620,12 @@ fun TripMapScreen(
     var appliedOverlayMode by remember { mutableStateOf<OverlayMode?>(null) }
     var appliedTheme by remember { mutableStateOf<AppTheme?>(null) }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val undoState by viewModel.undoState.collectAsStateWithLifecycle()
+    val undoMessages = remember { SnackbarHostState() }
+    // Nach einer neuen Änderung gibt es nichts mehr zu wiederholen.
+    LaunchedEffect(undoState.redoLabel) {
+        if (undoState.redoLabel == null) undoMessages.currentSnackbarData?.dismiss()
+    }
 
     val thumbnails = rememberThumbnails(viewModel, photos)
     // Stabile Lambda: sonst wird die Zeitleiste bei jeder Recomposition neu vermessen.
@@ -710,6 +722,35 @@ fun TripMapScreen(
 
     LaunchedEffect(trip?.id, trip?.title) {
         if (!editingTitle) titleDraft = trip?.title.orEmpty()
+    }
+
+    /** Letzte Änderung zurücknehmen ([again] = wiederholen) und sagen, was es war. */
+    fun stepBack(again: Boolean = false) {
+        scope.launch {
+            val label = try {
+                if (again) viewModel.redo() else viewModel.undo()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                Toast.makeText(
+                    context,
+                    "Das hat nicht geklappt. Es wurde nichts geändert.",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                return@launch
+            } ?: return@launch
+            // Fotos oder Pins können gerade verschwunden sein.
+            focusKey = null
+            highlightedPhotoId = null
+            stackPhotoIds = emptyList()
+            undoMessages.currentSnackbarData?.dismiss()
+            val answer = undoMessages.showSnackbar(
+                message = if (again) "Wiederholt: $label" else "Rückgängig gemacht: $label",
+                actionLabel = if (again) "Rückgängig" else "Wiederholen",
+                duration = SnackbarDuration.Short,
+            )
+            if (answer == SnackbarResult.ActionPerformed) stepBack(!again)
+        }
     }
 
     BackHandler {
@@ -1988,6 +2029,16 @@ fun TripMapScreen(
 
     Scaffold(
         modifier = modifier,
+        snackbarHost = {
+            SnackbarHost(undoMessages) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = PaperCard,
+                    contentColor = Ink,
+                    actionColor = Ink,
+                )
+            }
+        },
         topBar = {
             if (!placing) TopAppBar(
                 title = {
@@ -2036,6 +2087,14 @@ fun TripMapScreen(
                     }
                 },
                 actions = {
+                    if (undoState.undoLabel != null) {
+                        IconButton(onClick = { stepBack() }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_undo),
+                                contentDescription = "Rückgängig: ${undoState.undoLabel}",
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = {
                             if (!listView) {
@@ -2080,6 +2139,24 @@ fun TripMapScreen(
                             expanded = tripMenuExpanded,
                             onDismissRequest = { tripMenuExpanded = false },
                         ) {
+                          undoState.undoLabel?.let { label ->
+                            DropdownMenuItem(
+                                text = { Text("Rückgängig: $label") },
+                                onClick = {
+                                    tripMenuExpanded = false
+                                    stepBack()
+                                },
+                            )
+                          }
+                          undoState.redoLabel?.let { label ->
+                            DropdownMenuItem(
+                                text = { Text("Wiederholen: $label") },
+                                onClick = {
+                                    tripMenuExpanded = false
+                                    stepBack(again = true)
+                                },
+                            )
+                          }
                           if (recap != null) {
                             DropdownMenuItem(
                                 text = { Text("Reise-Rückblick") },
