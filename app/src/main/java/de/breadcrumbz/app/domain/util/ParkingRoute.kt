@@ -55,7 +55,8 @@ fun routeVisits(
             }
             val end = ordered[index]
             // Wer zu Fuß abreist, kommt nicht zum Parkplatz zurück.
-            val leaves = index == ordered.lastIndex && end.isArrivalDeparture
+            val leaves = end.isArrivalDeparture &&
+                (index == ordered.lastIndex || !stop.isArrivalDeparture)
             val distance = haversineMeters(
                 end.latitude, end.longitude, stop.latitude, stop.longitude,
             )
@@ -63,9 +64,10 @@ fun routeVisits(
                 result.add(
                     stop.copy(
                         id = stop.id + RETURN_SUFFIX,
-                        // Kein Eintrag, kein Punkt in der zl, keine An-/Abreise.
+                        // Kein Eintrag, kein Punkt in der zl. An-/Abreise nur,
+                        // wenn die ganze Wanderung dazugehört.
                         entryId = null,
-                        isArrivalDeparture = false,
+                        isArrivalDeparture = stop.isArrivalDeparture && end.isArrivalDeparture,
                         showInTimeline = false,
                         isParking = false,
                     ),

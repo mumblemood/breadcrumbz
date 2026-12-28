@@ -83,7 +83,9 @@ import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.util.besideThreads
 import de.breadcrumbz.app.domain.util.pictureCenters
 import de.breadcrumbz.app.domain.util.isParkingReturn
+import de.breadcrumbz.app.domain.util.outerLegs
 import de.breadcrumbz.app.domain.util.segmentKey
+import de.breadcrumbz.app.domain.util.tripEnds
 import de.breadcrumbz.app.domain.util.stopPositions
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.TimelineItem
@@ -543,9 +545,15 @@ fun AdventureTimeline(
     // Gerade ein-/ausgeklappt: dieser Eintrag bleibt dabei auf der Stelle stehen.
     var toggledKey by remember { mutableStateOf<String?>(null) }
 
+    // Jede weitere Strecke der An- und Abreise braucht am Rand eigenen Platz,
+    // sonst liegen ihre Symbole übereinander und sind nicht zu treffen.
+    val ends = remember(stops) { tripEnds(stops) }
+    val extraLegPx = with(density) { 44.dp.toPx() }
+    val leadPx = (ends.arrival.size - 1).coerceAtLeast(0) * extraLegPx
+    val trailPx = (ends.departure.size - 1).coerceAtLeast(0) * extraLegPx
     val points = remember(
         items, pinCounts, dayLabels, photosByEntry, entryBodies, photoBitmap, stopKm,
-        photoHeightPx, photoCaptionHeightPx, startPx,
+        photoHeightPx, photoCaptionHeightPx, startPx, leadPx,
         typography, textMeasurer, itemGapPx, photoVisualExtraPx,
     ) {
         val result = mutableListOf<TimelinePoint>()
@@ -673,7 +681,7 @@ fun AdventureTimeline(
                 )
             }
         }
-        var cursor = startPx
+        var cursor = startPx + leadPx
         // Der erste Eintrag eines Tages rückt nah an das senkrechte Datum.
         val dayGapPx = with(density) { 6.dp.toPx() }
         // Zwischen zwei Tagen etwas mehr Luft, damit Eintrags- und Tagesrahmen
@@ -711,7 +719,7 @@ fun AdventureTimeline(
 
     // Rechts bleibt Platz für das Schild mit der Gesamtstrecke.
     val contentWidthPx = (points.lastOrNull()?.let { it.x + it.slot / 2f } ?: startPx) +
-        with(density) { (if (points.isNotEmpty()) 130.dp else 56.dp).toPx() }
+        with(density) { (if (points.isNotEmpty()) 130.dp else 56.dp).toPx() } + trailPx
     val contentWidth = with(density) { contentWidthPx.toDp() }
 
     val waveAmpPx = with(density) { WAVE_DP.dp.toPx() }
@@ -817,14 +825,13 @@ fun AdventureTimeline(
                 spans.add(Span(right, style, subtle))
             }
         }
+        val outer = outerLegs(stops)
         val styles = stops.zipWithNext().map { (from, to) ->
             segmentStyles[segmentKey(from.id, to.id)] ?: defaultStyle
         }
         stopXs.firstOrNull()?.let { addSpan(it, styles.firstOrNull() ?: defaultStyle, false) }
         styles.forEachIndexed { index, style ->
-            val subtle = (index == 0 && hasAnreiseLine) ||
-                (index == styles.lastIndex && hasAbreiseLine)
-            addSpan(stopXs[index + 1], style, subtle)
+            addSpan(stopXs[index + 1], style, index in outer)
         }
         addSpan(lineEndX, styles.lastOrNull() ?: defaultStyle, false)
 

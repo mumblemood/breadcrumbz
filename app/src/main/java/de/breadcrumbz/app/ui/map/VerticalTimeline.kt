@@ -61,6 +61,7 @@ import de.breadcrumbz.app.domain.util.TimelineRow
 import de.breadcrumbz.app.domain.util.pairRows
 import de.breadcrumbz.app.domain.util.rowLegs
 import de.breadcrumbz.app.domain.util.isParkingReturn
+import de.breadcrumbz.app.domain.util.outerLegs
 import de.breadcrumbz.app.domain.util.segmentKey
 import de.breadcrumbz.app.ui.theme.Copper
 import de.breadcrumbz.app.ui.theme.Ink
@@ -129,14 +130,12 @@ fun VerticalTimeline(
     val pinCounts = remember(pinHosts) { pinHosts.values.groupingBy { it }.eachCount() }
     val painter = remember { LegPainter() }
     val legs = remember(rows, stops, pinHosts) { rowLegs(rows, stops, pinHosts) }
+    val outer = remember(stops) { outerLegs(stops) }
     fun keyOf(leg: Int) = segmentKey(stops[leg].id, stops[leg + 1].id)
     fun lineOf(leg: Int?) = LegLine(
         style = leg?.let { segmentStyles[keyOf(it)] } ?: defaultStyle,
         // An- und Abreise sind wie auf der Karte dünner und blasser.
-        subtle = leg != null && (
-            (leg == 0 && stops.first().isArrivalDeparture) ||
-                (leg == stops.size - 2 && stops.last().isArrivalDeparture)
-            ),
+        subtle = leg != null && leg in outer,
     )
     Box(modifier = modifier.background(MaterialTheme.colorScheme.surface)) {
         LazyColumn(

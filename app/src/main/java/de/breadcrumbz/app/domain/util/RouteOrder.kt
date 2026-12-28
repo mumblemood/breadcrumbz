@@ -83,9 +83,8 @@ fun fittingTimeForNewStop(
     // Kandidaten: Position i = vor ordered[i]; ordered.size = ganz ans Ende.
     var bestPosition = ordered.size
     var bestCost = Double.MAX_VALUE
-    for (position in 0..ordered.size) {
-        if (position == 0 && (first.isArrivalDeparture && ordered.size > 1)) continue
-        if (position == ordered.size && last.isArrivalDeparture && ordered.size > 1) continue
+    val ends = tripEnds(ordered)
+    for (position in ends.arrival.size..ordered.size - ends.departure.size) {
         val cost = when (position) {
             0 -> distance(first)
             ordered.size -> distance(last)
