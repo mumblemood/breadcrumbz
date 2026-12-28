@@ -19,6 +19,7 @@ android {
         // Installation). Sichtbar ist nur versionName: jeder Build +0.01.
         versionCode = 99
         versionName = "0.82"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // Fester Test-Schlüssel: jeder Build bekommt dadurch dieselbe Signatur.
