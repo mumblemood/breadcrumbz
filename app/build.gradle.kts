@@ -19,7 +19,6 @@ android {
         // Installation). Sichtbar ist nur versionName: jeder Build +0.01.
         versionCode = 101
         versionName = "0.84"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // Fester Test-Schlüssel: jeder Build bekommt dadurch dieselbe Signatur.
@@ -96,9 +95,6 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test.ext:junit:1.1.5")
-    androidTestImplementation("androidx.test:runner:1.5.2")
-    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
     // Android liefert org.json in lokalen Tests nur als leere Hülle.
     testImplementation("org.json:json:20240303")
 }
