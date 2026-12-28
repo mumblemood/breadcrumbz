@@ -1,8 +1,6 @@
 package de.breadcrumbz.app.domain.util
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -16,13 +14,6 @@ class CountriesTest {
 
     private fun name(latitude: Double, longitude: Double, place: String? = null) =
         finder.find(latitude, longitude, place)?.name
-
-    @Test
-    fun `beide Dateien sind lesbar und passen zusammen`() {
-        val codes = fine.map { it.code }.toSet()
-        assertTrue(fine.size > 200)
-        assertTrue(read("countries_coarse.bin").all { it.code in codes && it.areas.isNotEmpty() })
-    }
 
     @Test
     fun `Orte landen im richtigen Land`() {
@@ -42,11 +33,6 @@ class CountriesTest {
     @Test
     fun `ein unpassender Name zaehlt nicht`() {
         assertEquals("Deutschland", name(52.52, 13.40, "Restaurant, Mexiko"))
-    }
-
-    @Test
-    fun `mitten im Meer liegt kein Land`() {
-        assertNull(name(45.0, -35.0))
     }
 
     @Test

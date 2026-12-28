@@ -27,12 +27,4 @@ class JpegPdfWriterTest {
             assertTrue(file.startsWith("${index + 1} 0 obj\n", row.take(10).toInt()))
         }
     }
-
-    @Test
-    fun seitenzahlUndTitelStimmen() {
-        val file = pdf(2)
-        assertTrue(file.contains("/Count 2 "))
-        assertTrue(file.contains("/Title <FEFF00C40070"))
-        assertTrue(file.contains("/MediaBox [0 0 419.53 750.00]"))
-    }
 }

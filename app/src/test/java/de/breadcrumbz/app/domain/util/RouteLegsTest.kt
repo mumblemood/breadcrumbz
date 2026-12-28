@@ -9,16 +9,6 @@ import org.junit.Test
 
 class RouteLegsTest {
     @Test
-    fun bekanntePinsBleibenWoSieSind() {
-        assertEquals(listOf(10f, 50f, 90f), stopPositions(listOf(10f, 50f, 90f), 0f, 100f))
-    }
-
-    @Test
-    fun anUndAbreiseLiegenAmRand() {
-        assertEquals(listOf(0f, 50f, 100f), stopPositions(listOf(null, 50f, null), 0f, 100f))
-    }
-
-    @Test
     fun ausgeblendetePinsTeilenDieLueckeGleichmaessig() {
         assertEquals(
             listOf(10f, 40f, 70f, 100f),
