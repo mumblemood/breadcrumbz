@@ -62,4 +62,23 @@ class PageDecorTest {
         val decorated = old.copy(pageDecor = PageDecor(listOf(sticker)).encode())
         assertEquals(decorated, JSONObject(decorated.toJson().toString()).toEntry())
     }
+
+    @Test
+    fun emojisWerdenEinzelnUndGanzErkannt() {
+        val family = "👨‍👩‍👧"
+        assertEquals(
+            listOf("🌋", "❤️", "👍🏽", family, "🇩🇪", "🇮🇩", "1️⃣", "🏴󠁧󠁢󠁳󠁣󠁴󠁿"),
+            emojisIn("Hallo 🌋❤️ 12👍🏽$family🇩🇪🇮🇩 1️⃣ ok🏴󠁧󠁢󠁳󠁣󠁴󠁿!"),
+        )
+        assertEquals(emptyList<String>(), emojisIn("Nur Text, Ä 100 % #1"))
+    }
+
+    @Test
+    fun emojiStickerWirdGespeichert() {
+        val decor = PageDecor(listOf(PageItem(id = "e", sticker = emojiStickerName("🌋"), size = 120f)), 1000f)
+        val read = PageDecor.decode(decor.encode())
+        assertEquals(decor, read)
+        assertEquals("🌋", emojiOfSticker(read.items[0].sticker!!))
+        assertEquals(null, emojiOfSticker("sun"))
+    }
 }
