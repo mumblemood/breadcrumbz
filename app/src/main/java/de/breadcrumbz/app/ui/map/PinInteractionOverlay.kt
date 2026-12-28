@@ -12,10 +12,10 @@ import org.osmdroid.views.overlay.Overlay
 import kotlin.math.abs
 
 /**
- * Pins entstehen durch zwei Sekunden Halten auf freier Fläche. Ein Tippen wählt
- * einen Pin aus; ein Tippen ins Leere hebt die Auswahl auf. Nur der ausgewählte
- * Pin lässt sich nach zwei Sekunden Halten ziehen. Während eines Pinch-Zooms
- * passiert gar nichts.
+ * Zwei Sekunden Halten auf freier Fläche schlägt dort einen neuen Pin vor;
+ * gespeichert wird er erst nach Bestätigung. Ein Tippen wählt einen Pin aus;
+ * ein Tippen ins Leere hebt die Auswahl auf. Nur der ausgewählte Pin lässt sich
+ * nach zwei Sekunden Halten ziehen. Während eines Pinch-Zooms passiert gar nichts.
  */
 class PinInteractionOverlay(
     private val markers: Map<String, Marker>,
@@ -64,8 +64,12 @@ class PinInteractionOverlay(
 
     private val create = Runnable {
         val geo = downGeo
+        // Wird diese Ebene mitten in der Berührung ersetzt (z. B. weil Fotos
+        // nachladen), erfährt sie nichts mehr von Wischen oder Loslassen. Dann
+        // darf ihre alte Wartezeit keinen Pin mehr auslösen.
+        val stillOnMap = mapViewRef?.overlays?.contains(this@PinInteractionOverlay) == true
         if (pendingCreate && allowCreate && geo != null && !multiTouch &&
-            !ignoreTapsUntilRelease
+            !ignoreTapsUntilRelease && stillOnMap
         ) {
             pendingCreate = false
             createdStop = true
