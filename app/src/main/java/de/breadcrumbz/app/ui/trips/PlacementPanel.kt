@@ -211,37 +211,54 @@ fun PlacementConfirmBar(
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
-    confirmLabel: String = "📍  Hier setzen",
+    title: String? = null,
 ) {
-    Row(
+    Column(
         modifier = modifier
             .widthIn(max = 420.dp)
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            "Abbrechen",
-            color = PanelInk,
-            style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier
-                .background(PanelPaper, RoundedCornerShape(24.dp))
-                .border(2.dp, PanelInk, RoundedCornerShape(24.dp))
-                .clickable(onClick = onCancel)
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-        )
-        Text(
-            confirmLabel,
-            color = Color.White,
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .weight(1f)
-                .background(NeedleRed, RoundedCornerShape(24.dp))
-                .border(2.dp, PanelInk, RoundedCornerShape(24.dp))
-                .clickable(onClick = onConfirm)
-                .padding(vertical = 14.dp),
-        )
+        if (title != null) {
+            Text(
+                title,
+                color = PanelInk,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier
+                    .background(PanelPaper, RoundedCornerShape(12.dp))
+                    .border(1.dp, PanelInk, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Abbrechen",
+                color = PanelInk,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier
+                    .background(PanelPaper, RoundedCornerShape(24.dp))
+                    .border(2.dp, PanelInk, RoundedCornerShape(24.dp))
+                    .clickable(onClick = onCancel)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+            )
+            Text(
+                "📍  Hier setzen",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .background(NeedleRed, RoundedCornerShape(24.dp))
+                    .border(2.dp, PanelInk, RoundedCornerShape(24.dp))
+                    .clickable(onClick = onConfirm)
+                    .padding(vertical = 14.dp),
+            )
+        }
     }
 }

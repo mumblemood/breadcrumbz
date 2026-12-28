@@ -675,10 +675,15 @@ class TripMapViewModel(
     }
 
     /**
-     * Neuer Pin aus der Zeitleiste oder über „+“. Er wird sofort gespeichert;
-     * der Ortsname kommt nach, sobald er bekannt ist.
+     * Neuer Pin aus der Zeitleiste, über „+“ oder von der Karte. Er wird sofort
+     * gespeichert; der Ortsname kommt nach, sobald er bekannt ist.
      */
-    private fun createPin(latitude: Double, longitude: Double, time: Long?) {
+    private fun createPin(
+        latitude: Double,
+        longitude: Double,
+        time: Long?,
+        openWindow: Boolean = true,
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
             val stopsNow = repository.observeStops(tripId).first()
             val stop = repository.addStop(
@@ -695,7 +700,7 @@ class TripMapViewModel(
                 ),
                 source = StopSource.MANUAL,
             )
-            _createdStopId.value = stop.id
+            if (openWindow) _createdStopId.value = stop.id
             autoNameTripFrom(renameStopFromPlace(stop.id, latitude, longitude))
         }
     }
@@ -754,15 +759,24 @@ class TripMapViewModel(
         }
     }
 
-    /** Langes Drücken: Foto platzieren, Eintrag verorten oder neuen Punkt setzen. */
-    fun onMapLongPress(latitude: Double, longitude: Double) {
+    /**
+     * Langes Drücken im Ort-Modus: Foto, Eintrag oder Pin kommt genau dorthin.
+     * false = es wartet nichts; dann fragt die Karte erst nach, bevor ein neuer
+     * Pin entsteht (siehe [addPinFromMap]).
+     */
+    fun onMapLongPress(latitude: Double, longitude: Double): Boolean {
         when {
             _pendingPin.value != null -> confirmPlacement(latitude, longitude)
             _pendingEntryId.value != null -> placeEntry(_pendingEntryId.value!!, latitude, longitude)
             _pendingPhotoId.value != null -> placePhoto(_pendingPhotoId.value!!, latitude, longitude)
-            else -> addStop(latitude, longitude)
+            else -> return false
         }
+        return true
     }
+
+    /** Bestätigter neuer Pin nach langem Halten auf der Karte. */
+    fun addPinFromMap(latitude: Double, longitude: Double) =
+        createPin(latitude, longitude, time = null, openWindow = false)
 
     /**
      * Fotos werden einem geöffneten Eintrag hinzugefügt. Zeit und Ort kommen
@@ -1524,31 +1538,6 @@ class TripMapViewModel(
     fun deleteStop(stopId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             repository.deleteStop(stopId)
-        }
-    }
-
-    private fun addStop(latitude: Double, longitude: Double) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val number = stops.value.size + 1
-            val name = placeNameResolver.resolve(latitude, longitude)
-            // Der neue Pin bekommt gleich eine passende Zeit: so sortiert er
-            // sich an der richtigen Stelle der Route ein.
-            val visitedAt = fittingTimeForNewStop(
-                latitude = latitude,
-                longitude = longitude,
-                stops = repository.observeStops(tripId).first(),
-                entries = repository.observeEntriesForTrip(tripId).first(),
-                photos = repository.observePhotos(tripId).first(),
-            )
-            repository.addStop(
-                tripId = tripId,
-                title = name ?: "Wegpunkt $number",
-                latitude = latitude,
-                longitude = longitude,
-                visitedAt = visitedAt,
-                source = StopSource.MANUAL,
-            )
-            autoNameTripFrom(name)
         }
     }
 
