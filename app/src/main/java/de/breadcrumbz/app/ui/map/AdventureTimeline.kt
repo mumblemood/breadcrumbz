@@ -82,6 +82,7 @@ import de.breadcrumbz.app.R
 import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.util.besideThreads
 import de.breadcrumbz.app.domain.util.pictureCenters
+import de.breadcrumbz.app.domain.util.pinCarriers
 import de.breadcrumbz.app.domain.util.isParkingReturn
 import de.breadcrumbz.app.domain.util.outerLegs
 import de.breadcrumbz.app.domain.util.segmentKey
@@ -165,6 +166,8 @@ private data class TimelinePoint(
     val wave: Float = 0f,
     /** Mitten der Bilder eines Eintrags: dort hängt jedes an der Linie. */
     val photoXs: List<Float> = emptyList(),
+    /** Pin über diesem Element: der eigene oder der, an dem das lose Foto hängt. */
+    val pin: TimelineItem? = null,
 ) {
     /** Stelle des Pins auf der Linie: mittig über dem ersten Bild. */
     val hangX: Float get() = photoXs.firstOrNull() ?: x
@@ -584,7 +587,11 @@ fun AdventureTimeline(
                     slot = daySlotPx,
                 ),
             )
-            dayItems.forEach { item ->
+            // Ein Pin mit eigenem Bild steht nicht allein davor: Das Bild hängt
+            // direkt darunter. Ein Eintrag an diesem Ort zeigt ihn selbst.
+            val carriers = pinCarriers(dayItems)
+            val pinsByCarrier = dayItems.filter { it.id in carriers }.associateBy { carriers[it.id] }
+            dayItems.filter { it.id !in carriers }.forEach { item ->
                 val kind = when (item.kind) {
                     TimelineKind.STOP -> 1
                     TimelineKind.ENTRY -> 2
@@ -677,6 +684,7 @@ fun AdventureTimeline(
                         textWidthPx = textWidth,
                         photoWidthsPx = photoWidths,
                         cardContentPx = rawSlot,
+                        pin = if (kind == 3) pinsByCarrier[item.id] else item,
                     ),
                 )
             }
@@ -752,7 +760,8 @@ fun AdventureTimeline(
         stopPositions(
             known = stops.map { stop ->
                 val entryId = pinHosts[stop.id] ?: stop.entryId
-                val point = points.firstOrNull { it.item?.stopId == stop.id }
+                val point = points.firstOrNull { it.pin?.stopId == stop.id }
+                    ?: points.firstOrNull { it.item?.stopId == stop.id }
                     ?: entryId?.let { id -> points.firstOrNull { it.entryId == id } }
                 point?.hangX
             },
@@ -962,7 +971,12 @@ fun AdventureTimeline(
         } else {
             externalKey
         }
-        val index = points.indexOfFirst { it.key == targetKey }
+        val index = points.indexOfFirst { it.key == targetKey || it.pin?.id == targetKey }
+            .takeIf { it >= 0 }
+            // Pin, den sein Eintrag mit anzeigt.
+            ?: points.indexOfFirst {
+                it.pin?.stopId != null && "stop-${it.pin.stopId}" == targetKey
+            }
         if (index >= 0) {
             val maxScroll = (contentWidthPx - viewportPx).coerceAtLeast(0f).roundToInt()
             val target = (points[index].x - viewportPx / 2f)
@@ -1459,18 +1473,18 @@ fun AdventureTimeline(
                     // über seinem Bild.
                     val pinX = point.x + (point.hangX - point.x) * cardScale
 
-                    // Genau ein Pin je Ereignis: Eintrag oder einzelner Pin.
-                    // Fotos bekommen keinen eigenen Pin mehr.
-                    if (point.kind == 1 || point.kind == 2) {
+                    // Genau ein Pin je Ereignis: Eintrag, einzelner Pin oder das
+                    // erste Foto, das an einem Pin hängt.
+                    point.pin?.let { pin ->
                         Icon(
                             painter = painterResource(
-                                if (item?.stopId in parkingIds) {
+                                if (pin.stopId in parkingIds) {
                                     R.drawable.ic_parking_marker
                                 } else {
                                     R.drawable.ic_stop_marker
                                 },
                             ),
-                            contentDescription = item?.title?.ifBlank { null }
+                            contentDescription = pin.title.ifBlank { null }
                                 ?.let { "Pin: $it" } ?: "Pin",
                             tint = Color.Unspecified,
                             modifier = Modifier
@@ -1480,7 +1494,7 @@ fun AdventureTimeline(
                                 )
                                 .size(34.dp)
                                 .clickable {
-                                    point.item?.stopId?.let(onPinClick)
+                                    pin.stopId?.let(onPinClick)
                                 }
                                 .scale(if (highlighted) 1.15f else 1f),
                         )
@@ -1684,7 +1698,7 @@ fun AdventureTimeline(
                                             transformOrigin = hangingOrigin(cardY - lineY)
                                         }
                                         // Bis in die Mitte des oberen weißen Rands.
-                                        .hangingThread(cardY - lineY, into = 2.dp, dot = true)
+                                        .hangingThread(cardY - lineY, into = 2.dp, dot = point.pin == null)
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(PhotoPaper)
                                         .border(
