@@ -163,3 +163,25 @@ private fun meters(a: LoopStation, b: LoopStation): Double =
 
 private const val METERS_PER_DEGREE = 111_320.0
 private const val MAX_ROUNDS = 40
+
+/**
+ * Die ganze Reise als ruhige Linien für kleine Vorschaukarten: verworrene
+ * Städte als Bogen, alles dazwischen von Pin zu Pin.
+ */
+fun calmLines(stations: List<LoopStation>): List<List<LoopStation>> {
+    val loops = cityLoops(stations) { true }
+    val inCity = loops.flatMap { it.legs }.toSet()
+    val lines = loops.map { loop -> loop.line.map { LoopStation(it.latitude, it.longitude) } }.toMutableList()
+    var from = 0
+    while (from < stations.size - 1) {
+        if (from in inCity) {
+            from++
+            continue
+        }
+        var to = from + 1
+        while (to < stations.size - 1 && to !in inCity) to++
+        lines.add(stations.subList(from, to + 1))
+        from = to
+    }
+    return lines
+}
