@@ -6,7 +6,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-VERSION=$(sed -n 's/.*versionName = "0.89"]*\)".*/\1/p' "$ROOT/app/build.gradle.kts" | head -n 1)
+VERSION=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' "$ROOT/app/build.gradle.kts" | head -n 1)
 CODE=$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' "$ROOT/app/build.gradle.kts" | head -n 1)
 MAJOR=$(printf '%s' "$VERSION" | cut -d. -f1)
 MINOR=$(printf '%s' "$VERSION" | cut -d. -f2)

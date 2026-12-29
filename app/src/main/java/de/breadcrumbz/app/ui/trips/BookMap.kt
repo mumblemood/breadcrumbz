@@ -242,11 +242,13 @@ internal class DayTag(val first: Int, val last: Int, val kilometers: Double, val
 /**
  * Fasst aufeinanderfolgende Tage zusammen, deren Schilder sich sonst verdecken
  * würden – immer zuerst die beiden, die am dichtesten beieinander liegen.
+ * Tage ohne Pin zählen zum Ort davor: Dort ist man geblieben.
  */
-internal fun dayTags(days: List<TripDay>, view: BookView): List<DayTag> {
-    val tags = days.map { day ->
+internal fun dayTags(days: List<TripDay>, length: Int?, view: BookView): List<DayTag> {
+    val tags = days.mapIndexed { index, day ->
         val point = view.point(day.end.latitude, day.end.longitude)
-        DayTag(day.number, day.number, day.kilometers, point.x, point.y)
+        val last = days.getOrNull(index + 1)?.let { it.number - 1 } ?: length ?: day.number
+        DayTag(day.number, maxOf(day.number, last), day.kilometers, point.x, point.y)
     }.toMutableList()
     while (tags.size > 1) {
         val gap = { at: Int -> hypot(tags[at].x - tags[at + 1].x, tags[at].y - tags[at + 1].y) }
@@ -264,13 +266,14 @@ private const val MAX_TAGS = 40
 
 /**
  * Schilder mit Tag und Kilometern neben der Route. Jedes sucht sich rund um
- * sein Tagesziel den Platz, an dem es am wenigsten verdeckt; der Falz in der
- * Mitte ([fold]) und [blocked] bleiben frei.
+ * sein Tagesziel den Platz, an dem es am wenigsten von der Route ([line])
+ * verdeckt; der Falz in der Mitte ([fold]) und [blocked] bleiben frei.
  */
 internal fun drawDayTags(
     canvas: Canvas,
     tags: List<DayTag>,
     view: BookView,
+    line: List<LinePoint>,
     fold: Float,
     blocked: List<RectF>,
     titlePaint: TextPaint,
@@ -281,10 +284,17 @@ internal fun drawDayTags(
     val taken = (blocked + RectF(fold - 26f, 0f, fold + 26f, view.height)).toMutableList()
     val dots = tags.map { RectF(it.x - 9f, it.y - 9f, it.x + 9f, it.y + 9f) }
 
+    // Ein Punkt je Stück Weg genügt, um zu merken, ob ein Schild die Route verdeckt.
+    val way = mutableListOf<LinePoint>()
+    line.forEach { point ->
+        val last = way.lastOrNull()
+        if (last == null || hypot(point.x - last.x, point.y - last.y) >= 8f) way.add(point)
+    }
+
     val placed = tags.map { tag ->
-        val way = if (tag.kilometers >= 0.1) kilometerText(tag.kilometers) else null
-        val width = maxOf(title.measureText(tag.title), way?.let(distance::measureText) ?: 0f) + 24f
-        val height = if (way != null) 62f else 40f
+        val distanceText = if (tag.kilometers >= 0.1) kilometerText(tag.kilometers) else null
+        val width = maxOf(title.measureText(tag.title), distanceText?.let(distance::measureText) ?: 0f) + 24f
+        val height = if (distanceText != null) 62f else 40f
         val spots = listOf(24f, 58f, 100f).flatMap { reach ->
             SIDES.map { (sideX, sideY) ->
                 val x = tag.x + sideX * (reach + width / 2f)
@@ -296,30 +306,31 @@ internal fun drawDayTags(
             val covered = taken.sumOf { overlap(it, spot) } + 2.0 * dots.sumOf { overlap(it, spot) }
             val inside = RectF(MARGIN, MARGIN, view.width - MARGIN, view.height - MARGIN)
             val outside = spot.width().toDouble() * spot.height() - overlap(inside, spot)
+            val hiddenRoute = way.count { spot.contains(it.x, it.y) }
             // Bei gleichem Platz gewinnt der nächste.
-            covered + 3.0 * outside + index * 6.0
+            covered + 400.0 * hiddenRoute + 3.0 * outside + index * 6.0
         }.value
         taken.add(best)
-        Triple(tag, best, way)
+        Triple(tag, best, distanceText)
     }
 
-    val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = TAG_INK
         strokeWidth = 2f
     }
     val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = TAG_PAPER }
-    val edge = Paint(line).apply { style = Paint.Style.STROKE }
+    val edge = Paint(ink).apply { style = Paint.Style.STROKE }
     placed.forEach { (tag, spot, _) ->
         val x = tag.x.coerceIn(spot.left, spot.right)
         val y = tag.y.coerceIn(spot.top, spot.bottom)
-        canvas.drawLine(tag.x, tag.y, x, y, line)
-        canvas.drawCircle(tag.x, tag.y, 5f, line)
+        canvas.drawLine(tag.x, tag.y, x, y, ink)
+        canvas.drawCircle(tag.x, tag.y, 5f, ink)
     }
-    placed.forEach { (tag, spot, way) ->
+    placed.forEach { (tag, spot, distanceText) ->
         canvas.drawRoundRect(spot, 7f, 7f, fill)
         canvas.drawRoundRect(spot, 7f, 7f, edge)
         canvas.drawText(tag.title, spot.centerX(), spot.top + 29f, title)
-        if (way != null) canvas.drawText(way, spot.centerX(), spot.bottom - 11f, distance)
+        if (distanceText != null) canvas.drawText(distanceText, spot.centerX(), spot.bottom - 11f, distance)
     }
 }
 

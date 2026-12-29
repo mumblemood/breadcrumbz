@@ -141,7 +141,7 @@ internal class DiaryExporter(
             if (route == null) {
                 add(renderer.titlePage(trip.title, period(ordered), cover, weatherCredit, height))
             } else {
-                val coverView = renderer.coverView(route, withPhoto = cover != null)
+                val coverView = renderer.coverView(trip.title, period(ordered), route, withPhoto = cover != null)
                 val coverMap = tiles.load(coverView, pixels)
                 val credit = listOfNotNull(MAP_CREDIT, weatherCredit).joinToString(" · ")
                 add(renderer.mapCover(trip.title, period(ordered), cover, credit, coverView, coverMap, route))

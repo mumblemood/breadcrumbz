@@ -133,18 +133,11 @@ internal class DiaryPdfRenderer(
         drawPreviewRoute(canvas, view, route.runs, unit = 2f)
 
         val center = BOOK_PAGE_WIDTH / 2f
-        val name = title.ifBlank { "Reisetagebuch" }
-        val paint = TextPaint(titlePaint).apply { textSize *= 1.7f }
-        val block = StaticLayout.Builder.obtain(name, 0, name.length, paint, 580)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setIncludePad(false)
-            .setMaxLines(2)
-            .setEllipsize(TextUtils.TruncateAt.END)
-            .build()
-        val card = RectF(80f, 84f, BOOK_PAGE_WIDTH - 80f, 84f + 46f + block.height + if (period != null) 58f else 24f)
+        val block = coverTitle(title)
+        val card = coverCard(block, period)
         drawPlate(canvas, card)
         canvas.withSave {
-            translate(center - 290f, card.top + 40f)
+            translate(center - COVER_TITLE_WIDTH / 2f, card.top + 40f)
             block.draw(this)
         }
         if (period != null) {
@@ -164,13 +157,32 @@ internal class DiaryPdfRenderer(
         drawCredit(canvas, credit, center, BOOK_PAGE_WIDTH * SHEET_RATIO)
     }
 
+    /** Titel für das Titelbild: möglichst eine Zeile, sonst zwei. */
+    private fun coverTitle(title: String): StaticLayout {
+        val name = title.ifBlank { "Reisetagebuch" }
+        val paint = TextPaint(titlePaint).apply { textSize *= 1.7f }
+        val width = paint.measureText(name)
+        if (width > COVER_TITLE_WIDTH) {
+            paint.textSize *= (COVER_TITLE_WIDTH * 0.98f / width).coerceAtLeast(0.6f)
+        }
+        return StaticLayout.Builder.obtain(name, 0, name.length, paint, COVER_TITLE_WIDTH)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setIncludePad(false)
+            .setMaxLines(2)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .build()
+    }
+
+    private fun coverCard(block: StaticLayout, period: String?): RectF =
+        RectF(80f, 84f, BOOK_PAGE_WIDTH - 80f, 84f + 46f + block.height + if (period != null) 58f else 24f)
+
     /** Ausschnitt für [mapCover]: Die Route liegt zwischen Titel und Foto. */
-    fun coverView(route: BookRoute, withPhoto: Boolean): BookView {
+    fun coverView(title: String, period: String?, route: BookRoute, withPhoto: Boolean): BookView {
         val height = BOOK_PAGE_WIDTH * SHEET_RATIO
         val bottom = if (withPhoto) COVER_PHOTO_CENTER - COVER_PHOTO_HEIGHT / 2f - 60f else height - 130f
         return bookView(
             route.stops.map { GeoPoint(it.latitude, it.longitude) },
-            BOOK_PAGE_WIDTH, height, RectF(100f, 340f, BOOK_PAGE_WIDTH - 100f, bottom),
+            BOOK_PAGE_WIDTH, height, RectF(100f, coverCard(coverTitle(title), period).bottom + 50f, BOOK_PAGE_WIDTH - 100f, bottom),
         )
     }
 
@@ -205,7 +217,8 @@ internal class DiaryPdfRenderer(
             val cardWidth = maxOf(heading.measureText(ROUTE_TITLE), factsPaint.measureText(facts)) + 70f
             val card = RectF(60f, 60f, 60f + cardWidth, if (facts.isEmpty()) 150f else 186f)
             drawDayTags(
-                canvas, dayTags(route.days, view), view,
+                canvas, dayTags(route.days, recap?.days, view), view,
+                line = route.tracks.flatMap { it.points }.map { view.point(it.latitude, it.longitude) },
                 fold = BOOK_PAGE_WIDTH, blocked = listOf(card),
                 titlePaint = TextPaint(captionPaint).apply { textSize *= 1.25f },
                 distancePaint = TextPaint(metaPaint).apply {
@@ -625,6 +638,7 @@ internal class DiaryPdfRenderer(
         const val SHEET_RATIO = 210f / 148f
         /** So viel breiter als die Handyseite ist eine Druckseite mindestens. */
         const val MIN_SPARE = 60f
+        const val COVER_TITLE_WIDTH = 580
         const val COVER_PHOTO_CENTER = 865f
         const val COVER_PHOTO_HEIGHT = 310f
         const val ROUTE_TITLE = "Die Route"
