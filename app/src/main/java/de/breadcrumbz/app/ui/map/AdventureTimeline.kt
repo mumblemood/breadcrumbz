@@ -1496,7 +1496,8 @@ fun AdventureTimeline(
                             modifier = Modifier
                                 .offset(
                                     x = with(density) { (pinX - 17.dp.toPx()).toDp() },
-                                    y = lineY - 32.dp,
+                                    // Der Ring eines Umstiegs sitzt mitten auf der Linie.
+                                    y = lineY - if (pin.transitId != null) 26.dp else 32.dp,
                                 )
                                 .size(34.dp)
                                 .clickable {
