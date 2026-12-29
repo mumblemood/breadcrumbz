@@ -5,12 +5,14 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -29,13 +31,14 @@ import de.breadcrumbz.app.ui.map.PolaroidFormat
 import de.breadcrumbz.app.ui.theme.FontChoice
 import de.breadcrumbz.app.ui.theme.fontSetOf
 import de.breadcrumbz.app.ui.theme.iconRes
+import org.osmdroid.util.GeoPoint
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
  * Zeichnet das Tagebuch für das PDF: dieselben Bildteile und Maße wie
- * [DiaryBook], aber ohne Bedienelemente. Alles in Seiteneinheiten, die
+ * [DiaryBook], aber ohne Bedienelemente und als linke und rechte Druckseiten. Alles in Seiteneinheiten, die
  * Leinwand ist passend skaliert. Nicht vom Haupt-Thread benutzen.
  */
 internal class DiaryPdfRenderer(
@@ -86,11 +89,188 @@ internal class DiaryPdfRenderer(
     private fun sprite(@DrawableRes id: Int): Bitmap =
         BitmapFactory.decodeResource(resources, id, BitmapFactory.Options().apply { inScaled = false })
 
-    /** Eine fertig beschriebene Seite: [height] in Einheiten, [draw] malt sie. */
-    class Page(val height: Float, val draw: (Canvas) -> Unit)
+    /**
+     * Eine Druckseite im Format A5/A4, [width] Einheiten breit. [draw] malt sie;
+     * es muss wissen, ob sie im Buch links oder rechts liegt.
+     */
+    class Page(val width: Float, val draw: (Canvas, Boolean) -> Unit) {
+        val height: Float get() = width * SHEET_RATIO
+    }
 
-    fun titlePage(title: String, period: String?, cover: Photo?, credit: String?, height: Float) = Page(height) { canvas ->
-        drawPaper(canvas, height)
+    /**
+     * Seite mit Papier, darauf der Inhalt in Handy-Maßen ([PAGE_UNITS] × [height]).
+     * Er sitzt zum Außenrand versetzt, damit im Falz nichts verschwindet.
+     */
+    private fun paperPage(height: Float, draw: (Canvas) -> Unit): Page {
+        val width = maxOf(height / SHEET_RATIO, PAGE_UNITS + MIN_SPARE)
+        return Page(width) { canvas, left ->
+            drawPaper(canvas, width, width * SHEET_RATIO, left)
+            val spare = width - PAGE_UNITS
+            canvas.withSave {
+                translate(spare * if (left) 0.36f else 0.64f, (width * SHEET_RATIO - height) / 2f)
+                draw(this)
+            }
+        }
+    }
+
+    /** Leere Seite am Schluss: Gedruckte Bücher brauchen eine gerade Seitenzahl. */
+    fun emptyPage(height: Float) = paperPage(height) { canvas -> drawRules(canvas, CONTINUED_BASELINE, height) }
+
+    /**
+     * Titelbild wie die Kachel in der Reiseliste: Karte mit der ruhigen Route,
+     * darauf der Titel und das Titelfoto. [view] kommt aus [coverView].
+     */
+    fun mapCover(
+        title: String,
+        period: String?,
+        cover: Photo?,
+        credit: String,
+        view: BookView,
+        map: BookMapTiles.Loaded,
+        route: BookRoute,
+    ) = Page(BOOK_PAGE_WIDTH) { canvas, _ ->
+        map.draw(canvas)
+        drawPreviewRoute(canvas, view, route.runs, unit = 2f)
+
+        val center = BOOK_PAGE_WIDTH / 2f
+        val block = coverTitle(title)
+        val card = coverCard(block, period)
+        drawPlate(canvas, card)
+        canvas.withSave {
+            translate(center - COVER_TITLE_WIDTH / 2f, card.top + 40f)
+            block.draw(this)
+        }
+        if (period != null) {
+            canvas.drawText(period, center, card.bottom - 24f, centered(metaPaint, 1.2f))
+        }
+        canvas.withSave {
+            translate(center - label.width / 2f, card.top - label.height / 2f)
+            drawBitmap(label, 1.5f, 3f, shadow)
+            drawBitmap(label, 0f, 0f, smooth)
+        }
+
+        val bitmap = cover?.let(loadPhoto)
+        if (bitmap != null) {
+            drawPolaroid(canvas, bitmap, center, COVER_PHOTO_CENTER, 470f, COVER_PHOTO_HEIGHT, -3f)
+            bitmap.recycle()
+        }
+        drawCredit(canvas, credit, center, BOOK_PAGE_WIDTH * SHEET_RATIO)
+    }
+
+    /** Titel für das Titelbild: möglichst eine Zeile, sonst zwei. */
+    private fun coverTitle(title: String): StaticLayout {
+        val name = title.ifBlank { "Reisetagebuch" }
+        val paint = TextPaint(titlePaint).apply { textSize *= 1.7f }
+        val width = paint.measureText(name)
+        if (width > COVER_TITLE_WIDTH) {
+            paint.textSize *= (COVER_TITLE_WIDTH * 0.98f / width).coerceAtLeast(0.6f)
+        }
+        return StaticLayout.Builder.obtain(name, 0, name.length, paint, COVER_TITLE_WIDTH)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setIncludePad(false)
+            .setMaxLines(2)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .build()
+    }
+
+    private fun coverCard(block: StaticLayout, period: String?): RectF =
+        RectF(80f, 84f, BOOK_PAGE_WIDTH - 80f, 84f + 46f + block.height + if (period != null) 58f else 24f)
+
+    /** Ausschnitt für [mapCover]: Die Route liegt zwischen Titel und Foto. */
+    fun coverView(title: String, period: String?, route: BookRoute, withPhoto: Boolean): BookView {
+        val height = BOOK_PAGE_WIDTH * SHEET_RATIO
+        val bottom = if (withPhoto) COVER_PHOTO_CENTER - COVER_PHOTO_HEIGHT / 2f - 60f else height - 130f
+        return bookView(
+            route.stops.map { GeoPoint(it.latitude, it.longitude) },
+            BOOK_PAGE_WIDTH, height, RectF(100f, coverCard(coverTitle(title), period).bottom + 50f, BOOK_PAGE_WIDTH - 100f, bottom),
+        )
+    }
+
+    /** Ausschnitt für [mapSpread], über beide Seiten. */
+    fun spreadView(route: BookRoute): BookView {
+        val height = BOOK_PAGE_WIDTH * SHEET_RATIO
+        val points = route.stops.map { GeoPoint(it.latitude, it.longitude) } + route.tracks.flatMap { it.points }
+        return bookView(points, BOOK_PAGE_WIDTH * 2f, height, RectF(150f, 240f, BOOK_PAGE_WIDTH * 2f - 150f, height - 130f))
+    }
+
+    /** Die Karte als Doppelseite: ohne Pins, mit Tagen und Kilometern. */
+    fun mapSpread(
+        recap: TripRecap?,
+        credit: String,
+        view: BookView,
+        map: BookMapTiles.Loaded,
+        route: BookRoute,
+    ): List<Page> {
+        fun draw(canvas: Canvas) {
+            map.draw(canvas)
+            if (route.tracks.isEmpty()) {
+                drawPreviewRoute(canvas, view, route.runs, unit = 2.4f)
+            } else {
+                drawTracks(canvas, view, route)
+            }
+            val facts = listOfNotNull(
+                recap?.days?.let { if (it == 1) "1 Tag" else "$it Tage" },
+                recap?.takeIf { it.kilometers.isNotEmpty() }?.let { "${kilometerText(it.totalKilometers)} Luftlinie" },
+                recap?.takeIf { it.transitKilometers > 0.0 }?.let { "${kilometerText(it.transitKilometers)} Transit" },
+            ).joinToString(" · ")
+            val factsPaint = centered(metaPaint, 1.1f)
+            val heading = centered(titlePaint, 1f)
+            val cardWidth = maxOf(heading.measureText(ROUTE_TITLE), factsPaint.measureText(facts)) + 70f
+            val card = RectF(60f, 60f, 60f + cardWidth, if (facts.isEmpty()) 150f else 186f)
+            drawDayTags(
+                canvas, dayTags(route.days, recap?.days, view), view,
+                line = route.tracks.flatMap { it.points }.map { view.point(it.latitude, it.longitude) },
+                fold = BOOK_PAGE_WIDTH, blocked = listOf(card),
+                titlePaint = TextPaint(captionPaint).apply { textSize *= 1.25f },
+                distancePaint = TextPaint(metaPaint).apply {
+                    textSize *= 0.95f
+                    textSkewX = 0f
+                },
+            )
+            drawPlate(canvas, card)
+            canvas.drawText(ROUTE_TITLE, card.centerX(), card.top + 64f, heading)
+            if (facts.isNotEmpty()) canvas.drawText(facts, card.centerX(), card.bottom - 26f, factsPaint)
+            drawCredit(canvas, credit, BOOK_PAGE_WIDTH * 1.5f, view.height)
+        }
+        return listOf(
+            Page(BOOK_PAGE_WIDTH) { canvas, _ -> draw(canvas) },
+            Page(BOOK_PAGE_WIDTH) { canvas, _ ->
+                canvas.translate(-BOOK_PAGE_WIDTH, 0f)
+                draw(canvas)
+            },
+        )
+    }
+
+    private fun centered(paint: TextPaint, scale: Float) = TextPaint(paint).apply {
+        textSize *= scale
+        textAlign = Paint.Align.CENTER
+    }
+
+    /** Papierschild mit doppeltem Tintenrand. */
+    private fun drawPlate(canvas: Canvas, area: RectF) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = 0x38000000
+        canvas.drawRoundRect(area.left + 2f, area.top + 5f, area.right + 2f, area.bottom + 5f, 10f, 10f, paint)
+        paint.color = PLATE
+        canvas.drawRoundRect(area, 10f, 10f, paint)
+        paint.color = INK
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 3f
+        canvas.drawRoundRect(area, 10f, 10f, paint)
+        paint.strokeWidth = 1f
+        canvas.drawRoundRect(area.left + 7f, area.top + 7f, area.right - 7f, area.bottom - 7f, 6f, 6f, paint)
+    }
+
+    /** Quellenangabe unten, auf der Karte mit hellem Streifen dahinter. */
+    private fun drawCredit(canvas: Canvas, text: String, center: Float, height: Float) {
+        val paint = centered(metaPaint, 0.62f)
+        val half = paint.measureText(text) / 2f + 10f
+        canvas.drawRect(center - half, height - 58f, center + half, height - 36f, Paint().apply { color = 0xCCFBF4E4.toInt() })
+        canvas.drawText(text, center, height - 42f, paint)
+    }
+
+    /** Titelseite einer Reise ohne Pins, also ohne Karte. */
+    fun titlePage(title: String, period: String?, cover: Photo?, credit: String?, height: Float) = paperPage(height) { canvas ->
         drawLabel(canvas)
         val name = title.ifBlank { "Reisetagebuch" }
         val paint = TextPaint(titlePaint).apply { textSize *= 1.64f }
@@ -152,8 +332,7 @@ internal class DiaryPdfRenderer(
 
         return buildList {
             add(
-                Page(height) { canvas ->
-                    drawPaper(canvas, height)
+                paperPage(height) { canvas ->
                     canvas.drawLine(TEXT_X, FIRST_RULE, TEXT_RIGHT, FIRST_RULE, rulePaint)
                     drawRules(canvas, BODY_BASELINE, height)
                     drawLabel(canvas)
@@ -166,8 +345,7 @@ internal class DiaryPdfRenderer(
             )
             rest.chunked(restCount).forEach { part ->
                 add(
-                    Page(height) { canvas ->
-                        drawPaper(canvas, height)
+                    paperPage(height) { canvas ->
                         drawRules(canvas, CONTINUED_BASELINE, height)
                         drawLines(canvas, part, CONTINUED_BASELINE)
                     },
@@ -177,8 +355,7 @@ internal class DiaryPdfRenderer(
             if (allPhotos && photos.size > 1) {
                 photos.chunked(PHOTOS_PER_PAGE).forEach { part ->
                     add(
-                        Page(height) { canvas ->
-                            drawPaper(canvas, height)
+                        paperPage(height) { canvas ->
                             drawPhotoGrid(canvas, part, height)
                         },
                     )
@@ -188,8 +365,7 @@ internal class DiaryPdfRenderer(
     }
 
     /** „Reise-Rückblick“: die Reise in Zahlen, wie auf der letzten Seite im Buch. */
-    fun recapPage(recap: TripRecap, height: Float) = Page(height) { canvas ->
-        drawPaper(canvas, height)
+    fun recapPage(recap: TripRecap, height: Float) = paperPage(height) { canvas ->
         canvas.drawLine(TEXT_X, FIRST_RULE, TEXT_RIGHT, FIRST_RULE, rulePaint)
         drawRules(canvas, BODY_BASELINE, height)
         drawLabel(canvas)
@@ -223,19 +399,23 @@ internal class DiaryPdfRenderer(
         }
     }
 
-    /** Papier wie im Buch: nur der mittlere Streifen dehnt sich in der Höhe. */
-    private fun drawPaper(canvas: Canvas, height: Float) {
-        // Die Seitenecken der Vorlage sind durchsichtig.
+    /**
+     * Papier bis an den Rand: der glatte Teil der Buchseite, ohne ihre runden
+     * Ecken. Zum Falz hin wird es etwas dunkler; linke Seiten sind gespiegelt.
+     */
+    private fun drawPaper(canvas: Canvas, width: Float, height: Float, left: Boolean) {
         canvas.drawColor(PAPER)
-        val top = (STRETCH_TOP - PAGE_Y0).toInt()
-        val bottom = (STRETCH_BOTTOM - PAGE_Y0).toInt()
-        val below = height - (paper.height - bottom)
-        fun part(from: Int, to: Int, y0: Float, y1: Float) = canvas.drawBitmap(
-            paper, Rect(0, from, paper.width, to), RectF(0f, y0, PAGE_UNITS, y1), smooth,
-        )
-        part(0, top, 0f, top.toFloat())
-        part(bottom, paper.height, below, height)
-        part(top, bottom, top.toFloat(), below)
+        canvas.withSave {
+            if (left) scale(-1f, 1f, width / 2f, 0f)
+            drawBitmap(paper, Rect(26, 40, 640, 1140), RectF(0f, 0f, width, height), smooth)
+            val fold = width * 0.07f
+            drawRect(
+                0f, 0f, fold, height,
+                Paint().apply {
+                    shader = LinearGradient(0f, 0f, fold, 0f, 0x2E5A3C1E, 0x005A3C1E, Shader.TileMode.CLAMP)
+                },
+            )
+        }
     }
 
     private fun drawRules(canvas: Canvas, firstBaseline: Float, height: Float) {
@@ -455,6 +635,15 @@ internal class DiaryPdfRenderer(
     }
 
     private companion object {
+        /** A5 und A4: Höhe durch Breite. */
+        const val SHEET_RATIO = 210f / 148f
+        /** So viel breiter als die Handyseite ist eine Druckseite mindestens. */
+        const val MIN_SPARE = 60f
+        const val COVER_TITLE_WIDTH = 580
+        const val COVER_PHOTO_CENTER = 865f
+        const val COVER_PHOTO_HEIGHT = 310f
+        const val ROUTE_TITLE = "Die Route"
+        const val PLATE = 0xFFFBF4E4.toInt()
         const val PAGE_CENTER = PAGE_UNITS / 2f
         const val TITLE_RIGHT = 555f
         const val SIDE = 15f

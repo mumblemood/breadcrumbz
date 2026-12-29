@@ -43,8 +43,8 @@ class TmpMenuTest {
         step("titel") { tap(By.text("Titel ändern")); Thread.sleep(1200); inst.sendStringSync("2025"); shot("07-titel"); dev.click(dev.displayWidth / 3, dev.displayHeight / 3); Thread.sleep(1500); shot("07b-titel-fertig") }
         step("plus") { tap(By.desc("Hinzufügen")); shot("08-plus"); tap(By.text("Pin setzen")); shot("09-pin-setzen"); dev.pressBack(); Thread.sleep(1200) }
         step("undo") { tap(By.desc("Reise-Menü")); up(); tap(By.text("Karte in kräftigen Farben")); shot("10-schalter"); dev.pressBack(); Thread.sleep(800); tap(By.desc("Reise-Menü")); shot("11-mit-rueckgaengig"); tap(By.text("Rückgängig")); shot("11b-nach-rueckgaengig") }
-        step("liste") { tap(By.desc("Einträge als Liste anzeigen")); shot("12-liste"); tap(By.text("Torfhaus")); shot("13-pin-detail"); dev.pressBack(); Thread.sleep(900) }
+        step("liste") { tap(By.desc("Einträge als Liste anzeigen")); shot("12-liste"); dev.findObjects(By.textContains("Deutschland"))[1].click(); Thread.sleep(1500); shot("13-pin-detail"); dev.pressBack(); Thread.sleep(900) }
         step("nacht") { app.container.settingsStore.setLook(TripLook("NACHT", null)); Thread.sleep(1500); tap(By.desc("Reise-Menü")); dev.wait(Until.hasObject(By.text("Route")), 5000); shot("14-nacht"); dev.pressBack(); Thread.sleep(900) }
-        step("abschnitt") { tap(By.desc("Auto")); shot("15-abschnitt") }
+        step("abschnitt") { app.container.settingsStore.setLook(TripLook(null, null)); if (dev.hasObject(By.desc("Karte anzeigen"))) tap(By.desc("Karte anzeigen")); dev.swipe(dev.displayWidth / 4, dev.displayHeight * 8 / 10, dev.displayWidth * 9 / 10, dev.displayHeight * 8 / 10, 20); Thread.sleep(2000); dev.click(dev.displayWidth / 2, (dev.displayHeight * 0.713).toInt()); Thread.sleep(1500); shot("15-abschnitt") }
     }
 }

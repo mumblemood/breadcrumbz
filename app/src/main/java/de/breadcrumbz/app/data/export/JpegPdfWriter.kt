@@ -47,10 +47,14 @@ class JpegPdfWriter(output: OutputStream, private val title: String) : Closeable
         pageObjects += page
     }
 
-    /** Schreibt Inhaltsverzeichnis und Abschluss. Ohne diesen Aufruf ist die Datei unlesbar. */
+    /**
+     * Schreibt Inhaltsverzeichnis und Abschluss. PDF-Programme mit Doppelseiten
+     * zeigen die Titelseite allein rechts, wie im gebundenen Buch. Ohne
+     * diesen Aufruf ist die Datei unlesbar.
+     */
     fun finish() {
         beginFixed(CATALOG)
-        write("<< /Type /Catalog /Pages $PAGES 0 R >>\nendobj\n")
+        write("<< /Type /Catalog /Pages $PAGES 0 R /PageLayout /TwoPageRight >>\nendobj\n")
         beginFixed(PAGES)
         write("<< /Type /Pages /Count ${pageObjects.size} /Kids [${pageObjects.joinToString(" ") { "$it 0 R" }}] >>\nendobj\n")
         beginFixed(INFO)
