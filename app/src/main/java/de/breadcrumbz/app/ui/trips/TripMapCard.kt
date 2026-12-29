@@ -100,7 +100,7 @@ fun TripMapCard(
         if (hasMap) {
             // Echte alte Papierkarte, auch hinter dem Etikett.
             TripMiniMap(
-                stops = overview.routeStops,
+                stops = overview.focusStops,
                 runs = overview.routeRuns,
                 leaveRoomLeft = coverBitmap != null,
                 routeHeight = MAP_HEIGHT,

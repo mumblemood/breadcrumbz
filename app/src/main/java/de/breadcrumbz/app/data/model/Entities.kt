@@ -35,7 +35,7 @@ data class TripEntity(
     val theme: String? = null,
     /** v20: eigene Schrift der Reise, null = passend zum Theme. */
     val font: String? = null,
-    /** v23: eigene Farben der Reise, null = Farben des Themes. */
+    /** v24: eigene Farben der Reise, null = Farben des Themes. */
     val colors: String? = null,
 )
 
@@ -105,6 +105,9 @@ data class RouteSegmentModeEntity(
     /** Linie auf der Karte ausgeblendet. Seit DB v22. */
     @ColumnInfo(defaultValue = "0")
     val hidden: Boolean = false,
+    /** Transit: zählt getrennt von der Reise. Seit DB v23. */
+    @ColumnInfo(defaultValue = "0")
+    val transit: Boolean = false,
 )
 
 /**

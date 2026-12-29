@@ -195,6 +195,7 @@ fun RouteSegmentModeEntity.toDomain() = SegmentMode(
     updatedAt = updatedAt,
     routing = routing?.let { name -> RouteChoice.entries.firstOrNull { it.name == name } },
     hidden = hidden,
+    transit = transit,
 )
 
 fun SegmentMode.toEntity() = RouteSegmentModeEntity(
@@ -207,4 +208,5 @@ fun SegmentMode.toEntity() = RouteSegmentModeEntity(
     updatedAt = updatedAt,
     routing = routing?.name,
     hidden = hidden,
+    transit = transit,
 )

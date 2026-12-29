@@ -168,6 +168,7 @@ private fun mergeRow(from: Any, to: Any, current: Any): Any = when {
         mode = pick(from.mode, to.mode, current.mode),
         routing = pick(from.routing, to.routing, current.routing),
         hidden = pick(from.hidden, to.hidden, current.hidden),
+        transit = pick(from.transit, to.transit, current.transit),
     )
     else -> current
 }
