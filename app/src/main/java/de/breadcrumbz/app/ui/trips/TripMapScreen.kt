@@ -3271,7 +3271,12 @@ fun TripMapScreen(
     if (timelineStyleOpen) {
         TimelineStyleDialog(
             chosen = timelineStyle,
-            onChange = { settingsStore.setTimelineStyle(it) },
+            onChange = {
+                settingsStore.setTimelineStyle(it)
+                // Die neue Ansicht beginnt dort, wo die alte gerade steht.
+                syncSeq += 1
+                scrollSync = ScrollSync(timelineFraction[0], "bar", syncSeq)
+            },
             onDismiss = { timelineStyleOpen = false },
         )
     }

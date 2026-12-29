@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.*
 import de.breadcrumbz.app.domain.model.*
 import de.breadcrumbz.app.domain.util.segmentKey
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,6 +61,9 @@ class TmpTimelineTest {
         entry(0, 0, "Ankunft in Goslar", "Fachwerk, Kopfsteinpflaster und ein erster Kaffee am Marktplatz. Danach durch die engen Gassen bis zur Kaiserpfalz.", 5)
         photo(null, null, t + 2 * h, "Marktkirche", true, 51.9061, 10.4291)
         photo(null, null, t + 3 * h, "", false)
+        val first = repo.observeEntriesForTrip(trip.id).first().first { it.title.startsWith("Ankunft") }
+        listOf("Rammelsberg" to 51.89, "Steinberg" to 51.915).forEachIndexed { i, (name, lat) ->
+            val s = repo.addStop(trip.id, name, lat, 10.42, t + (i + 1) * 600000L); repo.updateStop(s.copy(entryId = first.id)) }
         entry(2, 0, "Auf dem Brocken", "Nebel, Wind und plötzlich freie Sicht über den ganzen Harz.", 2)
         entry(3, 0, "", "", 1)
         entry(5, 0, "Dresden bei Nacht", "", 0)
@@ -69,15 +73,22 @@ class TmpTimelineTest {
         dev.wait(Until.findObject(By.text("Später")), 5000)?.click()
         repeat(4) { Thread.sleep(1500); dismiss() }
         step("oeffnen") { tap(By.textContains("Herbst")); Thread.sleep(8000); shot("01-klassisch") }
-        step("menue") { tap(By.desc("Reise-Menü")); shot("02-menue"); tap(By.text("Zeitleiste")); shot("03-auswahl"); tap(By.text("Filmstreifen")); tap(By.text("Fertig")); shot("04-film-start") }
+        fun pick(name: String) { tap(By.desc("Reise-Menü")); tap(By.text("Zeitleiste")); tap(By.text(name)); tap(By.text("Fertig")) }
         step("film") {
-            swipe(.6f, .80f); shot("05-film"); swipe(.7f, .80f); shot("06-film"); swipe(.8f, .80f, 5); shot("07-film", 1800)
-            swipe(.8f, .80f, 5); shot("08-film", 1800); repeat(6) { swipe(.8f, .80f, 4) }; shot("09-film-ende", 1800)
+            pick("Filmstreifen"); swipe(.8f, .80f, 5); shot("02-schwung", 1500); swipe(-.35f, .80f, 20); shot("03-film", 1500)
+            repeat(3) { swipe(.8f, .80f, 5) }; shot("04-film", 1500)
         }
-        step("lupe") {
-            inst.runOnMainSync { app.container.settingsStore.setTimelineStyle(TimelineStyle.LUPE) }
-            shot("10-lupe-ende", 2000); repeat(9) { swipe(-.8f, .85f, 4) }; shot("11-lupe-start", 1800)
-            swipe(.6f, .85f); shot("12-lupe"); swipe(.6f, .85f); shot("13-lupe"); swipe(.6f, .85f); shot("14-lupe"); swipe(.6f, .85f); shot("15-lupe"); swipe(.6f, .85f); shot("16-lupe"); swipe(.6f, .85f); shot("17-lupe")
+        step("lupe") { pick("Lupe"); shot("05-lupe-gleiche-stelle"); swipe(.6f, .85f); shot("06-lupe") }
+        step("klassisch") { pick("Klassisch"); shot("07-klassisch-gleiche-stelle") }
+        step("ende") {
+            pick("Filmstreifen"); repeat(4) { swipe(.8f, .80f, 5) }; shot("08-ende", 1500)
+            swipe(-.5f, .80f, 20); shot("09-ticket")
+            (dev.findObject(By.text("Transit")) ?: error("kein Ticket")).click(); shot("10-ticket-getippt"); dev.pressBack(); Thread.sleep(800)
+        }
+        step("pins") {
+            pick("Lupe"); repeat(8) { swipe(-.8f, .85f, 5) }; shot("11-start"); dev.findObject(By.descContains("Pins"))?.click() ?: dev.click(dev.displayWidth * 84 / 100, dev.displayHeight * 85 / 100); shot("12-pins-offen")
+            pick("Filmstreifen"); shot("13-film-pins"); dev.drag(dev.displayWidth * 7 / 100, dev.displayHeight * 63 / 100, dev.displayWidth * 70 / 100, dev.displayHeight * 63 / 100, 40); shot("14-regler")
+            dev.click(dev.displayWidth / 2, dev.displayHeight * 95 / 100); shot("15-abschnitt")
         }
     }
 }

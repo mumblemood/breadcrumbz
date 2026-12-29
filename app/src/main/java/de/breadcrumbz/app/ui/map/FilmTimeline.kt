@@ -39,10 +39,12 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -200,10 +202,24 @@ internal fun FilmTimeline(
                             station = station,
                             place = content.placeOf(station),
                             onPinClick = actions.onPinClick,
-                            modifier = Modifier
-                                .at(piece.left, HoleZone)
-                                .width(with(density) { (right - piece.left).toDp() })
-                                .height(EdgeZone),
+                            // Bleibt am linken Rand stehen, solange das Erlebnis zu sehen ist.
+                            modifier = Modifier.layout { measurable, _ ->
+                                val label = measurable.measure(
+                                    Constraints(
+                                        maxWidth = minOf(right - piece.left, viewport).toInt(),
+                                        minHeight = EdgeZone.roundToPx(),
+                                        maxHeight = EdgeZone.roundToPx(),
+                                    ),
+                                )
+                                layout(label.width, label.height) {
+                                    val x = piece.left - scroll.value
+                                    val last = right - scroll.value - label.width
+                                    label.place(
+                                        maxOf(x, minOf(8.dp.toPx(), last)).roundToInt(),
+                                        HoleZone.roundToPx(),
+                                    )
+                                }
+                            },
                         )
                     }
                 }

@@ -26,6 +26,7 @@ import de.breadcrumbz.app.domain.util.fractionAt
 import de.breadcrumbz.app.domain.util.nearestIndex
 import de.breadcrumbz.app.domain.util.valueAt
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -170,6 +171,9 @@ internal fun rememberTimelineScroll(anchors: List<TimelineAnchor>, link: Timelin
         fun nearest() = current.value.let { all -> all.getOrNull(nearestIndex(all.map { it.x }, scroll.value)) }
         snapshotFlow { scroll.state.isScrollInProgress }.collect { scrolling ->
             if (scrolling || !scroll.moved) return@collect
+            // Zwischen Loslassen und Ausrollen steht die zl einen Augenblick still.
+            delay(60L)
+            if (scroll.state.isScrollInProgress || scroll.touching) return@collect
             scroll.moved = false
             val target = nearest() ?: return@collect
             live.value.onSettleKey(target.key)
