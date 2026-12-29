@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.core.graphics.withSave
 import de.breadcrumbz.app.data.export.JpegPdfWriter
 import de.breadcrumbz.app.data.photo.PhotoImporter
 import de.breadcrumbz.app.data.weather.Weather
@@ -73,6 +74,23 @@ internal fun diaryFileName(title: String): String {
     return "Tagebuch ${clean.ifBlank { "Reise" }}.pdf"
 }
 
+/**
+ * Reisezeitraum für das Titelbild, z. B. „18. Juni – 4. Juli 2025“. Nur ein
+ * einziger Tag sähe dort verloren aus: Dann steht nur der Monat da.
+ */
+internal fun bookPeriod(start: Long?, end: Long?): String? {
+    val first = Date(start ?: end ?: return null)
+    val last = Date(end ?: first.time)
+    fun text(date: Date, pattern: String) = SimpleDateFormat(pattern, Locale.GERMANY).format(date)
+    fun same(pattern: String) = text(first, pattern) == text(last, pattern)
+    return when {
+        same("d.M.yyyy") -> text(first, "MMMM yyyy")
+        same("M.yyyy") -> "${text(first, "d.")} – ${text(last, "d. MMMM yyyy")}"
+        same("yyyy") -> "${text(first, "d. MMMM")} – ${text(last, "d. MMMM yyyy")}"
+        else -> "${text(first, "d. MMMM yyyy")} – ${text(last, "d. MMMM yyyy")}"
+    }
+}
+
 /** Schreibt das Tagebuch einer Reise als PDF. */
 internal class DiaryExporter(
     private val context: Context,
@@ -87,7 +105,7 @@ internal class DiaryExporter(
     class Result(val pages: Int, val mapComplete: Boolean)
 
     /**
-     * Schreibt das Buch: Titelbild, Karte als Doppelseite, Einträge, Rückblick.
+     * Schreibt das Buch: Titelbild, Karte als Doppelseite, Einträge, Rückblick, Rückseite.
      * Seite 1 liegt rechts, danach wechseln linke und rechte Seiten. [progress] meldet 0 … 1 und kommt vom
      * Hintergrund-Thread.
      */
@@ -124,12 +142,15 @@ internal class DiaryExporter(
         var count = 0
         var mapComplete = true
         JpegPdfWriter(target, "Tagebuch ${trip.title}".trim()).use { pdf ->
-            fun add(page: DiaryPdfRenderer.Page) {
+            fun add(page: DiaryPdfRenderer.Page, numbered: Boolean = true, onMap: Boolean = false) {
                 ensureActive()
                 val scale = PAGE_PIXELS / page.width
                 val bitmap = Bitmap.createBitmap(PAGE_PIXELS, PAGE_PIXELS_HIGH, Bitmap.Config.ARGB_8888)
                 val jpeg = try {
-                    page.draw(Canvas(bitmap).apply { scale(scale, scale) }, count % 2 == 1)
+                    val canvas = Canvas(bitmap).apply { scale(scale, scale) }
+                    val left = count % 2 == 1
+                    canvas.withSave { page.draw(this, left) }
+                    if (numbered) renderer.drawPageNumber(canvas, page, count + 1, left, onMap)
                     ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
                         .toByteArray()
                 } finally {
@@ -138,18 +159,20 @@ internal class DiaryExporter(
                 pdf.addPage(jpeg, PAGE_PIXELS, PAGE_PIXELS_HIGH, PAGE_POINTS, PAGE_POINTS_HIGH)
                 count++
             }
-            val weatherCredit = WEATHER_CREDIT.takeIf { weather.isNotEmpty() }
+            val period = bookPeriod(recap?.startDate, recap?.endDate)
+            var backMap: BookMapTiles.Loaded? = null
             if (route == null) {
-                add(renderer.titlePage(trip.title, period(ordered), cover, weatherCredit, height))
+                add(renderer.titlePage(trip.title, period, cover, height), numbered = false)
             } else {
-                val coverView = renderer.coverView(trip.title, period(ordered), route, withPhoto = cover != null)
+                val coverView = renderer.coverView(trip.title, period, route, withPhoto = cover != null)
                 val coverMap = tiles.load(coverView, pixels)
-                val credit = listOfNotNull(MAP_CREDIT, weatherCredit).joinToString(" · ")
-                add(renderer.mapCover(trip.title, period(ordered), cover, credit, coverView, coverMap, route))
+                add(renderer.mapCover(trip.title, period, cover, coverView, coverMap, route), numbered = false)
                 val spreadView = renderer.spreadView(route)
                 val spreadMap = tiles.load(spreadView, pixels)
-                renderer.mapSpread(recap, MAP_CREDIT, spreadView, spreadMap, route).forEach(::add)
-                mapComplete = coverMap.complete && spreadMap.complete
+                renderer.mapSpread(recap, spreadView, spreadMap, route).forEach { add(it, onMap = true) }
+                val back = tiles.load(renderer.backView(coverView), pixels)
+                backMap = back
+                mapComplete = coverMap.complete && spreadMap.complete && back.complete
             }
             ordered.forEachIndexed { index, entry ->
                 renderer.entryPages(
@@ -159,11 +182,21 @@ internal class DiaryExporter(
                     photos = photosByEntry[entry.id].orEmpty(),
                     allPhotos = allPhotos,
                     fallbackHeight = height,
-                ).forEach(::add)
+                ).forEach { add(it) }
                 progress((index + 1f) / ordered.size)
             }
-            if (recap != null) add(renderer.recapPage(recap, height))
-            if (count % 2 == 1) add(renderer.emptyPage(height))
+            // Die Rückseite liegt immer links, die letzte Innenseite also rechts.
+            // Ganz unten auf ihr stehen die Quellen.
+            val sources = listOfNotNull(
+                MAP_CREDIT.takeIf { route != null }, WEATHER_CREDIT.takeIf { weather.isNotEmpty() },
+            )
+            val recapIsLast = recap != null && count % 2 == 0
+            if (recap != null) add(renderer.recapPage(recap, height, if (recapIsLast) sources else emptyList()))
+            if (!recapIsLast) {
+                if (count % 2 == 1) add(renderer.emptyPage(height))
+                add(renderer.emptyPage(height, sources))
+            }
+            add(renderer.backCover(recap, backMap), numbered = false)
             pdf.finish()
         }
         Result(count, mapComplete)
@@ -201,15 +234,6 @@ internal class DiaryExporter(
         return usableDiaryHeight(book - (SRC_H - PAGE_H))
     }
 
-    private fun period(entries: List<Entry>): String? {
-        val times = entries.mapNotNull { it.entryAt }
-        if (times.isEmpty()) return null
-        val format = SimpleDateFormat("d. MMMM yyyy", Locale.GERMANY)
-        val first = format.format(Date(times.min()))
-        val last = format.format(Date(times.max()))
-        return if (first == last) first else "$first – $last"
-    }
-
     private companion object {
         /** A5 mit 300 Bildpunkten pro Zoll; auf A4 vergrößert noch gut 200. */
         const val PAGE_PIXELS = 1748
@@ -220,9 +244,9 @@ internal class DiaryExporter(
         const val PHOTO_SIDE = 1600
         const val MAP_PAPER = 0xFFF4E9D2.toInt()
         /** Die Lizenz der Karte verlangt diese Angabe. */
-        const val MAP_CREDIT = "Karte: © OpenStreetMap-Mitwirkende"
+        const val MAP_CREDIT = "Karten: © OpenStreetMap-Mitwirkende, ODbL · openstreetmap.org/copyright"
         /** Die Lizenz der Wetterdaten verlangt diese Angabe. */
-        const val WEATHER_CREDIT = "Wetterdaten: Open-Meteo.com (CC BY 4.0)"
+        const val WEATHER_CREDIT = "Wetterdaten: Open-Meteo.com, CC BY 4.0"
     }
 }
 
