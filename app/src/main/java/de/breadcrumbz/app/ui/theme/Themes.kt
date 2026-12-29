@@ -214,11 +214,16 @@ enum class AppTheme(
     ),
 }
 
-/** Das geltende Aussehen: Theme und Schrift. */
+/** Das geltende Aussehen: Theme, Schrift und auf Wunsch eigene Farben. */
 data class Look(
     val theme: AppTheme = AppTheme.REISEKARTE,
     val font: FontChoice = theme.defaultFont,
-)
+    /** Ersetzt die Farben des Themes; Ecken, Rahmen und Klebeband bleiben. */
+    val colors: ColorSet? = null,
+) {
+    val palette: Palette = colors?.toPalette(tape = theme.tape) ?: theme.palette
+    val dark: Boolean = if (colors == null) theme.dark else palette.isDark
+}
 
 /** Unbekannte Namen (z. B. aus einer neueren Version) zählen wie „nicht gewählt“. */
 fun themeOf(name: String?): AppTheme? = AppTheme.entries.firstOrNull { it.name == name }
@@ -236,27 +241,31 @@ fun resolveLook(app: TripLook, trip: TripLook?): Look {
         ?: tripTheme?.defaultFont
         ?: fontOf(app.font)
         ?: theme.defaultFont
-    return Look(theme, font)
+    // Eigene Farben gehören zu der Ebene, die auch das Theme bestimmt.
+    val colors = colorSetOf(if (tripTheme != null) trip?.colors else app.colors)
+    return Look(theme, font, colors)
 }
 
 /**
  * Farbmatrix für die OSM-Kacheln, passend zum Theme. Die Kacheln selbst bleiben
  * unverändert, es ist nur ein Farbfilter beim Zeichnen.
  */
-fun tileMatrix(theme: AppTheme): FloatArray = when {
+fun tileMatrix(look: Look): FloatArray = when {
+    // Nacht und dunkle eigene Farben: Helligkeit umgekehrt, damit Wege und
+    // Namen hell auf dunkel stehen.
+    look.dark -> tileMatrix(white = look.palette.paper, black = look.palette.ink, chroma = 0.35f)
+    look.colors != null -> tileMatrix(look.palette.paper, Color.Black, chroma = 0.55f)
     // Alte Papierkarte: Sepia-Mischung, Weiß wird zum Papierton #F4E9D2,
     // Schwarz bleibt Schwarz.
-    theme == AppTheme.REISEKARTE -> floatArrayOf(
+    look.theme == AppTheme.REISEKARTE -> floatArrayOf(
         0.534f, 0.339f, 0.083f, 0f, 0f,
         0.158f, 0.680f, 0.076f, 0f, 0f,
         0.128f, 0.250f, 0.445f, 0f, 0f,
         0f, 0f, 0f, 1f, 0f,
     )
-    // Nacht: Helligkeit umgekehrt, damit Wege und Namen hell auf dunkel stehen.
-    theme.dark -> tileMatrix(white = theme.palette.paper, black = theme.palette.ink, chroma = 0.35f)
-    theme == AppTheme.ZEITUNG -> tileMatrix(theme.palette.paper, Color.Black, chroma = 0.1f)
-    theme == AppTheme.SCHLICHT -> tileMatrix(Color.White, Color.Black, chroma = 1f)
-    else -> tileMatrix(theme.palette.paper, Color.Black, chroma = 0.55f)
+    look.theme == AppTheme.ZEITUNG -> tileMatrix(look.palette.paper, Color.Black, chroma = 0.1f)
+    look.theme == AppTheme.SCHLICHT -> tileMatrix(Color.White, Color.Black, chroma = 1f)
+    else -> tileMatrix(look.palette.paper, Color.Black, chroma = 0.55f)
 }
 
 /**

@@ -15,7 +15,7 @@ object ActiveLook {
         internal set
 }
 
-private val palette: Palette get() = ActiveLook.current.theme.palette
+private val palette: Palette get() = ActiveLook.current.palette
 
 // Farben des geltenden Themes; dieselben für Zeitleiste, Notizbuch und Karte.
 // Nicht in einem `val` ablegen, sonst bleibt dort die alte Farbe stehen.
@@ -49,4 +49,8 @@ val PhotoEmpty = Color(0xFFE7DAC2)
  * unsichtbar, dort werden sie einfarbig hell.
  */
 val InkIconTint: Color
-    get() = if (ActiveLook.current.theme.dark) Ink else Color.Unspecified
+    get() = ActiveLook.current.inkIconTint
+
+/** Dasselbe für ein bestimmtes Aussehen, z. B. auf der Kachel einer Reise. */
+val Look.inkIconTint: Color
+    get() = if (dark) palette.ink else Color.Unspecified

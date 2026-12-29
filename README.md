@@ -73,6 +73,9 @@ veröffentlicht.
   Einträge. Der Verlauf gilt, bis die App beendet wird.
 - **Aussehen wählen:** Im Menü der Reiseliste stellst du unter „Aussehen“ Theme
   und Schrift der App ein. Jede Reise kann über ihr eigenes Menü davon abweichen.
+  Mit „Eigene Farben“ mischst du Hintergrund, Schrift und Akzente selbst und
+  merkst sie dir auf Wunsch als Farbset. Die Reiseliste zeigt jede Reise in
+  ihrem Aussehen.
 - **Details ansehen:** Ein Tippen auf ein Foto, einen Pin oder einen Eintrag
   öffnet die Detailansicht. Dort kannst du Titel und Text bearbeiten, Bilder
   einzeln ansehen oder das Original im Android-Bildviewer öffnen. Geschlossen

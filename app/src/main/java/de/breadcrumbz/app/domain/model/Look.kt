@@ -7,4 +7,6 @@ package de.breadcrumbz.app.domain.model
 data class TripLook(
     val theme: String? = null,
     val font: String? = null,
+    /** Eigene Farben als Text, siehe ColorSet.code. Sie gelten nur zusammen mit [theme]. */
+    val colors: String? = null,
 )
