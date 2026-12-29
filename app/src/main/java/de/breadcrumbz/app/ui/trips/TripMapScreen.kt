@@ -140,6 +140,8 @@ import de.breadcrumbz.app.domain.model.TimelineKind
 import de.breadcrumbz.app.domain.util.visibleRuns
 import de.breadcrumbz.app.domain.util.tripDays
 import de.breadcrumbz.app.domain.util.TripEnd
+import de.breadcrumbz.app.domain.util.content
+import de.breadcrumbz.app.domain.util.legKeys
 import de.breadcrumbz.app.domain.util.chronologicalStops
 import de.breadcrumbz.app.domain.util.fitsTripEnd
 import de.breadcrumbz.app.domain.util.haversineMeters
@@ -543,9 +545,17 @@ fun TripMapScreen(
     /** Einträge, deren Zwischenstationen (Pins) gerade ausgeklappt sind. */
     var openPinEntries by rememberSaveable { mutableStateOf(emptyList<String>()) }
     // Eingeklappte Pins fehlen in zl und Liste; Karte und Route behalten sie.
-    val timeline = remember(allTimeline, openPinEntries) {
-        allTimeline.filter { it.hostEntryId == null || it.hostEntryId in openPinEntries }
+    /** Transit-Fahrten, deren Umstiege gerade ausgeklappt sind. */
+    var openTransits by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    val timeline = remember(allTimeline, openPinEntries, openTransits) {
+        allTimeline.filter {
+            (it.hostEntryId == null || it.hostEntryId in openPinEntries) &&
+                (it.transitId == null || it.kind == TimelineKind.TRANSIT || it.transitId in openTransits)
+        }
     }
+    val transit by viewModel.transit.collectAsStateWithLifecycle()
+    val transitLegs = remember(transit) { transit.legKeys }
+    val transferIds = remember(transit) { transit.content.stopIds }
     val pinHosts = remember(allTimeline) {
         buildMap {
             allTimeline.forEach { item ->
@@ -617,6 +627,8 @@ fun TripMapScreen(
     /** Menü „An- und Abreise“; bleibt während der Ortsauswahl vorgemerkt. */
     var tripEndsOpen by remember { mutableStateOf(false) }
     var hiddenLegsOpen by remember { mutableStateOf(false) }
+    /** Transit-Abschnitt, dessen Pop-up gleich aufgehen soll. */
+    var transitToOpen by remember { mutableStateOf<String?>(null) }
     // Überlebt auch, wenn Android die App während der Fotoauswahl beendet.
     var photoTargetEntryId by rememberSaveable { mutableStateOf<String?>(null) }
     // „+“ → „Bild einfügen“: Auswahl landet als lose Fotos in der zl.
@@ -667,6 +679,16 @@ fun TripMapScreen(
     fun geoFor(item: TimelineItem): GeoPoint? {
         val stop = item.stopId?.let { id -> stops.firstOrNull { it.id == id } }
         if (stop != null) return GeoPoint(stop.latitude, stop.longitude)
+        if (item.kind == TimelineKind.TRANSIT) {
+            // Mitte der Fahrt: der mittlere Umstieg oder die Mitte der Strecke.
+            val stations = transit.firstOrNull { it.id == item.transitId }?.stations ?: return null
+            val before = stations[(stations.size - 1) / 2]
+            val after = stations[stations.size / 2]
+            return GeoPoint(
+                (before.latitude + after.latitude) / 2.0,
+                (before.longitude + after.longitude) / 2.0,
+            )
+        }
         val entryPhotoIds = item.entryId?.let { photosByEntry[it] }.orEmpty()
         val photoId = item.photoId ?: entryPhotoIds.firstOrNull()
         val photo = photoId?.let { id -> photos.firstOrNull { it.id == id } }
@@ -678,7 +700,7 @@ fun TripMapScreen(
 
     // Alle Orte der Zeitleiste in Reihenfolge. Daraus lässt sich jede Position
     // zwischen zwei Einträgen berechnen – die Synchronisation läuft fließend.
-    val geoPath = remember(timeline, stops, photosByEntry, photos) {
+    val geoPath = remember(timeline, stops, photosByEntry, photos, transit) {
         timeline.mapNotNull { geoFor(it) }
     }
 
@@ -1295,6 +1317,20 @@ fun TripMapScreen(
         scrollSync = ScrollSync(timelineFraction[0], "focus", syncSeq)
     }
 
+    /** Ticket angetippt: Umstiege ein- oder ausklappen, ohne Umstieg die Strecke öffnen. */
+    fun onTransitClick(ticket: TimelineItem) {
+        val id = ticket.transitId ?: return
+        if (ticket.pinCount == 0) {
+            if (readOnly) return
+            val leg = transit.firstOrNull { it.id == id }?.legKeys?.firstOrNull()
+            transitToOpen = leg
+            return
+        }
+        openTransits = if (id in openTransits) openTransits - id else openTransits + id
+        syncSeq += 1
+        scrollSync = ScrollSync(timelineFraction[0], "focus", syncSeq)
+    }
+
     // Ein neu gesetzter Pin soll nie gleich eingeklappt verschwinden.
     var revealPinId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(revealPinId, pinHosts) {
@@ -1357,6 +1393,12 @@ fun TripMapScreen(
         if (open != null && routeSegments.none { it.key == open.segment.key }) {
             segmentDialog = null
         }
+    }
+
+    LaunchedEffect(transitToOpen) {
+        val leg = transitToOpen ?: return@LaunchedEffect
+        transitToOpen = null
+        routeSegments.firstOrNull { it.key == leg }?.let { segmentDialog = SegmentDialog.Detail(it) }
     }
 
     // Modus pro Abschnitt – gespeichert unter Start>Ziel und nicht am Pin.
@@ -1475,19 +1517,19 @@ fun TripMapScreen(
     val storedRoutesChecked = onlinePoints != null
     // Verworrene Stadtwege erscheinen von weitem als ein Bogen durch alle Pins.
     val cityRoutes = remember(
-        storedRoutesChecked, routeStations, segmentModes, tripDefaultMode, routeMode, hiddenLegs,
+        storedRoutesChecked, routeStations, segmentModes, tripDefaultMode, routeMode, hiddenLegs, transitLegs,
     ) {
         CityRoutes.of(
             stations = if (storedRoutesChecked) routeStations else emptyList(),
             segmentModes = segmentModes,
             defaultMode = trip?.defaultTransportMode ?: TransportMode.CAR,
             routeMode = routeMode,
-            hidden = hiddenLegs,
+            hidden = hiddenLegs + transitLegs,
         )
     }
     val routeLines = remember(
         storedRoutesChecked, routeStations, segmentModes, trip?.defaultTransportMode, trip?.routeMode,
-        effectiveOnlinePoints, waypointPointsByStop, routeEditSegments, segmentRouting, cityRoutes, hiddenLegs,
+        effectiveOnlinePoints, waypointPointsByStop, routeEditSegments, segmentRouting, cityRoutes, hiddenLegs, transitLegs,
     ) {
         legPaths.clear()
         trackPaths.clear()
@@ -1495,6 +1537,7 @@ fun TripMapScreen(
             legPaths = legPaths,
             trackPaths = trackPaths,
             cityRoutes = cityRoutes,
+            transit = transitLegs,
             segmentRouting = segmentRouting,
             mapView = mapView,
             stops = if (storedRoutesChecked) routeStations else emptyList(),
@@ -1544,7 +1587,7 @@ fun TripMapScreen(
 
     // Pins nur neu bauen, wenn sich an ihnen etwas ändert – nicht jedes Mal,
     // wenn ein anderes Foto in die Mitte der zl kommt.
-    remember(stops, activeStopId) {
+    remember(stops, activeStopId, transferIds) {
         markers.clear()
         stops.forEach { stop ->
             val marker = Marker(mapView)
@@ -1555,7 +1598,11 @@ fun TripMapScreen(
 
             val icon = ContextCompat.getDrawable(
                 context,
-                if (stop.isParking) R.drawable.ic_parking_marker else R.drawable.ic_stop_marker,
+                when {
+                    stop.isParking -> R.drawable.ic_parking_marker
+                    stop.id in transferIds -> R.drawable.ic_transfer_marker
+                    else -> R.drawable.ic_stop_marker
+                },
             )?.mutate()
             icon?.let {
                 // Ausgewählter Pin: 1,5× größer, Spitze bleibt auf dem Ort.
@@ -1715,6 +1762,7 @@ fun TripMapScreen(
             TimelineKind.PHOTO -> {
                 item.photoId?.let { focusPhoto(it, moveMap = true) }
             }
+            TimelineKind.TRANSIT -> onTransitClick(item)
             TimelineKind.STOP -> {
                 val stop = stops.firstOrNull { it.id == item.stopId }
                 if (stop != null) {
@@ -1769,6 +1817,7 @@ fun TripMapScreen(
     /** Fotos, die zu einem zl-Element gehören. */
     fun photoIdsFor(item: TimelineItem): List<String> = when (item.kind) {
         TimelineKind.PHOTO -> listOfNotNull(item.photoId)
+        TimelineKind.TRANSIT -> emptyList()
         TimelineKind.ENTRY -> item.entryId?.let { photosByEntry[it] }.orEmpty()
         TimelineKind.STOP -> photos.filter { it.stopId != null && it.stopId == item.stopId }.map { it.id } +
             allEntries.filter { it.stopId == item.stopId }.flatMap { photosByEntry[it.id].orEmpty() }
@@ -1776,6 +1825,10 @@ fun TripMapScreen(
 
     /** Alle Orte, die für ein Element gut sichtbar sein sollen. */
     fun focusPointsFor(item: TimelineItem): List<GeoPoint> {
+        if (item.kind == TimelineKind.TRANSIT) {
+            return transit.firstOrNull { it.id == item.transitId }?.stations.orEmpty()
+                .map { GeoPoint(it.latitude, it.longitude) }
+        }
         val ids = photoIdsFor(item).toSet()
         val photoPoints = photos.filter { it.id in ids && it.latitude != null && it.longitude != null }
             .map { GeoPoint(it.latitude!!, it.longitude!!) }
@@ -1789,7 +1842,7 @@ fun TripMapScreen(
         return MapView.getTileSystem().getBoundingBoxZoom(box, width, height)
     }
 
-    val itemViews = remember(timeline, photos, allEntries, mapBounds) { mutableMapOf<String, ItemView?>() }
+    val itemViews = remember(timeline, photos, allEntries, mapBounds, transit) { mutableMapOf<String, ItemView?>() }
     fun itemView(key: String): ItemView? = itemViews.getOrPut(key) {
         val item = timeline.firstOrNull { it.id == key } ?: return@getOrPut null
         val points = focusPointsFor(item)
@@ -1799,7 +1852,7 @@ fun TripMapScreen(
         }
         val box = BoundingBox.fromGeoPoints(points).increaseByScale(1.3f)
         if (mapView.width <= 0) return@getOrPut ItemView(box.centerWithDateLine, 14.0)
-        ItemView(box.centerWithDateLine, boxZoom(box).coerceIn(10.0, 17.0))
+        ItemView(box.centerWithDateLine, boxZoom(box).coerceIn(if (item.kind == TimelineKind.TRANSIT) 3.0 else 10.0, 17.0))
     }
 
     // Die gezeichnete Route als eine durchgehende Punktfolge. Die Zuordnung der
@@ -2417,7 +2470,7 @@ fun TripMapScreen(
                             // die zl am Anfang lassen (kein Echo der Kartenbewegung).
                             syncLockUntil = System.currentTimeMillis() + 2_000L
                             rawMapCenter = null
-                            overviewPoints(stops, allEntries, photos)
+                            overviewPoints(stops, allEntries, photos, transit)
                                 .takeIf { it.isNotEmpty() }?.let { showWholeTrip(view, it) }
                             didCenter = true
                         }
@@ -2471,7 +2524,7 @@ fun TripMapScreen(
                         onClick = {
                             // An- und Abreise bleiben auf der Karte sichtbar,
                             // bestimmen aber nicht den Ausschnitt.
-                            val points = overviewPoints(stops, allEntries, photos)
+                            val points = overviewPoints(stops, allEntries, photos, transit)
                             if (points.isEmpty()) {
                                 // Ohne Einträge nur so weit raus, dass die Karte
                                 // die Höhe füllt – Mitte ist die aktuelle Position.
@@ -2658,6 +2711,8 @@ fun TripMapScreen(
                     pinHosts = pinHosts,
                     openPinEntries = openPinEntries,
                     onTogglePins = { togglePins(it) },
+                    transitLegs = transitLegs,
+                    onTransitClick = { onTransitClick(it) },
                     stops = routeStations,
                     photosByEntry = photosByEntry,
                     entryBodies = entryBodies,
@@ -2805,6 +2860,8 @@ fun TripMapScreen(
                 pinHosts = pinHosts,
                 openPinEntries = openPinEntries,
                 onTogglePins = { togglePins(it) },
+                transitLegs = transitLegs,
+                onTransitClick = { onTransitClick(it) },
                 modifier = Modifier.fillMaxSize().padding(padding),
             )
             Box(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -2853,6 +2910,11 @@ fun TripMapScreen(
     fun setHidden(segment: RouteSegment, hidden: Boolean, mode: TransportMode) =
         viewModel.setSegmentHidden(
             segment.storedFromId, segment.storedToId, hidden, mode, automaticMode(segment),
+        )
+
+    fun setTransit(segment: RouteSegment, transit: Boolean, mode: TransportMode) =
+        viewModel.setSegmentTransit(
+            segment.storedFromId, segment.storedToId, transit, mode, automaticMode(segment),
         )
 
     if (hiddenLegsOpen && !readOnly) {
@@ -3071,6 +3133,36 @@ fun TripMapScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MutedInk,
                             )
+                        }
+                        // Transit gibt es nur mitten in der Reise.
+                        val inner = legs.firstOrNull { it.key == segment.key }?.let {
+                            !it.from.isArrivalDeparture && !it.to.isArrivalDeparture
+                        } == true
+                        if (inner) {
+                            val counts = segment.key in transitLegs
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = counts,
+                                    onCheckedChange = { checked ->
+                                        val mode = pickedMode ?: effectiveMode
+                                        savePickedMode()
+                                        setTransit(segment, checked, mode)
+                                    },
+                                )
+                                Text(
+                                    "Transit (zählt extra)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            if (counts) {
+                                Text(
+                                    "Die Kilometer zählen nicht zur Reise, sondern extra. Mehrere " +
+                                        "Transit-Strecken hintereinander gehören zusammen, der Pin " +
+                                        "dazwischen gilt als Umstieg.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MutedInk,
+                                )
+                            }
                         }
                         // Nur an Strecken, die an die An- oder Abreise anschließen.
                         // Der Rückweg zum Parkplatz ist keine eigene Strecke.
@@ -3486,7 +3578,7 @@ fun TripMapScreen(
             stops = stops,
             photos = photos,
             recap = recap,
-            route = remember(routeLines, routeStations, hiddenLegs, allEntries, photos, recap) {
+            route = remember(routeLines, routeStations, hiddenLegs, transitLegs, allEntries, photos, recap) {
                 val inner = routeStations.filterNot { it.isArrivalDeparture }
                 val start = recap?.startDate
                 if (inner.isEmpty()) {
@@ -3498,14 +3590,14 @@ fun TripMapScreen(
                             routeStations,
                             legs.filter { it.key in hiddenLegs }.mapTo(mutableSetOf()) { it.storedKey },
                         ),
-                        tracks = trackPaths.filterNot { it.subtle },
+                        tracks = trackPaths.filter { !it.subtle || it.key in transitLegs },
                         cities = cityRoutes,
                         days = if (start == null) {
                             emptyList()
                         } else {
                             tripDays(
                                 routeStations, stopTimes(stops, allEntries, photos),
-                                start, recap?.endDate ?: start,
+                                start, recap?.endDate ?: start, transitLegs,
                             )
                         },
                     )

@@ -51,6 +51,8 @@ class TmpDiaryTest {
         entry(5, "Yogyakarta", (1..60).joinToString(" ") { "Satz Nummer $it erzählt etwas." }, 5, listOf(PageItem("s", sticker = "sun", size = 170f, x = .8f, y = .2f, rotation = 15f)))
         entry(9, "Vulkan", "Früh um drei los, dann stundenlang durch das Sandmeer gelaufen. Oben war es eiskalt!", 1, listOf(PageItem("e", sticker = "emoji:🌋", size = 150f, x = .75f, y = .45f), PageItem("t", text = "geschafft!", color = PageColor.RED, size = 80f, rotation = -10f, x = .7f, y = .6f)))
         entry(12, "Letzter Abend", "Füße im Sand, Bintang in der Hand.", 2)
+        // Prambanan > Malang: durchgefahren.
+        repo.upsertSegmentMode(SegmentMode(de.breadcrumbz.app.domain.util.segmentKey(stops[7].id, stops[8].id), trip.id, stops[7].id, stops[8].id, TransportMode.CAR, t0, t0, transit = true))
         repo.setCoverPhoto(trip.id, "p0")
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         dev.wait(Until.findObject(By.text("Später")), 6000)?.click(); Thread.sleep(800)

@@ -44,6 +44,9 @@ veröffentlicht.
   Abschnitt, der sich geändert hat.
   Einzelne Abschnitte lassen sich auf der Karte ausblenden; Pins, Fotos und
   Kilometer bleiben erhalten.
+  Strecken, die nur von einem Ort zum nächsten bringen, kannst du als Transit
+  markieren. Sie sind dünner gezeichnet, ihre Kilometer zählen extra, und in der
+  Zeitleiste steht dafür ein Ticket zum Aufklappen.
   Punkte auf der Linie kannst du ziehen: langes Halten und Ziehen setzt einen
   eigenen Zwischenpunkt für die Routenführung.
   Darunter liegt eine Anzeige der Luftlinie in Kilometern.

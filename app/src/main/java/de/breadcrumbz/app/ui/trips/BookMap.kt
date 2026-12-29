@@ -211,12 +211,12 @@ internal fun drawTracks(canvas: Canvas, view: BookView, route: BookRoute) {
     val painter = LegPainter()
     val world = view.world / TRACK_SCALE
     val gathered = route.cities.cities.filter { it.isSmall(world, SCREEN_WIDTH) }
-    fun draw(points: List<GeoPoint>, style: TrackStyle) {
+    fun draw(points: List<GeoPoint>, style: TrackStyle, subtle: Boolean = false) {
         screenPathOf(points).visibleRuns(
             view.originX / TRACK_SCALE, view.originY / TRACK_SCALE, world,
             -100.0, -100.0, view.width / TRACK_SCALE + 100.0, view.height / TRACK_SCALE + 100.0,
         ).forEach { run ->
-            painter.draw(canvas, run.xs, run.ys, style, false, SCREEN_DENSITY, null, run.startLength)
+            painter.draw(canvas, run.xs, run.ys, style, subtle, SCREEN_DENSITY, null, run.startLength)
         }
     }
     canvas.withSave {
@@ -224,7 +224,7 @@ internal fun drawTracks(canvas: Canvas, view: BookView, route: BookRoute) {
         // Gestrichelte Stücke liegen unter Straßen und Fußspuren.
         route.tracks.sortedBy { it.style != TrackStyle.DASHED }
             .filterNot { track -> gathered.any { track.key in it.keys } }
-            .forEach { draw(it.points, it.style) }
+            .forEach { draw(it.points, it.style, it.subtle) }
         gathered.forEach { draw(it.points, it.style) }
     }
 }
@@ -235,8 +235,22 @@ private const val SCREEN_WIDTH = 1_080
 private const val SCREEN_DENSITY = 2.75f
 
 /** Ein Schild auf der Karte: ein Tag oder mehrere Tage am selben Fleck. */
-internal class DayTag(val first: Int, val last: Int, val kilometers: Double, val x: Float, val y: Float) {
+internal class DayTag(
+    val first: Int,
+    val last: Int,
+    val kilometers: Double,
+    val transitKilometers: Double,
+    val x: Float,
+    val y: Float,
+) {
     val title: String get() = if (first == last) "Tag $first" else "Tag $first–$last"
+
+    /** Transit zählt wie überall extra. Null, wenn man am Ort geblieben ist. */
+    val distance: String?
+        get() = listOfNotNull(
+            kilometers.takeIf { it >= 0.1 }?.let(::kilometerText),
+            transitKilometers.takeIf { it >= 0.1 }?.let { "${kilometerText(it)} Transit" },
+        ).joinToString(" + ").ifEmpty { null }
 }
 
 /**
@@ -248,7 +262,7 @@ internal fun dayTags(days: List<TripDay>, length: Int?, view: BookView): List<Da
     val tags = days.mapIndexed { index, day ->
         val point = view.point(day.end.latitude, day.end.longitude)
         val last = days.getOrNull(index + 1)?.let { it.number - 1 } ?: length ?: day.number
-        DayTag(day.number, maxOf(day.number, last), day.kilometers, point.x, point.y)
+        DayTag(day.number, maxOf(day.number, last), day.kilometers, day.transitKilometers, point.x, point.y)
     }.toMutableList()
     while (tags.size > 1) {
         val gap = { at: Int -> hypot(tags[at].x - tags[at + 1].x, tags[at].y - tags[at + 1].y) }
@@ -256,7 +270,9 @@ internal fun dayTags(days: List<TripDay>, length: Int?, view: BookView): List<Da
         if (gap(closest) >= TAG_GAP && tags.size <= MAX_TAGS) break
         val a = tags[closest]
         val b = tags.removeAt(closest + 1)
-        tags[closest] = DayTag(a.first, b.last, a.kilometers + b.kilometers, b.x, b.y)
+        tags[closest] = DayTag(
+            a.first, b.last, a.kilometers + b.kilometers, a.transitKilometers + b.transitKilometers, b.x, b.y,
+        )
     }
     return tags
 }
@@ -292,7 +308,7 @@ internal fun drawDayTags(
     }
 
     val placed = tags.map { tag ->
-        val distanceText = if (tag.kilometers >= 0.1) kilometerText(tag.kilometers) else null
+        val distanceText = tag.distance
         val width = maxOf(title.measureText(tag.title), distanceText?.let(distance::measureText) ?: 0f) + 24f
         val height = if (distanceText != null) 62f else 40f
         val spots = listOf(24f, 58f, 100f).flatMap { reach ->

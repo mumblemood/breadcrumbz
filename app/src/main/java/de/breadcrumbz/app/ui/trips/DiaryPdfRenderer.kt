@@ -211,6 +211,7 @@ internal class DiaryPdfRenderer(
             val facts = listOfNotNull(
                 recap?.days?.let { if (it == 1) "1 Tag" else "$it Tage" },
                 recap?.takeIf { it.kilometers.isNotEmpty() }?.let { "${kilometerText(it.totalKilometers)} Luftlinie" },
+                recap?.takeIf { it.transitKilometers > 0.0 }?.let { "${kilometerText(it.transitKilometers)} Transit" },
             ).joinToString(" · ")
             val factsPaint = centered(metaPaint, 1.1f)
             val heading = centered(titlePaint, 1f)
@@ -378,7 +379,7 @@ internal class DiaryPdfRenderer(
             canvas.drawText(row.value, TEXT_RIGHT - bodyPaint.measureText(row.value), baseline, bodyPaint)
             baseline += RULE_STEP
         }
-        if (recap.kilometers.isNotEmpty()) {
+        if (recap.hasDistance) {
             canvas.drawText("Luftlinie von Pin zu Pin, ohne An- und Abreise", TEXT_X, baseline, metaPaint)
         }
     }

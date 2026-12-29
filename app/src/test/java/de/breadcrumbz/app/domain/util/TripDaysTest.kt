@@ -18,7 +18,7 @@ class TripDaysTest {
     private fun time(text: String) = Instant.parse(text).toEpochMilli()
 
     @Test
-    fun `Strecke zaehlt zum Tag der Ankunft, fremde Zeiten zum Tag davor`() {
+    fun `Strecke zaehlt zum Tag der Ankunft, fremde Zeiten zum Tag davor, Transit extra`() {
         val visits = listOf(
             stop("anreise", 40.0, outer = true), stop("a", 50.0), stop("b", 51.0),
             stop("c", 52.0), stop("ohneZeit", 53.0), stop("d", 54.0),
@@ -33,10 +33,12 @@ class TripDaysTest {
             "d" to time("2026-07-04T10:00:00Z"),
         )
         val days = tripDays(
-            visits, times, times.getValue("a"), times.getValue("d"), ZoneId.of("Europe/Berlin"),
+            visits, times, times.getValue("a"), times.getValue("d"),
+            setOf(segmentKey("ohneZeit", "d")), ZoneId.of("Europe/Berlin"),
         )
         assertEquals(listOf(1, 2, 4), days.map { it.number })
         assertEquals(listOf("b", "ohneZeit", "d"), days.map { it.end.id })
-        assertEquals(listOf(111, 222, 111), days.map { it.kilometers.toInt() })
+        assertEquals(listOf(111, 222, 0), days.map { it.kilometers.toInt() })
+        assertEquals(listOf(0, 0, 111), days.map { it.transitKilometers.toInt() })
     }
 }

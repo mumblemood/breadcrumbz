@@ -155,7 +155,7 @@ private data class TimelinePoint(
     val photoId: String?,
     /** Verknüpfter Eintrag – für die Markierung aller zugehörigen Elemente. */
     val entryId: String?,
-    /** 0 = Tag, 1 = Station, 2 = Eintrag, 3 = Foto. Ein Ereignis = ein Pin. */
+    /** 0 = Tag, 1 = Station, 2 = Eintrag, 3 = Foto, 6 = Transit-Ticket. Ein Ereignis = ein Pin. */
     val kind: Int,
     /** Breite des Elements, aus seinem echten Inhalt berechnet. */
     val slot: Float = 0f,
@@ -180,7 +180,7 @@ private data class TimelinePoint(
 private class TimelineRun(
     val path: ScreenPath,
     val style: TrackStyle,
-    /** An-/Abreise: blasser. */
+    /** An-/Abreise und Transit: blasser. */
     val subtle: Boolean,
 )
 
@@ -409,6 +409,10 @@ fun AdventureTimeline(
     pinHosts: Map<String, String> = emptyMap(),
     /** Einträge, deren Pins gerade ausgeklappt sind. */
     openPinEntries: List<String> = emptyList(),
+    /** Transit-Abschnitte (Start>Ziel): blasser, zählen nicht zur Gesamtstrecke. */
+    transitLegs: Set<String> = emptySet(),
+    /** Tippen auf das Ticket einer Transit-Fahrt. */
+    onTransitClick: (TimelineItem) -> Unit = {},
     onTogglePins: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -518,7 +522,7 @@ fun AdventureTimeline(
 
     // Die Pins kommen bereits in Reisezeit-Reihenfolge vom Kartenbildschirm.
     val orderedStops = stops
-    val stopKm = remember(orderedStops) {
+    val stopKm = remember(orderedStops, transitLegs) {
         val result = mutableMapOf<String, Double>()
         var total = 0.0
         // An-/Abreise-Pins liegen außerhalb der Gesamtstrecke: weder die
@@ -526,7 +530,7 @@ fun AdventureTimeline(
         var previousKept: Stop? = null
         orderedStops.forEach { stop ->
             if (!stop.isArrivalDeparture) {
-                previousKept?.let { previous ->
+                previousKept?.takeIf { segmentKey(it.id, stop.id) !in transitLegs }?.let { previous ->
                     total += haversineMeters(
                         previous.latitude, previous.longitude,
                         stop.latitude, stop.longitude,
@@ -539,6 +543,7 @@ fun AdventureTimeline(
         result
     }
     val totalKm = stopKm.values.maxOrNull() ?: 0.0
+    val transitKm = remember(allItems) { allItems.sumOf { it.kilometers } }
 
     // Die Tage werden fortlaufend nummeriert – oben links im Tagesrahmen.
     val dayLabels = remember(allItems) {
@@ -564,7 +569,14 @@ fun AdventureTimeline(
         typography, textMeasurer, itemGapPx, photoVisualExtraPx,
     ) {
         val result = mutableListOf<TimelinePoint>()
-        val kmOf = { item: TimelineItem -> item.stopId?.let { stopKm[it] } ?: 0.0 }
+        // Im Transit kommt kein Reisekilometer dazu: Das Ticket steht beim Stand davor.
+        val kmOf = { item: TimelineItem ->
+            if (item.kind == TimelineKind.TRANSIT) {
+                result.lastOrNull()?.km ?: 0.0
+            } else {
+                item.stopId?.let { stopKm[it] } ?: 0.0
+            }
+        }
         val gapPx = itemGapPx
         // Innerhalb eines Eintrags: genau der Abstand, der auch gezeichnet wird.
         val innerGapPx = with(density) { 8.dp.toPx() }
@@ -600,6 +612,7 @@ fun AdventureTimeline(
                     TimelineKind.STOP -> 1
                     TimelineKind.ENTRY -> 2
                     TimelineKind.PHOTO -> 3
+                    TimelineKind.TRANSIT -> 6
                 }
                 // Ein leerer Titel wird nirgends als Ersatztext angezeigt.
                 val label = item.title
@@ -647,6 +660,7 @@ fun AdventureTimeline(
                 }
                 val rawSlot = when (item.kind) {
                     TimelineKind.STOP -> iconPx + padPx
+                    TimelineKind.TRANSIT -> with(density) { TransitTicketWidth.toPx() }
                     TimelineKind.ENTRY -> textWidth +
                         (if (stripWidth > 0f && textWidth > 0f) innerGapPx else 0f) +
                         stripWidth + padPx +
@@ -688,7 +702,11 @@ fun AdventureTimeline(
                         textWidthPx = textWidth,
                         photoWidthsPx = photoWidths,
                         cardContentPx = rawSlot,
-                        pin = if (kind == 3) pinsByCarrier[item.id] else item,
+                        pin = when (kind) {
+                            3 -> pinsByCarrier[item.id]
+                            6 -> null
+                            else -> item
+                        },
                     ),
                 )
             }
@@ -731,7 +749,9 @@ fun AdventureTimeline(
 
     // Rechts bleibt Platz für das Schild mit der Gesamtstrecke.
     val contentWidthPx = (points.lastOrNull()?.let { it.x + it.slot / 2f } ?: startPx) +
-        with(density) { (if (points.isNotEmpty()) 130.dp else 56.dp).toPx() } + trailPx
+        with(density) { (if (points.isNotEmpty()) 130.dp else 56.dp).toPx() } + trailPx +
+        // Mit Transit ist das Schild breiter.
+        (if (transitKm > 0.0) with(density) { 30.dp.toPx() } else 0f)
     val contentWidth = with(density) { contentWidthPx.toDp() }
 
     val waveAmpPx = with(density) { WAVE_DP.dp.toPx() }
@@ -826,7 +846,7 @@ fun AdventureTimeline(
     // Jeder Abschnitt in seiner Linienart. Gleiche Nachbarn werden zu einem
     // Stück, damit am Pin keine Naht entsteht. Vor dem ersten und nach dem
     // letzten Pin läuft die Linienart des Nachbarn weiter.
-    val runs = remember(linePoints, stops, stopXs, segmentStyles, defaultStyle) {
+    val runs = remember(linePoints, stops, stopXs, segmentStyles, defaultStyle, transitLegs) {
         data class Span(val right: Float, val style: TrackStyle, val subtle: Boolean)
         val spans = mutableListOf<Span>()
         fun addSpan(right: Float, style: TrackStyle, subtle: Boolean) {
@@ -844,7 +864,8 @@ fun AdventureTimeline(
         }
         stopXs.firstOrNull()?.let { addSpan(it, styles.firstOrNull() ?: defaultStyle, false) }
         styles.forEachIndexed { index, style ->
-            addSpan(stopXs[index + 1], style, index in outer)
+            val transit = segmentKey(stops[index].id, stops[index + 1].id) in transitLegs
+            addSpan(stopXs[index + 1], style, index in outer || transit)
         }
         addSpan(lineEndX, styles.lastOrNull() ?: defaultStyle, false)
 
@@ -1368,7 +1389,7 @@ fun AdventureTimeline(
                         modifier = Modifier
                             .offset(x = signX, y = boardTop)
                             .graphicsLayer { rotationZ = -4f }
-                            .width(100.dp)
+                            .width(if (transitKm > 0.0) 128.dp else 100.dp)
                             .background(signWood, SignShape)
                             .border(1.5.dp, PhotoInk, SignShape)
                             .padding(start = 8.dp, end = 18.dp, top = 3.dp, bottom = 4.dp),
@@ -1386,6 +1407,15 @@ fun AdventureTimeline(
                             color = ink,
                             maxLines = 1,
                         )
+                        if (transitKm > 0.0) {
+                            Text(
+                                text = "+ ${String.format(Locale.GERMANY, "%,.0f", transitKm)} km Transit",
+                                color = PhotoInk.copy(alpha = 0.75f),
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
 
@@ -1453,10 +1483,11 @@ fun AdventureTimeline(
                     point.pin?.let { pin ->
                         Icon(
                             painter = painterResource(
-                                if (pin.stopId in parkingIds) {
-                                    R.drawable.ic_parking_marker
-                                } else {
-                                    R.drawable.ic_stop_marker
+                                when {
+                                    pin.stopId in parkingIds -> R.drawable.ic_parking_marker
+                                    // Umstieg im Transit, wie auf der Karte.
+                                    pin.transitId != null -> R.drawable.ic_transfer_marker
+                                    else -> R.drawable.ic_stop_marker
                                 },
                             ),
                             contentDescription = pin.title.ifBlank { null }
@@ -1465,7 +1496,8 @@ fun AdventureTimeline(
                             modifier = Modifier
                                 .offset(
                                     x = with(density) { (pinX - 17.dp.toPx()).toDp() },
-                                    y = lineY - 32.dp,
+                                    // Der Ring eines Umstiegs sitzt mitten auf der Linie.
+                                    y = lineY - if (pin.transitId != null) 26.dp else 32.dp,
                                 )
                                 .size(34.dp)
                                 .clickable {
@@ -1524,7 +1556,8 @@ fun AdventureTimeline(
 
                                 detectDragGesturesAfterLongPress(
                                     onDragStart = { start ->
-                                        if (photoDragActive || photoPressed) {
+                                        // Ein Ticket lässt sich nicht verschieben.
+                                        if (photoDragActive || photoPressed || me().kind == 6) {
                                             blockedByPhoto = true
                                             return@detectDragGesturesAfterLongPress
                                         }
@@ -1735,6 +1768,22 @@ fun AdventureTimeline(
 
                             // Pin ohne Eintrag: keine Karte, nur der Pin auf der Linie.
                             1 -> {}
+
+                            6 -> item?.let { ticket ->
+                                TransitTicket(
+                                    item = ticket,
+                                    open = points.any {
+                                        it.kind != 6 && it.item?.transitId == ticket.transitId
+                                    },
+                                    onClick = {
+                                        toggledKey = ticket.id
+                                        onTransitClick(ticket)
+                                    },
+                                    modifier = Modifier
+                                        .width(TransitTicketWidth)
+                                        .hangingThread(cardY - lineY, into = 0.dp, dot = true),
+                                )
+                            }
 
                             5 -> Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,

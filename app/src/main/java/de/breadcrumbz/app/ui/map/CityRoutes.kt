@@ -59,7 +59,7 @@ class CityRoutes private constructor(internal val cities: List<City>) {
             segmentModes: Map<String, TransportMode>,
             defaultMode: TransportMode,
             routeMode: RouteMode,
-            /** Ausgeblendete Abschnitte gehören nicht in den Bogen. */
+            /** Ausgeblendetes und Transit gehören nicht in den Bogen. */
             hidden: Set<String> = emptySet(),
         ): CityRoutes {
             val outer = outerLegs(stations)

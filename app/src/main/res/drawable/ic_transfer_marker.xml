@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Umstieg im Transit: kleiner Ring auf der Linie statt einer Nadel. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="28"
+    android:viewportHeight="28">
+    <path
+        android:fillColor="#F4E9D2"
+        android:pathData="M14,16.5a5,5 0,1 0,0 10a5,5 0,1 0,0 -10Z"
+        android:strokeColor="#3B2B20"
+        android:strokeWidth="2.2" />
+</vector>

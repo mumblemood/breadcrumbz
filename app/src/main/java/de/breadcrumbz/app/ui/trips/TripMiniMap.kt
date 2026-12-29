@@ -33,6 +33,7 @@ import kotlin.math.log2
  */
 @Composable
 fun TripMiniMap(
+    /** Pins, die im Ausschnitt liegen sollen. */
     stops: List<Stop>,
     /** Zusammenhängende Stücke der Linie, ohne ausgeblendete Abschnitte. */
     runs: List<List<Stop>>,
@@ -92,10 +93,8 @@ fun TripMiniMap(
     )
 }
 
-private fun fit(view: MapView, allStops: List<Stop>, leaveRoomLeft: Boolean, freeHeight: Int) {
-    if (allStops.isEmpty() || view.width <= 0 || view.height <= 0) return
-    // An- und Abreise zählen nicht zum Ausschnitt.
-    val stops = allStops.filterNot { it.isArrivalDeparture }.ifEmpty { allStops }
+private fun fit(view: MapView, stops: List<Stop>, leaveRoomLeft: Boolean, freeHeight: Int) {
+    if (stops.isEmpty() || view.width <= 0 || view.height <= 0) return
     val points = stops.map { GeoPoint(it.latitude, it.longitude) }
     val onePlace = points.all { it.distanceToAsDouble(points.first()) < 200.0 }
     val tiles = MapView.getTileSystem()
