@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aus Kiste holen. Strich-Symbol fürs Menü; die Farbe setzt der Code über tint. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M4,4.5H20V8.5H4ZM5.5,8.5V19.5H18.5V8.5M12,17V11.5M9.5,13.8L12,11.3L14.5,13.8"
+        android:strokeColor="#FF3B2B20"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

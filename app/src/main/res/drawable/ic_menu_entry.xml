@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notizbuch mit Stift. Strich-Symbol fürs Menü; die Farbe setzt der Code über tint. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M13,3.5H6A1.5,1.5 0 0 0 4.5,5V19A1.5,1.5 0 0 0 6,20.5H16A1.5,1.5 0 0 0 17.5,19V14M8,8H12M8,12H10.5M18.3,4.2L20.3,6.2L13.6,12.9L11,13.5L11.6,10.9Z"
+        android:strokeColor="#FF3B2B20"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

@@ -1,5 +1,9 @@
 package de.breadcrumbz.app.ui.trips
 
+import de.breadcrumbz.app.R
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,7 +28,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -172,7 +175,13 @@ fun PlacementSearchBar(
                     modifier = Modifier.size(22.dp),
                 )
             } else {
-                TextButton(onClick = { runSearch() }) { Text("🔍", color = PanelInk) }
+                IconButton(onClick = { runSearch() }) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_menu_search),
+                        contentDescription = "Suchen",
+                        tint = PanelInk,
+                    )
+                }
             }
         }
         note?.let {
@@ -248,7 +257,7 @@ fun PlacementConfirmBar(
                     .padding(horizontal = 18.dp, vertical = 14.dp),
             )
             Text(
-                "📍  Hier setzen",
+                "Hier setzen",
                 color = Color.White,
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center,

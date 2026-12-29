@@ -4,15 +4,10 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,11 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,7 +26,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -48,7 +38,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -65,8 +54,13 @@ import de.breadcrumbz.app.domain.model.Trip
 import de.breadcrumbz.app.state.TripsViewModel
 import de.breadcrumbz.app.ui.theme.PaperAlertDialog
 import de.breadcrumbz.app.ui.theme.PaperCard
+import de.breadcrumbz.app.ui.theme.PaperMenuItem
+import de.breadcrumbz.app.ui.theme.PaperMenuSection
+import de.breadcrumbz.app.ui.theme.PaperMenuSwitch
+import de.breadcrumbz.app.ui.theme.PaperSheet
 import de.breadcrumbz.app.ui.theme.SealRed
 import de.breadcrumbz.app.ui.theme.SealRedDark
+import de.breadcrumbz.app.ui.theme.resolveLook
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -108,6 +102,7 @@ fun TripsScreen(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val appVersion = rememberAppVersion()
 
     var menuExpanded by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -205,69 +200,11 @@ fun TripsScreen(
                             tint = PaperCard,
                         )
                     }
-                    Box {
-                        IconButton(onClick = { menuExpanded = true }) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_menu),
-                                contentDescription = "Menü",
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Einstellungen") },
-                                onClick = {
-                                    menuExpanded = false
-                                    showSettings = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Aussehen") },
-                                onClick = {
-                                    menuExpanded = false
-                                    showLook = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Backup erstellen") },
-                                onClick = {
-                                    menuExpanded = false
-                                    exportLauncher.launch(backupFileName())
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Backup einspielen") },
-                                onClick = {
-                                    menuExpanded = false
-                                    importLauncher.launch(
-                                        arrayOf("application/zip", "application/octet-stream"),
-                                    )
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Reise empfangen") },
-                                onClick = {
-                                    menuExpanded = false
-                                    startReceive()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Nach Updates suchen") },
-                                onClick = {
-                                    menuExpanded = false
-                                    updater.checkNow()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Info") },
-                                onClick = {
-                                    menuExpanded = false
-                                    showInfo = true
-                                },
-                            )
-                        }
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_menu),
+                            contentDescription = "Menü",
+                        )
                     }
                 },
             )
@@ -353,79 +290,111 @@ fun TripsScreen(
         InfoDialog(onDismiss = { showInfo = false })
     }
 
+    if (menuExpanded) {
+        PaperSheet(title = "Breadcrumbz", onDismiss = { menuExpanded = false }) {
+            PaperMenuSection("Reisen sichern und empfangen") {
+                PaperMenuItem(
+                    icon = R.drawable.ic_menu_backup,
+                    label = "Backup erstellen",
+                    hint = "Alle Reisen und Fotos in einer Datei sichern",
+                    onClick = { pick { exportLauncher.launch(backupFileName()) } },
+                )
+                PaperMenuItem(
+                    icon = R.drawable.ic_menu_restore,
+                    label = "Backup einspielen",
+                    hint = "Reisen aus einer Backup-Datei zurückholen",
+                    onClick = {
+                        pick {
+                            importLauncher.launch(
+                                arrayOf("application/zip", "application/octet-stream"),
+                            )
+                        }
+                    },
+                )
+                PaperMenuItem(
+                    icon = R.drawable.ic_menu_receive,
+                    label = "Reise empfangen",
+                    hint = "Eine Reise öffnen, die dir jemand geschickt hat",
+                    onClick = { pick { startReceive() } },
+                )
+            }
+            PaperMenuSection("App") {
+                PaperMenuItem(
+                    icon = R.drawable.ic_menu_palette,
+                    label = "Aussehen",
+                    value = resolveLook(appLook, null).theme.label,
+                    onClick = { pick { showLook = true } },
+                )
+                PaperMenuItem(
+                    icon = R.drawable.ic_menu_settings,
+                    label = "Einstellungen",
+                    onClick = { pick { showSettings = true } },
+                )
+                PaperMenuItem(
+                    icon = R.drawable.ic_menu_update,
+                    label = "Nach Updates suchen",
+                    value = appVersion.ifBlank { null }?.let { "v$it" },
+                    onClick = { pick { updater.checkNow() } },
+                )
+                PaperMenuItem(
+                    icon = R.drawable.ic_menu_info,
+                    label = "Über Breadcrumbz",
+                    onClick = { pick { showInfo = true } },
+                )
+            }
+        }
+    }
+
     if (showSettings) {
-        PaperAlertDialog(
-            onDismissRequest = { showSettings = false },
-            title = { Text("Einstellungen") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        "Breadcrumbz hat kein Konto und keine eigene Cloud. Karten, " +
-                            "Ortsnamen, die Ortssuche, Routen und Wetter kommen aus dem Internet. " +
-                            "Die Dienste erfahren dabei Kartenausschnitt, Koordinaten, Datum " +
-                            "oder Suchtext, aber nie deine Fotos und Texte.",
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Online-Routing")
-                            Text(
-                                "Linien für „Nur Straßen“, „Alle Wege“ (inkl. Wanderpfade) und " +
-                                    "„Auf Gleisen“ aus dem Internet holen. Die Wahl steht im Pop-up jedes Abschnitts. " +
-                                    "Ausgeschaltet bleibt die Linie komplett lokal gezeichnet.",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+        PaperSheet(title = "Einstellungen", onDismiss = { showSettings = false }) {
+            PaperMenuSection("Karte und Tagebuch") {
+                PaperMenuSwitch(
+                    icon = R.drawable.ic_map,
+                    label = "Online-Routing",
+                    hint = "Linien folgen Straßen, Wegen und Gleisen. Aus: Die App " +
+                        "zeichnet sie selbst.",
+                    checked = onlineRouting,
+                    onChange = { settingsStore.setOnlineRouting(it) },
+                )
+                PaperMenuSwitch(
+                    icon = R.drawable.ic_weather_partly_day,
+                    label = "Wetter im Tagebuch",
+                    hint = "Für jeden Eintrag mit Ort und Zeit, auch bei alten Reisen.",
+                    checked = weather,
+                    onChange = { settingsStore.setWeather(it) },
+                )
+                PaperMenuItem(
+                    icon = R.drawable.ic_menu_pin,
+                    label = "Ortsnamen aktualisieren",
+                    hint = "Holt die Namen aller Pins neu aus ihren Koordinaten.",
+                    onClick = {
+                        pick {
+                            onRefreshPlaces()
+                            toast("Ortsnamen werden aus den Koordinaten aktualisiert.")
                         }
-                        Switch(
-                            checked = onlineRouting,
-                            onCheckedChange = { settingsStore.setOnlineRouting(it) },
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Wetter im Tagebuch")
-                            Text(
-                                "Zeigt zu jedem Eintrag mit Ort und Zeit das Wetter, auch bei " +
-                                    "alten Reisen. An Open-Meteo gehen nur das Datum und der " +
-                                    "Ort, auf etwa 1 km gerundet.",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        Switch(
-                            checked = weather,
-                            onCheckedChange = { settingsStore.setWeather(it) },
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Automatisch nach Updates suchen")
-                            Text(
-                                "Sieht höchstens einmal am Tag beim Start auf GitHub nach. " +
-                                    "Reisedaten werden dabei nicht gesendet.",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        Switch(
-                            checked = autoUpdateCheck,
-                            onCheckedChange = { settingsStore.setAutoUpdateCheck(it) },
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    TextButton(onClick = {
-                        onRefreshPlaces()
-                        toast("Ortsnamen werden aus den Koordinaten aktualisiert.")
-                        showSettings = false
-                    }) {
-                        Text("Ortsnamen jetzt aktualisieren")
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSettings = false }) { Text("Schließen") }
-            },
-        )
+                    },
+                )
+            }
+            PaperMenuSection("Updates") {
+                PaperMenuSwitch(
+                    icon = R.drawable.ic_menu_update,
+                    label = "Automatisch suchen",
+                    hint = "Höchstens einmal am Tag beim Start, auf GitHub.",
+                    checked = autoUpdateCheck,
+                    onChange = { settingsStore.setAutoUpdateCheck(it) },
+                )
+            }
+            Text(
+                "Kein Konto, keine Cloud: Deine Fotos und Texte bleiben auf dem Handy. " +
+                    "Karten, Ortsnamen, Ortssuche, Routen und Wetter kommen aus dem " +
+                    "Internet. Die Dienste erfahren dabei nur Kartenausschnitt, " +
+                    "Koordinaten, Datum oder Suchtext; das Wetter nur den Ort auf etwa " +
+                    "1 km gerundet.",
+                color = Sepia,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 6.dp),
+            )
+        }
     }
 
     if (showEditor) {
@@ -455,26 +424,26 @@ fun TripsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(8.dp))
-                    // Löschen nur hier als Symbol – nicht mehr auf der Reise-Karte.
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
+                    // Löschen nur hier, nicht auf der Reise-Karte.
+                    TextButton(
+                        onClick = {
+                            editingTrip?.let {
+                                deleteCandidate = it
+                                showEditor = false
+                            }
+                        },
                     ) {
-                        IconButton(
-                            onClick = {
-                                editingTrip?.let {
-                                    deleteCandidate = it
-                                    showEditor = false
-                                }
-                            },
-                        ) {
-                            Icon(
-                                Icons.Default.Delete,
-                                contentDescription = "Reise löschen",
-                                tint = MaterialTheme.colorScheme.error,
-                            )
-                        }
+                        Icon(
+                            painter = painterResource(R.drawable.ic_menu_trash),
+                            contentDescription = null,
+                            tint = SealRed,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            "Reise löschen …",
+                            color = SealRed,
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
                     }
                 }
             },
@@ -527,7 +496,7 @@ fun TripsScreen(
                         deleteCandidate = null
                     },
                 ) {
-                    Text("Löschen")
+                    Text("Löschen", color = SealRed)
                 }
             },
             dismissButton = {
@@ -543,16 +512,21 @@ fun TripsScreen(
 private const val COFFEE_URL = ""
 private const val GITHUB_URL = "https://github.com/mumblemood/breadcrumbz"
 
-/** Info: Version, Entwickler, GitHub und (vorbereitet) Buy me a coffee. */
 @Composable
-private fun InfoDialog(onDismiss: () -> Unit) {
+private fun rememberAppVersion(): String {
     val context = LocalContext.current
-    val uriHandler = LocalUriHandler.current
-    val version = remember {
+    return remember {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull().orEmpty()
     }
+}
+
+/** Info: Version, Entwickler, GitHub und (vorbereitet) Buy me a coffee. */
+@Composable
+private fun InfoDialog(onDismiss: () -> Unit) {
+    val uriHandler = LocalUriHandler.current
+    val version = rememberAppVersion()
     PaperAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Breadcrumbz") },

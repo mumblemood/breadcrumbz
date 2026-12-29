@@ -1,5 +1,6 @@
 package de.breadcrumbz.app.ui.trips
 
+import androidx.annotation.DrawableRes
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.animation.core.spring
@@ -129,6 +130,9 @@ import de.breadcrumbz.app.ui.theme.Ink
 import de.breadcrumbz.app.ui.theme.NoteFrame
 import de.breadcrumbz.app.ui.theme.NotePaper
 import de.breadcrumbz.app.ui.theme.PaperAlertDialog
+import de.breadcrumbz.app.ui.theme.PaperMenuItem
+import de.breadcrumbz.app.ui.theme.PaperMenuSection
+import de.breadcrumbz.app.ui.theme.SealRed
 import de.breadcrumbz.app.ui.theme.PhotoEmpty
 import de.breadcrumbz.app.ui.theme.PhotoInk
 import de.breadcrumbz.app.ui.theme.PolaroidWhite
@@ -913,17 +917,17 @@ fun FullscreenElement(
                                             if (stop.entryId == null && linkedEntries.isEmpty()) {
                                                 // Einträge entstehen nur hier, von Hand: ein
                                                 // leerer tbe an diesem Pin, mit der Zeit des Pins.
-                                                PhotoActionButton("📝", "Neuer Eintrag") {
+                                                PhotoActionButton(R.drawable.ic_menu_entry, "Neuer Eintrag") {
                                                     onAddEntry(stop.id)
                                                 }
                                             }
-                                            PhotoActionButton("📍", "Ort ändern") {
+                                            PhotoActionButton(R.drawable.ic_menu_pin, "Ort ändern") {
                                                 onPlaceStop(stop.id)
                                             }
-                                            PhotoActionButton("🕒", "Zeit ändern") {
+                                            PhotoActionButton(R.drawable.ic_menu_clock, "Zeit ändern") {
                                                 pickStopDateTime()
                                             }
-                                            PhotoActionButton("🗑", "Löschen") {
+                                            PhotoActionButton(R.drawable.ic_menu_trash, "Löschen") {
                                                 confirmDeletePin = true
                                             }
                                         }
@@ -944,7 +948,7 @@ fun FullscreenElement(
                                                         viewModel.selectStop(null)
                                                         confirmDeletePin = false
                                                         onClose()
-                                                    }) { Text("Löschen") }
+                                                    }) { Text("Löschen", color = SealRed) }
                                                 },
                                                 dismissButton = {
                                                     TextButton(onClick = {
@@ -1040,23 +1044,23 @@ private fun PhotoActionBar(
     ) {
         // Oben Zeit und Ort, darunter alles andere – in einer Reihe wäre es zu breit.
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            PhotoActionButton("🕒", "Zeit ändern", onPickTime)
+            PhotoActionButton(R.drawable.ic_menu_clock, "Zeit ändern", onPickTime)
             if (loose) {
-                PhotoActionButton("📍", if (needsPlace) "Ort setzen" else "Ort ändern") {
+                PhotoActionButton(R.drawable.ic_menu_pin, if (needsPlace) "Ort setzen" else "Ort ändern") {
                     onAction(PhotoAction.PLACE)
                 }
             }
             if (timeChanged || placeChanged) {
-                PhotoActionButton("↺", "Zurücksetzen") { resetOpen = true }
+                PhotoActionButton(R.drawable.ic_menu_undo, "Zurücksetzen") { resetOpen = true }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            PhotoActionButton("📝", "Neuer Eintrag") { onAction(PhotoAction.NEW_ENTRY) }
-            if (!loose) PhotoActionButton("↩", "Lösen") { onAction(PhotoAction.DETACH) }
+            PhotoActionButton(R.drawable.ic_menu_entry, "Neuer Eintrag") { onAction(PhotoAction.NEW_ENTRY) }
+            if (!loose) PhotoActionButton(R.drawable.ic_menu_detach, "Lösen") { onAction(PhotoAction.DETACH) }
             if (!isCover) {
-                PhotoActionButton("🖼", "Titelbild") { onAction(PhotoAction.COVER) }
+                PhotoActionButton(R.drawable.ic_menu_cover, "Titelbild") { onAction(PhotoAction.COVER) }
             }
-            PhotoActionButton("🗑", "Löschen") { confirmDelete = true }
+            PhotoActionButton(R.drawable.ic_menu_trash, "Löschen") { confirmDelete = true }
         }
     }
     val resetTo = original
@@ -1092,7 +1096,7 @@ private fun PhotoActionBar(
                 TextButton(onClick = {
                     confirmDelete = false
                     onAction(PhotoAction.DELETE)
-                }) { Text("Löschen") }
+                }) { Text("Löschen", color = SealRed) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }) { Text("Abbrechen") }
@@ -1129,7 +1133,10 @@ private fun PhotoResetDialog(
                             ?: "Zu diesem Foto ist keine Aufnahmezeit bekannt. Es bekommt " +
                                 "wieder die Zeit, zu der du es eingefügt hast.",
                     )
-                    TextButton(onClick = onResetTime) { Text("🕒  Zeit zurücksetzen") }
+                    Spacer(Modifier.height(6.dp))
+                    PaperMenuSection {
+                        PaperMenuItem(R.drawable.ic_menu_clock, "Zeit zurücksetzen", onResetTime)
+                    }
                 }
                 if (placeChanged) {
                     if (timeChanged) Spacer(Modifier.height(8.dp))
@@ -1145,7 +1152,10 @@ private fun PhotoResetDialog(
                             else -> "Ort der Aufnahme: ${place ?: "auf der Karte"}"
                         },
                     )
-                    TextButton(onClick = onResetPlace) { Text("📍  Ort zurücksetzen") }
+                    Spacer(Modifier.height(6.dp))
+                    PaperMenuSection {
+                        PaperMenuItem(R.drawable.ic_menu_pin, "Ort zurücksetzen", onResetPlace)
+                    }
                 }
             }
         },
@@ -1154,7 +1164,7 @@ private fun PhotoResetDialog(
 }
 
 @Composable
-private fun PhotoActionButton(symbol: String, label: String, onClick: () -> Unit) {
+private fun PhotoActionButton(@DrawableRes icon: Int, label: String, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
@@ -1162,7 +1172,12 @@ private fun PhotoActionButton(symbol: String, label: String, onClick: () -> Unit
             .padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(symbol, fontSize = 20.sp)
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = null,
+            tint = ink,
+            modifier = Modifier.size(24.dp),
+        )
         Text(
             label,
             color = ink,

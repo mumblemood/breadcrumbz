@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Titelbild: Polaroid. Strich-Symbol fürs Menü; die Farbe setzt der Code über tint. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M5.5,3.5H18.5A1,1 0 0 1 19.5,4.5V19.5A1,1 0 0 1 18.5,20.5H5.5A1,1 0 0 1 4.5,19.5V4.5A1,1 0 0 1 5.5,3.5ZM7.5,6.5H16.5V15H7.5ZM7.7,14L10.5,11L12.5,13L14,11.7L16.3,14"
+        android:strokeColor="#FF3B2B20"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>
