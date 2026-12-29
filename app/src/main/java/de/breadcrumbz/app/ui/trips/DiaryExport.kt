@@ -1,64 +1,30 @@
 package de.breadcrumbz.app.ui.trips
 
-import android.content.ClipData
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ColorFilter
-import android.net.Uri
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.core.graphics.withSave
 import de.breadcrumbz.app.data.export.JpegPdfWriter
 import de.breadcrumbz.app.data.photo.PhotoImporter
 import de.breadcrumbz.app.data.weather.Weather
 import de.breadcrumbz.app.data.weather.WeatherService
 import de.breadcrumbz.app.data.weather.weatherQueryFor
+import de.breadcrumbz.app.domain.model.BookOptions
 import de.breadcrumbz.app.domain.model.Entry
 import de.breadcrumbz.app.domain.model.PageDecor
 import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.Trip
+import de.breadcrumbz.app.domain.model.closingBlanks
 import de.breadcrumbz.app.domain.util.TripRecap
-import de.breadcrumbz.app.ui.theme.ActiveLook
 import de.breadcrumbz.app.ui.theme.FontChoice
-import de.breadcrumbz.app.ui.theme.Look
-import de.breadcrumbz.app.ui.theme.PaperAlertDialog
-import de.breadcrumbz.app.ui.theme.Sepia
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -91,116 +57,220 @@ internal fun bookPeriod(start: Long?, end: Long?): String? {
     }
 }
 
-/** Schreibt das Tagebuch einer Reise als PDF. */
+/** Alles, woraus das Fotobuch entsteht. */
+internal class BookSource(
+    val trip: Trip,
+    entries: List<Entry>,
+    val stops: List<Stop>,
+    val photos: List<Photo>,
+    val recap: TripRecap?,
+    /** null = Reise ohne Pins, dann ohne Karte. */
+    val route: BookRoute?,
+) {
+    val entries: List<Entry> = diaryOrder(entries)
+    val photosByEntry: Map<String?, List<Photo>> = photos.groupBy { it.entryId }
+}
+
+internal enum class BookPageKind { COVER, MAP, ENTRY, PHOTOS, RECAP, BLANK, BACK }
+
+/** Eine Seite des fertigen Buchs. */
+internal class BookPage(
+    val kind: BookPageKind,
+    /** Für [BookOptions.skipped]; null = lässt sich nicht einzeln weglassen. */
+    val key: String?,
+    /** Name in der Vorschau. */
+    val label: String,
+    /** Seite 1 ist das Titelbild und liegt rechts. */
+    val number: Int,
+    val numbered: Boolean,
+    val content: DiaryPdfRenderer.Page,
+) {
+    val left: Boolean get() = number % 2 == 0
+}
+
+internal class Book(
+    val pages: List<BookPage>,
+    /** Weggelassenes, das es noch gibt: Schlüssel und Name. */
+    val skipped: List<Pair<String, String>>,
+    /** Alle Kartenteile waren da (oder es gibt keine Karte). */
+    val mapComplete: Boolean,
+)
+
+/** Setzt das Fotobuch einer Reise zusammen, für die Vorschau und als PDF. */
 internal class DiaryExporter(
     private val context: Context,
-    private val font: FontChoice,
+    font: FontChoice,
     /** Färbt die Karte passend zum Aussehen der Reise. */
-    private val mapFilter: ColorFilter?,
+    mapFilter: ColorFilter?,
     /** null = Wetter ist ausgeschaltet. */
     private val weatherService: WeatherService?,
     private val photoPath: (String) -> String,
 ) {
-    /** [mapComplete]: Alle Kartenteile waren da (oder es gibt keine Karte). */
-    class Result(val pages: Int, val mapComplete: Boolean)
+    private val renderer = DiaryPdfRenderer(context, font) { photo, pageWidth ->
+        PhotoImporter.decode(photoPath(photo.fileName), maxSide = minOf(pageWidth, PHOTO_SIDE))
+    }
+    private val tiles = BookMapTiles(mapFilter, MAP_PAPER)
+
+    /** Der Zeichner teilt sich Farben und Schriften: immer nur eine Seite auf einmal. */
+    private val drawing = Mutex()
+    private val planning = Mutex()
+
+    /** Geladene Karten: Ausschnitt und Bilder. Nach einer Änderung muss so meist nichts neu laden. */
+    private val maps = mutableMapOf<BookPageKind, Pair<List<Double>, BookMapTiles.Loaded>>()
+    private var weather: Pair<BookSource, Map<String, Weather>>? = null
 
     /**
-     * Schreibt das Buch: Titelbild, Karte als Doppelseite, Einträge, Rückblick, Rückseite.
-     * Seite 1 liegt rechts, danach wechseln linke und rechte Seiten. [progress] meldet 0 … 1 und kommt vom
-     * Hintergrund-Thread.
+     * Seitenfolge: Titelbild, Karte als Doppelseite, Einträge, Rückblick,
+     * Rückseite. [retryMaps]: Karten mit Lücken noch einmal laden.
      */
-    suspend fun write(
-        target: OutputStream,
-        trip: Trip,
-        entries: List<Entry>,
-        stops: List<Stop>,
-        photos: List<Photo>,
-        recap: TripRecap?,
-        /** null = Reise ohne Pins, dann ohne Karte. */
-        route: BookRoute?,
-        allPhotos: Boolean,
-        progress: (Float) -> Unit,
-    ): Result = withContext(Dispatchers.Default) {
+    suspend fun plan(source: BookSource, options: BookOptions, retryMaps: Boolean = false): Book =
+        withContext(Dispatchers.Default) {
+            planning.withLock { planPages(source, options, retryMaps) }
+        }
+
+    private suspend fun planPages(source: BookSource, options: BookOptions, retryMaps: Boolean): Book {
         // Doppelte Sicherung zum fehlenden Menüpunkt: Fotos empfangener Reisen
         // dürfen die App nicht verlassen.
-        check(!trip.isReceived) { "Empfangene Reisen können nicht exportiert werden." }
-        val ordered = diaryOrder(entries)
-        val height = pageHeight(ordered)
-        val renderer = DiaryPdfRenderer(context, font) { photo ->
-            PhotoImporter.decode(photoPath(photo.fileName), maxSide = PHOTO_SIDE)
-        }
-        val photosByEntry = photos.groupBy { it.entryId }
-        val placeById = stops.associate { it.id to it.title }
-        val cover = photos.firstOrNull { it.id == trip.coverPhotoId }
-            ?: ordered.firstNotNullOfOrNull { photosByEntry[it.id]?.firstOrNull() }
-
-        val weather = weatherOf(ordered, stops, photos)
-
-        val tiles = BookMapTiles(mapFilter, MAP_PAPER)
-        val pixels = PAGE_PIXELS / BOOK_PAGE_WIDTH
-
-        var count = 0
+        check(!source.trip.isReceived) { "Empfangene Reisen können nicht exportiert werden." }
+        val recap = source.recap
+        val route = source.route
+        val height = pageHeight(source.entries)
+        val pages = mutableListOf<BookPage>()
+        val skipped = mutableListOf<Pair<String, String>>()
         var mapComplete = true
-        JpegPdfWriter(target, "Tagebuch ${trip.title}".trim()).use { pdf ->
-            fun add(page: DiaryPdfRenderer.Page, numbered: Boolean = true, onMap: Boolean = false) {
-                ensureActive()
-                val scale = PAGE_PIXELS / page.width
-                val bitmap = Bitmap.createBitmap(PAGE_PIXELS, PAGE_PIXELS_HIGH, Bitmap.Config.ARGB_8888)
+
+        fun add(kind: BookPageKind, label: String, page: DiaryPdfRenderer.Page, key: String? = null) {
+            val numbered = options.pageNumbers && kind != BookPageKind.COVER && kind != BookPageKind.BACK
+            pages += BookPage(kind, key, label, pages.size + 1, numbered, page)
+        }
+
+        suspend fun load(kind: BookPageKind, view: BookView): BookMapTiles.Loaded {
+            val area = listOf(view.width.toDouble(), view.height.toDouble(), view.world, view.originX, view.originY)
+            val known = maps[kind]?.takeIf { it.first == area && (it.second.complete || !retryMaps) }?.second
+            val map = known ?: tiles.load(view, PAGE_PIXELS / BOOK_PAGE_WIDTH).also { maps[kind] = area to it }
+            if (!map.complete) mapComplete = false
+            return map
+        }
+
+        val title = options.title.ifBlank { source.trip.title }
+        val period = (options.subtitle ?: bookPeriod(recap?.startDate, recap?.endDate))?.takeIf { it.isNotBlank() }
+        val cover = coverPhoto(source, options)
+        var backMap: BookMapTiles.Loaded? = null
+        if (route == null) {
+            add(BookPageKind.COVER, "Titelbild", renderer.titlePage(title, period, cover, height))
+        } else {
+            val view = renderer.coverView(title, period, route, withPhoto = cover != null)
+            val map = load(BookPageKind.COVER, view)
+            add(BookPageKind.COVER, "Titelbild", renderer.mapCover(title, period, cover, view, map, route))
+            if (options.map) {
+                val spread = renderer.spreadView(route)
+                renderer.mapSpread(recap, spread, load(BookPageKind.MAP, spread), route)
+                    .forEach { add(BookPageKind.MAP, "Karte", it) }
+            }
+            if (options.back) backMap = load(BookPageKind.BACK, renderer.backView(view))
+        }
+
+        val placeById = source.stops.associate { it.id to it.title }
+        val weather = if (options.weather) weatherOf(source) else emptyMap()
+        var weatherShown = false
+        source.entries.forEach { entry ->
+            val key = BookOptions.entryKey(entry.id)
+            val label = entryLabel(entry)
+            if (key in options.skipped) {
+                skipped += key to label
+                return@forEach
+            }
+            val photos = source.photosByEntry[entry.id].orEmpty()
+            if (weather[entry.id] != null) weatherShown = true
+            renderer.entryPages(
+                entry = entry,
+                place = entry.stopId?.let(placeById::get),
+                weather = weather[entry.id],
+                photos = photos,
+                stickers = options.stickers,
+                fallbackHeight = height,
+            ).forEach { add(BookPageKind.ENTRY, label, it, key) }
+            if (!options.allPhotos) return@forEach
+            renderer.photoPages(entry, photos, height).forEach { (first, page) ->
+                val photosKey = BookOptions.photosKey(first.id)
+                val photosLabel = "Fotos zu „$label“"
+                if (photosKey in options.skipped) {
+                    skipped += photosKey to photosLabel
+                } else {
+                    add(BookPageKind.PHOTOS, photosLabel, page, photosKey)
+                }
+            }
+        }
+
+        // Quellen stehen ganz unten auf der letzten Innenseite.
+        val sources = listOfNotNull(MAP_CREDIT.takeIf { route != null }, WEATHER_CREDIT.takeIf { weatherShown })
+        val lastRecap = recap?.takeIf { options.recap }
+        val blanks = closingBlanks(
+            count = pages.size + if (lastRecap != null) 1 else 0,
+            back = options.back,
+            sources = sources.isNotEmpty(),
+            lastTakesSources = lastRecap != null,
+        )
+        if (lastRecap != null) {
+            val page = renderer.recapPage(lastRecap, height, if (blanks == 0) sources else emptyList())
+            add(BookPageKind.RECAP, "Reise-Rückblick", page)
+        }
+        repeat(blanks) { index ->
+            val page = renderer.emptyPage(height, if (index == blanks - 1) sources else emptyList())
+            add(BookPageKind.BLANK, "Leere Seite", page)
+        }
+        if (options.back) add(BookPageKind.BACK, "Rückseite", renderer.backCover(recap, backMap))
+        return Book(pages, skipped, mapComplete)
+    }
+
+    /** Zeichnet eine Seite, [width] Bildpunkte breit. */
+    suspend fun render(page: BookPage, width: Int): Bitmap = withContext(Dispatchers.Default) {
+        drawing.withLock {
+            ensureActive()
+            val bitmap = Bitmap.createBitmap(width, width * PAGE_PIXELS_HIGH / PAGE_PIXELS, Bitmap.Config.ARGB_8888)
+            val scale = width / page.content.width
+            val canvas = Canvas(bitmap).apply { scale(scale, scale) }
+            canvas.withSave { page.content.draw(this, page.left) }
+            if (page.numbered) {
+                renderer.drawPageNumber(canvas, page.content, page.number, page.left, page.kind == BookPageKind.MAP)
+            }
+            bitmap
+        }
+    }
+
+    /** Schreibt das Buch als PDF. [progress] meldet 0 … 1 und kommt vom Hintergrund-Thread. */
+    suspend fun write(
+        target: OutputStream,
+        source: BookSource,
+        options: BookOptions,
+        progress: (Float) -> Unit,
+    ): Book {
+        val book = plan(source, options, retryMaps = true)
+        val title = options.title.ifBlank { source.trip.title }
+        JpegPdfWriter(target, "Tagebuch $title".trim()).use { pdf ->
+            book.pages.forEachIndexed { index, page ->
+                val bitmap = render(page, PAGE_PIXELS)
                 val jpeg = try {
-                    val canvas = Canvas(bitmap).apply { scale(scale, scale) }
-                    val left = count % 2 == 1
-                    canvas.withSave { page.draw(this, left) }
-                    if (numbered) renderer.drawPageNumber(canvas, page, count + 1, left, onMap)
                     ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
                         .toByteArray()
                 } finally {
                     bitmap.recycle()
                 }
                 pdf.addPage(jpeg, PAGE_PIXELS, PAGE_PIXELS_HIGH, PAGE_POINTS, PAGE_POINTS_HIGH)
-                count++
+                progress((index + 1f) / book.pages.size)
             }
-            val period = bookPeriod(recap?.startDate, recap?.endDate)
-            var backMap: BookMapTiles.Loaded? = null
-            if (route == null) {
-                add(renderer.titlePage(trip.title, period, cover, height), numbered = false)
-            } else {
-                val coverView = renderer.coverView(trip.title, period, route, withPhoto = cover != null)
-                val coverMap = tiles.load(coverView, pixels)
-                add(renderer.mapCover(trip.title, period, cover, coverView, coverMap, route), numbered = false)
-                val spreadView = renderer.spreadView(route)
-                val spreadMap = tiles.load(spreadView, pixels)
-                renderer.mapSpread(recap, spreadView, spreadMap, route).forEach { add(it, onMap = true) }
-                val back = tiles.load(renderer.backView(coverView), pixels)
-                backMap = back
-                mapComplete = coverMap.complete && spreadMap.complete && back.complete
-            }
-            ordered.forEachIndexed { index, entry ->
-                renderer.entryPages(
-                    entry = entry,
-                    place = entry.stopId?.let(placeById::get),
-                    weather = weather[entry.id],
-                    photos = photosByEntry[entry.id].orEmpty(),
-                    allPhotos = allPhotos,
-                    fallbackHeight = height,
-                ).forEach { add(it) }
-                progress((index + 1f) / ordered.size)
-            }
-            // Die Rückseite liegt immer links, die letzte Innenseite also rechts.
-            // Ganz unten auf ihr stehen die Quellen.
-            val sources = listOfNotNull(
-                MAP_CREDIT.takeIf { route != null }, WEATHER_CREDIT.takeIf { weather.isNotEmpty() },
-            )
-            val recapIsLast = recap != null && count % 2 == 0
-            if (recap != null) add(renderer.recapPage(recap, height, if (recapIsLast) sources else emptyList()))
-            if (!recapIsLast) {
-                if (count % 2 == 1) add(renderer.emptyPage(height))
-                add(renderer.emptyPage(height, sources))
-            }
-            add(renderer.backCover(recap, backMap), numbered = false)
             pdf.finish()
         }
-        Result(count, mapComplete)
+        return book
     }
+
+    private fun entryLabel(entry: Entry): String = entry.title.ifBlank {
+        entry.entryAt?.let { "Eintrag vom " + SimpleDateFormat("d. MMMM", Locale.GERMANY).format(Date(it)) } ?: "Eintrag"
+    }
+
+    private suspend fun weatherOf(source: BookSource): Map<String, Weather> =
+        weather?.takeIf { it.first === source }?.second
+            ?: weatherOf(source.entries, source.stops, source.photos).also { weather = source to it }
 
     /** Wetter je Eintrag, wie es im Buch steht. */
     private suspend fun weatherOf(
@@ -250,155 +320,10 @@ internal class DiaryExporter(
     }
 }
 
-/** „Tagebuch als PDF“: Fotobuch speichern oder über das Teilen-Menü verschicken. */
-@Composable
-internal fun ExportDiaryDialog(
-    trip: Trip,
-    entries: List<Entry>,
-    stops: List<Stop>,
-    photos: List<Photo>,
-    /** Letzte Seite; null = keine. */
-    recap: TripRecap?,
-    /** Für Titelbild und Karte; null = Reise ohne Pins. */
-    route: BookRoute?,
-    /** null = Wetter ist ausgeschaltet. */
-    weatherService: WeatherService?,
-    photoPath: (String) -> String,
-    onDismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var allPhotos by remember { mutableStateOf(true) }
-    var job by remember { mutableStateOf<Job?>(null) }
-    var progress by remember { mutableFloatStateOf(0f) }
-    val working = job != null
-    val exporter = remember {
-        val look = ActiveLook.current
-        // Dunkle Karten sind für den Bildschirm: Gedruckt wird auf hellem Papier.
-        val mapLook = if (look.dark) Look() else look
-        DiaryExporter(context.applicationContext, look.font, tileFilter(mapLook), weatherService, photoPath)
-    }
-
-    fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
-
-    /** Führt den Export aus; [cleanUp] räumt eine halbe Datei weg. */
-    fun run(open: () -> OutputStream?, cleanUp: () -> Unit, done: (DiaryExporter.Result) -> Unit) {
-        progress = 0f
-        job = scope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    val stream = open() ?: error("Datei nicht schreibbar")
-                    stream.use { exporter.write(it, trip, entries, stops, photos, recap, route, allPhotos) { p -> progress = p } }
-                }
-                done(result)
-                if (!result.mapComplete) {
-                    toast("Die Karte im PDF hat Lücken. Versuch es mit Internet noch einmal.")
-                }
-                onDismiss()
-            } catch (cancelled: CancellationException) {
-                cleanUp()
-                throw cancelled
-            } catch (error: Exception) {
-                cleanUp()
-                toast("PDF fehlgeschlagen: ${error.message ?: "unbekannter Fehler"}. Dein Tagebuch ist unverändert.")
-            } catch (_: OutOfMemoryError) {
-                cleanUp()
-                toast("PDF fehlgeschlagen: zu wenig Arbeitsspeicher. Dein Tagebuch ist unverändert.")
-            } finally {
-                job = null
-            }
-        }
-    }
-
-    fun save(uri: Uri) = run(
-        open = { context.contentResolver.openOutputStream(uri) },
-        cleanUp = {
-            runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
-        },
-        done = { toast("Tagebuch gespeichert (${it.pages} Seiten).") },
-    )
-
-    val saveLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/pdf"),
-    ) { uri -> if (uri != null) save(uri) }
-
-    fun share() {
-        // Gleicher Ordner wie beim Reise-Verschicken; Altes wird vorher gelöscht.
-        val file = File(File(context.cacheDir, "share"), diaryFileName(trip.title))
-        run(
-            open = {
-                file.parentFile?.apply {
-                    deleteRecursively()
-                    mkdirs()
-                }
-                file.outputStream()
-            },
-            cleanUp = { file.delete() },
-            done = {
-                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                val send = Intent(Intent.ACTION_SEND).apply {
-                    type = "application/pdf"
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_SUBJECT, trip.title)
-                    clipData = ClipData.newRawUri(file.name, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                runCatching { context.startActivity(Intent.createChooser(send, "Tagebuch teilen")) }
-                    .onFailure { toast("Keine App zum Teilen gefunden.") }
-            },
-        )
-    }
-
-    PaperAlertDialog(
-        onDismissRequest = { if (!working) onDismiss() },
-        title = { Text("Tagebuch als PDF") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(
-                    if (entries.isEmpty()) {
-                        "Diese Reise hat noch keinen Tagebucheintrag."
-                    } else {
-                        "Aus „${trip.title}“ wird ein Fotobuch zum Ausdrucken: Titelseite, " +
-                            (if (route != null) "Karte als Doppelseite, " else "") +
-                            "dann linke und rechte Seiten mit " +
-                            (if (entries.size == 1) "deinem Eintrag" else "deinen ${entries.size} Einträgen") +
-                            ". Das Format ist A5 und passt auch auf A4."
-                    },
-                )
-                if (entries.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Alle Fotos zeigen")
-                            Text(
-                                "Zusätzliche Fotoseiten für Einträge mit mehreren Fotos",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Sepia,
-                            )
-                        }
-                        Switch(checked = allPhotos, enabled = !working, onCheckedChange = { allPhotos = it })
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    if (working) {
-                        Text("Seiten werden gezeichnet …", color = Sepia)
-                        Spacer(Modifier.height(6.dp))
-                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                    } else {
-                        TextButton(onClick = { saveLauncher.launch(diaryFileName(trip.title)) }) {
-                            Text("Als Datei speichern")
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = !working && entries.isNotEmpty(), onClick = { share() }) { Text("Teilen") }
-        },
-        dismissButton = {
-            TextButton(onClick = {
-                val running = job
-                if (running != null) running.cancel() else onDismiss()
-            }) { Text("Abbrechen") }
-        },
-    )
+/** Das Foto auf dem Titelbild, null = keins. */
+internal fun coverPhoto(source: BookSource, options: BookOptions): Photo? {
+    if (options.coverPhotoId == "") return null
+    return source.photos.firstOrNull { it.id == options.coverPhotoId }
+        ?: source.photos.firstOrNull { it.id == source.trip.coverPhotoId }
+        ?: source.entries.firstNotNullOfOrNull { source.photosByEntry[it.id]?.firstOrNull() }
 }

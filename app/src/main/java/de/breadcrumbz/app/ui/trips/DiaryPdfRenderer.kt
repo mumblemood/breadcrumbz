@@ -43,7 +43,8 @@ internal class DiaryPdfRenderer(
     context: Context,
     /** Schrift der Reise, wie im Buch. */
     font: FontChoice,
-    private val loadPhoto: (Photo) -> Bitmap?,
+    /** Zweiter Wert: Breite der ganzen Seite in Bildpunkten; mehr braucht kein Foto. */
+    private val loadPhoto: (Photo, Int) -> Bitmap?,
 ) {
     private val resources = context.resources
     private val fonts = DiaryFonts(context)
@@ -198,7 +199,7 @@ internal class DiaryPdfRenderer(
             canvas.drawText(period, center, card.bottom - 24f, centered(metaPaint, 1.2f))
         }
 
-        val bitmap = cover?.let(loadPhoto)
+        val bitmap = cover?.let { loadPhoto(it, canvas.width) }
         if (bitmap != null) {
             drawPolaroid(canvas, bitmap, center, COVER_PHOTO_CENTER, 470f, COVER_PHOTO_HEIGHT, -3f)
             bitmap.recycle()
@@ -331,25 +332,25 @@ internal class DiaryPdfRenderer(
             canvas.drawText(period, PAGE_CENTER, y, periodPaint)
         }
         y += 50f
-        val bitmap = cover?.let(loadPhoto)
+        val bitmap = cover?.let { loadPhoto(it, canvas.width) }
         if (bitmap != null) {
             drawPolaroid(canvas, bitmap, PAGE_CENTER, (y + height - 60f) / 2f, 460f, height - 60f - y - 70f, -2f)
             bitmap.recycle()
         }
     }
 
-    /** Alle Seiten eines Eintrags: die Buchseite, Fortsetzungen für langen Text, Fotoseiten. */
+    /** Buchseite eines Eintrags und Fortsetzungen für langen Text. */
     fun entryPages(
         entry: Entry,
         place: String?,
         weather: Weather?,
         photos: List<Photo>,
-        allPhotos: Boolean,
+        stickers: Boolean,
         fallbackHeight: Float,
     ): List<Page> {
         val decor = PageDecor.decode(entry.pageDecor)
         // Auf dieser Seitenhöhe wurden die Sticker geklebt – nur so sitzen sie richtig.
-        val height = decor.pageHeight.takeIf { it > 0f }?.let(::usableDiaryHeight) ?: fallbackHeight
+        val height = entryHeight(decor, fallbackHeight)
         val lines = bodyLines(entry.body)
         val bodyBottom = if (photos.isEmpty()) {
             height - LAST_RULE_FROM_BOTTOM
@@ -365,11 +366,11 @@ internal class DiaryPdfRenderer(
                 paperPage(height) { canvas ->
                     canvas.drawLine(TEXT_X, FIRST_RULE, TEXT_RIGHT, FIRST_RULE, rulePaint)
                     drawRules(canvas, BODY_BASELINE, height)
-                                drawHead(canvas, entry, place)
+                    drawHead(canvas, entry, place)
                     if (weather != null) drawWeather(canvas, weather)
                     drawLines(canvas, lines.take(firstCount), BODY_BASELINE)
                     drawStack(canvas, photos, height)
-                    decorPainter.draw(canvas, decor.items, PAGE_UNITS, height)
+                    if (stickers) decorPainter.draw(canvas, decor.items, PAGE_UNITS, height)
                 },
             )
             rest.chunked(restCount).forEach { part ->
@@ -380,18 +381,23 @@ internal class DiaryPdfRenderer(
                     },
                 )
             }
-            // Im Buch blättert man durch den Stapel; auf Papier geht das nicht.
-            if (allPhotos && photos.size > 1) {
-                photos.chunked(PHOTOS_PER_PAGE).forEach { part ->
-                    add(
-                        paperPage(height) { canvas ->
-                            drawPhotoGrid(canvas, part, height)
-                        },
-                    )
-                }
-            }
         }
     }
+
+    /**
+     * Fotoseiten eines Eintrags, jede mit ihrem ersten Foto. Im Buch blättert man
+     * durch den Stapel; auf Papier geht das nicht.
+     */
+    fun photoPages(entry: Entry, photos: List<Photo>, fallbackHeight: Float): List<Pair<Photo, Page>> {
+        if (photos.size < 2) return emptyList()
+        val height = entryHeight(PageDecor.decode(entry.pageDecor), fallbackHeight)
+        return photos.chunked(PHOTOS_PER_PAGE).map { part ->
+            part.first() to paperPage(height) { canvas -> drawPhotoGrid(canvas, part, height) }
+        }
+    }
+
+    private fun entryHeight(decor: PageDecor, fallback: Float): Float =
+        decor.pageHeight.takeIf { it > 0f }?.let(::usableDiaryHeight) ?: fallback
 
     /** „Reise-Rückblick“: die Reise in Zahlen, wie auf der letzten Seite im Buch. */
     fun recapPage(recap: TripRecap, height: Float, sources: List<String>) = paperPage(height) { canvas ->
@@ -511,7 +517,7 @@ internal class DiaryPdfRenderer(
         if (photos.isEmpty()) return
         val top = height - PHOTOS_BOTTOM_FROM_BOTTOM - PHOTOS_HEIGHT + 18f
         photos.take(4).withIndex().reversed().forEach { (index, photo) ->
-            val bitmap = loadPhoto(photo) ?: return@forEach
+            val bitmap = loadPhoto(photo, canvas.width) ?: return@forEach
             val ratio = PolaroidFormat.aspect(bitmap.width, bitmap.height)
             val imageWidth = minOf(260f * ratio, PHOTOS_WIDTH - 30f)
             val imageHeight = imageWidth / ratio
@@ -549,7 +555,7 @@ internal class DiaryPdfRenderer(
         // Wenige Fotos stehen mittig auf der Seite statt oben zu kleben.
         val top = (height - cellHeight * rows) / 2f
         photos.forEachIndexed { index, photo ->
-            val bitmap = loadPhoto(photo) ?: return@forEachIndexed
+            val bitmap = loadPhoto(photo, canvas.width) ?: return@forEachIndexed
             // Ein einzelnes Foto in der letzten Reihe steht in der Mitte.
             val alone = columns == 2 && index == photos.lastIndex && index % 2 == 0
             val centerX = if (alone) PAGE_CENTER else 30f + cellWidth * (index % columns + 0.5f)

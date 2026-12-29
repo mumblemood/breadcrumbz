@@ -1,6 +1,7 @@
 package de.breadcrumbz.app.data.settings
 
 import android.content.Context
+import de.breadcrumbz.app.domain.model.BookOptions
 import de.breadcrumbz.app.domain.model.TimelineStyle
 import de.breadcrumbz.app.domain.model.TripLook
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -112,6 +113,13 @@ class SettingsStore(context: Context) {
             // commit: Android kann die App direkt danach beenden.
             prefs.edit().putBoolean(KEY_UPDATE_INSTALL_PENDING, value).commit()
         }
+
+    /** Änderungen am Fotobuch einer Reise. */
+    fun bookOptions(tripId: String): BookOptions = BookOptions.decode(prefs.getString("book_$tripId", null))
+
+    fun setBookOptions(tripId: String, options: BookOptions) {
+        prefs.edit().putString("book_$tripId", options.encode()).apply()
+    }
 
     /** Einmalige Datenumstellungen (je Reise), damit sie nie doppelt laufen. */
     fun isDone(key: String): Boolean = prefs.getBoolean("done_$key", false)
