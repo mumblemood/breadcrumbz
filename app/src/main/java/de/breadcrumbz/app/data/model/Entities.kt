@@ -103,6 +103,9 @@ data class RouteSegmentModeEntity(
     /** Linie auf der Karte ausgeblendet. Seit DB v22. */
     @ColumnInfo(defaultValue = "0")
     val hidden: Boolean = false,
+    /** Transit: zählt getrennt von der Reise. Seit DB v23. */
+    @ColumnInfo(defaultValue = "0")
+    val transit: Boolean = false,
 )
 
 /**

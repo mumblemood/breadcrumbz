@@ -7,12 +7,13 @@ import org.junit.Test
 
 class SegmentJsonTest {
     @Test
-    fun ausgeblendetUeberlebtBackupUndAlteBackupsZeigenAlles() {
+    fun ausgeblendetUndTransitUeberlebenBackupUndAlteBackupsZeigenAlles() {
         val leg = JSONObject(
             """{"id":"a>b","tripId":"t","fromStopId":"a","toStopId":"b","mode":"CAR","createdAt":1,"updatedAt":2}""",
         ).toSegmentMode()
         assertFalse(leg.hidden)
-        val hidden = leg.copy(hidden = true)
-        assertEquals(hidden, JSONObject(hidden.toJson().toString()).toSegmentMode())
+        assertFalse(leg.transit)
+        val marked = leg.copy(hidden = true, transit = true)
+        assertEquals(marked, JSONObject(marked.toJson().toString()).toSegmentMode())
     }
 }

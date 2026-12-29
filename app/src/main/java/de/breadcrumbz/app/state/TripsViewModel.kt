@@ -11,7 +11,10 @@ import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.model.Trip
 import de.breadcrumbz.app.domain.repository.BreadcrumbzRepository
 import de.breadcrumbz.app.domain.util.chronologicalStops
-import de.breadcrumbz.app.domain.util.haversineMeters
+import de.breadcrumbz.app.domain.util.content
+import de.breadcrumbz.app.domain.util.legKeys
+import de.breadcrumbz.app.domain.util.transitRuns
+import de.breadcrumbz.app.domain.util.tripKilometers
 import de.breadcrumbz.app.domain.util.routeVisits
 import de.breadcrumbz.app.domain.util.tripTimeRange
 import de.breadcrumbz.app.domain.util.VisitedPlace
@@ -37,10 +40,12 @@ data class TripOverview(
     val coverPhoto: Photo?,
     /** Pins der Reise in Reihenfolge (ohne An-/Abreise) – für die Kartenskizze. */
     val routePoints: List<Pair<Double, Double>> = emptyList(),
-    /** Gleiche Luftlinien-Summe wie auf dem Kartenbildschirm. */
+    /** Luftlinie wie auf dem Kartenbildschirm: ohne An-/Abreise und ohne Transit. */
     val distanceKm: Double = 0.0,
     /** Alle Pins in Reisereihenfolge (mit An-/Abreise) – für die echte Mini-Karte. */
     val routeStops: List<Stop> = emptyList(),
+    /** Pins, die den Ausschnitt der Mini-Karte bestimmen: ohne An-/Abreise und Umstiege. */
+    val focusStops: List<Stop> = emptyList(),
     /** Dieselben Pins ohne An-/Abreise, an ausgeblendeten Abschnitten getrennt. */
     val routeRuns: List<List<Stop>> = emptyList(),
     /** Pins und Fotos der Reise – daraus entstehen die Länder der Weltkarte. */
@@ -81,12 +86,11 @@ class TripsViewModel(
                 stored, trip.defaultTransportMode,
             )
             val ordered = visits.filterNot { it.isArrivalDeparture }
-            val meters = (1 until ordered.size).sumOf { index ->
-                haversineMeters(
-                    ordered[index - 1].latitude, ordered[index - 1].longitude,
-                    ordered[index].latitude, ordered[index].longitude,
-                )
-            }
+            val transit = transitRuns(
+                visits, tripModes.filter { it.transit }.mapTo(mutableSetOf()) { it.id },
+                tripEntries, tripPhotos,
+            )
+            val transfers = transit.content.stopIds
 
             TripOverview(
                 trip = trip,
@@ -98,12 +102,13 @@ class TripsViewModel(
                 }?.title,
                 coverPhoto = tripPhotos.firstOrNull { it.id == trip.coverPhotoId },
                 routePoints = ordered.map { it.latitude to it.longitude },
-                distanceKm = meters / 1_000.0,
+                distanceKm = tripKilometers(visits, transit.legKeys),
                 routeStops = visits,
+                focusStops = ordered.filterNot { it.id in transfers }.ifEmpty { visits },
                 routeRuns = visibleRuns(
                     visits, tripModes.filter { it.hidden }.mapTo(mutableSetOf()) { it.id },
                 ),
-                visitedPlaces = visitedPlaces(tripStops, tripEntries, tripPhotos),
+                visitedPlaces = visitedPlaces(tripStops, tripEntries, tripPhotos, transit),
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())

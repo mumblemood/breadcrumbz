@@ -1,6 +1,6 @@
 package de.breadcrumbz.app.domain.model
 
-enum class TimelineKind { STOP, ENTRY, PHOTO }
+enum class TimelineKind { STOP, ENTRY, PHOTO, TRANSIT }
 
 /** Ein Element im gemeinsamen Zeitstrom einer Reise. */
 data class TimelineItem(
@@ -19,4 +19,8 @@ data class TimelineItem(
     val pinCount: Int = 0,
     /** Pin ist Zwischenstation dieses Eintrags und dort ein-/ausklappbar. */
     val hostEntryId: String? = null,
+    /** Transit-Fahrt: beim Ticket seine eigene, sonst die, unter der das Element einklappt. */
+    val transitId: String? = null,
+    /** Nur am Ticket: Luftlinie der ganzen Transit-Fahrt. */
+    val kilometers: Double = 0.0,
 )

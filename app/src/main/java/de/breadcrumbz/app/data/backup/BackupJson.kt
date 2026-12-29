@@ -224,6 +224,7 @@ internal fun RouteSegmentModeEntity.toJson() = JSONObject().apply {
     // Fehlt in alten Backups – dann gilt „automatisch“.
     routing?.let { put("routing", it) }
     if (hidden) put("hidden", true)
+    if (transit) put("transit", true)
 }
 
 internal fun JSONObject.toSegmentMode() = RouteSegmentModeEntity(
@@ -241,4 +242,5 @@ internal fun JSONObject.toSegmentMode() = RouteSegmentModeEntity(
         null
     },
     hidden = optBoolean("hidden", false),
+    transit = optBoolean("transit", false),
 )

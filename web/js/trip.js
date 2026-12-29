@@ -112,7 +112,7 @@ function buildTrip(t, stopRows, entryRows, photoRows, waypointRows, modeRows) {
   photos.sort((a, b) => a.time - b.time || a.sortIndex - b.sortIndex);
   entries.sort((a, b) => a.time - b.time || a.sortIndex - b.sortIndex);
 
-  const modeOf = new Map(modeRows.map((m) => [`${m.fromStopId}>${m.toStopId}`, { mode: str(m.mode, 'CAR'), routing: m.routing ?? null, hidden: m.hidden === true }]));
+  const modeOf = new Map(modeRows.map((m) => [`${m.fromStopId}>${m.toStopId}`, { mode: str(m.mode, 'CAR'), routing: m.routing ?? null, hidden: m.hidden === true, transit: m.transit === true }]));
   const via = new Map();
   for (const w of [...waypointRows].sort((a, b) => (a.sortIndex ?? 0) - (b.sortIndex ?? 0))) {
     const k = w.afterStopId ?? '';
@@ -211,7 +211,8 @@ export function routeLines(trip) {
       }
       points = mode === 'PLANE' || mode === 'KAYAK' ? raw : smooth(raw);
     }
-    const subtle = (i === 1 && from.outer) || (i === s.length - 1 && to.outer);
+    const subtle = (i === 1 && from.outer) || (i === s.length - 1 && to.outer)
+      || !!storedLeg(trip, from, to)?.transit;
     out.push({ points, subtle, mode, from, to });
   }
   return out;
