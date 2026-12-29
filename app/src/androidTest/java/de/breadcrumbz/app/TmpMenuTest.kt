@@ -18,6 +18,7 @@ class TmpMenuTest {
     private val dir = app.getExternalFilesDir(null)!!
     private fun shot(n: String) { Thread.sleep(900); dev.takeScreenshot(File(dir, "$n.png")) }
     private fun step(name: String, block: () -> Unit) {
+        if (name !in listOf("haupt", "einst", "bearb", "reise") && dev.hasObject(By.desc("Weltkarte aller Reisen"))) { dev.findObject(By.textContains("Herbst")).click(); Thread.sleep(5000) }
         try { block() } catch (e: Throwable) { println("STEP $name: $e"); android.util.Log.e("TMPSTEP", "$name: $e"); shot("FEHLER-$name") }
     }
     private fun tap(sel: BySelector) {
@@ -39,7 +40,7 @@ class TmpMenuTest {
         step("einst") { tap(By.text("Einstellungen")); dev.wait(Until.hasObject(By.text("Online-Routing")), 5000); shot("02-einstellungen"); tap(By.text("Wetter im Tagebuch")); shot("03-wetter-aus"); tap(By.text("Wetter im Tagebuch")); dev.pressBack(); Thread.sleep(800) }
         step("bearb") { dev.findObject(By.textContains("Herbst")).longClick(); Thread.sleep(900); shot("04-reise-bearbeiten"); dev.pressBack(); Thread.sleep(800) }
         step("reise") { tap(By.textContains("Herbst")); Thread.sleep(6000); tap(By.desc("Reise-Menü")); dev.wait(Until.hasObject(By.text("Route")), 5000); shot("05-reisemenue"); up(); shot("06-reisemenue-unten") }
-        step("titel") { tap(By.text("Titel ändern")); Thread.sleep(1200); inst.sendStringSync("2025"); shot("07-titel"); dev.pressEnter(); Thread.sleep(1500); shot("07b-titel-fertig") }
+        step("titel") { tap(By.text("Titel ändern")); Thread.sleep(1200); inst.sendStringSync("2025"); shot("07-titel"); dev.click(dev.displayWidth / 3, dev.displayHeight / 3); Thread.sleep(1500); shot("07b-titel-fertig") }
         step("plus") { tap(By.desc("Hinzufügen")); shot("08-plus"); tap(By.text("Pin setzen")); shot("09-pin-setzen"); dev.pressBack(); Thread.sleep(1200) }
         step("undo") { tap(By.desc("Reise-Menü")); up(); tap(By.text("Karte in kräftigen Farben")); shot("10-schalter"); dev.pressBack(); Thread.sleep(800); tap(By.desc("Reise-Menü")); shot("11-mit-rueckgaengig"); tap(By.text("Rückgängig")); shot("11b-nach-rueckgaengig") }
         step("liste") { tap(By.desc("Einträge als Liste anzeigen")); shot("12-liste"); tap(By.text("Torfhaus")); shot("13-pin-detail"); dev.pressBack(); Thread.sleep(900) }
