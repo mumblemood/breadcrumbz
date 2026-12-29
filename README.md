@@ -71,6 +71,9 @@ veröffentlicht.
   Pins in einen Eintrag ziehen oder Einträge auf der Karte neu verorten.
   Tippen auf ein Foto richtet Karte und Zeitleiste danach aus und markiert es
   mit einem leichten Leuchten.
+- **Menüs:** Alle Menüs fahren als Papierbogen von unten herein, nach Gruppen
+  geordnet und mit dem aktuellen Wert rechts. Im Reise-Menü: Ansehen und teilen,
+  Route, Gestalten, Aufräumen.
 - **Rückgängig machen:** Der Pfeil oben in der Reise nimmt die letzten 50
   Änderungen Schritt für Schritt zurück, auch gelöschte Fotos, Pins und
   Einträge. Der Verlauf gilt, bis die App beendet wird.
