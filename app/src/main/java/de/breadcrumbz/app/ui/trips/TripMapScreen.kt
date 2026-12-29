@@ -3275,7 +3275,7 @@ fun TripMapScreen(
                 settingsStore.setTimelineStyle(it)
                 // Die neue Ansicht beginnt dort, wo die alte gerade steht.
                 syncSeq += 1
-                scrollSync = ScrollSync(timelineFraction[0], "bar", syncSeq)
+                scrollSync = ScrollSync(timelineFraction[0], "style", syncSeq)
             },
             onDismiss = { timelineStyleOpen = false },
         )

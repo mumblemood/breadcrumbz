@@ -227,6 +227,10 @@ internal fun rememberTimelineScroll(anchors: List<TimelineAnchor>, link: Timelin
             if (sync.origin == "bar") {
                 scroll.startOwnMove(120L)
                 scroll.jumpTo(target)
+            } else if (sync.origin == "style") {
+                // Ansicht gewechselt: gleich beim passenden Erlebnis stehen, nicht dazwischen.
+                scroll.startOwnMove(120L)
+                all.getOrNull(nearestIndex(all.map { it.x }, target))?.let { scroll.jumpTo(it.x) }
             } else if (abs(scroll.value - target) > 4f) {
                 scroll.startOwnMove(320L)
                 scroll.glideTo(target)

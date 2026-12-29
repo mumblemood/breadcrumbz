@@ -415,7 +415,7 @@ private fun filmPieces(
     content.stations.forEachIndexed { at, station ->
         if (station.startsDay && at > 0) cursor += dayGap - gap
         when (station.item.kind) {
-            TimelineKind.STOP -> add(at, FilmKind.PIN, px(116.dp))
+            TimelineKind.STOP -> add(at, FilmKind.PIN, px(150.dp))
             TimelineKind.TRANSIT -> add(at, FilmKind.TICKET, px(TransitTicketWidth + 8.dp))
             TimelineKind.ENTRY, TimelineKind.PHOTO -> {
                 val pins = content.pinCounts[station.item.entryId] ?: 0
@@ -553,7 +553,7 @@ private fun FilmPin(item: TimelineItem, actions: TimelineActions, modifier: Modi
         Text(
             text = item.title.ifBlank { "Pin" },
             color = Ink,
-            style = PieceTitle,
+            style = PieceCaption,
             textAlign = TextAlign.Center,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,

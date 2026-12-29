@@ -74,21 +74,13 @@ class TmpTimelineTest {
         repeat(4) { Thread.sleep(1500); dismiss() }
         step("oeffnen") { tap(By.textContains("Herbst")); Thread.sleep(8000); shot("01-klassisch") }
         fun pick(name: String) { tap(By.desc("Reise-Menü")); tap(By.text("Zeitleiste")); tap(By.text(name)); tap(By.text("Fertig")) }
-        step("film") {
-            pick("Filmstreifen"); swipe(.8f, .80f, 5); shot("02-schwung", 1500); swipe(-.35f, .80f, 20); shot("03-film", 1500)
-            repeat(3) { swipe(.8f, .80f, 5) }; shot("04-film", 1500)
-        }
-        step("lupe") { pick("Lupe"); shot("05-lupe-gleiche-stelle"); swipe(.6f, .85f); shot("06-lupe") }
-        step("klassisch") { pick("Klassisch"); shot("07-klassisch-gleiche-stelle") }
+        step("film") { pick("Filmstreifen"); repeat(4) { swipe(.8f, .80f, 5) }; shot("02-film") }
+        step("lupe") { pick("Lupe"); shot("03-lupe-gleiche-stelle"); repeat(9) { swipe(.7f, .85f, 6) }; shot("04-lupe-ende") }
         step("ende") {
-            pick("Filmstreifen"); repeat(4) { swipe(.8f, .80f, 5) }; shot("08-ende", 1500)
-            swipe(-.5f, .80f, 20); shot("09-ticket")
-            (dev.findObject(By.text("Transit")) ?: error("kein Ticket")).click(); shot("10-ticket-getippt"); dev.pressBack(); Thread.sleep(800)
+            pick("Filmstreifen"); shot("05-film-ende"); swipe(.8f, .80f, 5); shot("06-film-ende")
+            for (i in 0..6) { if (dev.hasObject(By.text("Transit"))) break; swipe(-.4f, .80f, 20) }
+            Thread.sleep(900); shot("07-ticket"); tap(By.text("Transit")); shot("08-ticket-getippt"); dev.pressBack(); Thread.sleep(800)
         }
-        step("pins") {
-            pick("Lupe"); repeat(8) { swipe(-.8f, .85f, 5) }; shot("11-start"); dev.findObject(By.descContains("Pins"))?.click() ?: dev.click(dev.displayWidth * 84 / 100, dev.displayHeight * 85 / 100); shot("12-pins-offen")
-            pick("Filmstreifen"); shot("13-film-pins"); dev.drag(dev.displayWidth * 7 / 100, dev.displayHeight * 63 / 100, dev.displayWidth * 70 / 100, dev.displayHeight * 63 / 100, 40); shot("14-regler")
-            dev.click(dev.displayWidth / 2, dev.displayHeight * 95 / 100); shot("15-abschnitt")
-        }
+        step("foto") { swipe(-.5f, .80f, 20); Thread.sleep(900); dev.click(dev.displayWidth / 2, dev.displayHeight * 80 / 100); shot("09-foto-getippt", 2500) }
     }
 }
