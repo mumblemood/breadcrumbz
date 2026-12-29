@@ -41,7 +41,7 @@ class TmpTransitTest {
         repo.upsertSegmentMode(SegmentMode(id = s[2].id + ">" + s[3].id, tripId = trip.id, fromStopId = s[2].id,
             toStopId = s[3].id, mode = TransportMode.PLANE, createdAt = t, updatedAt = t, transit = true))
         Thread.sleep(2500); shot("04-zwei-strecken")
-        tap(By.textContains("Umstieg")); shot("05-ausgeklappt")
+        tap(By.textContains("Umstieg")); shot("05-ausgeklappt"); dev.swipe(dev.displayWidth * 7 / 10, dev.displayHeight * 9 / 10, dev.displayWidth * 3 / 10, dev.displayHeight * 9 / 10, 40); Thread.sleep(3500); shot("05b-gewischt")
         tap(By.desc("Einträge als Liste anzeigen")); shot("06-liste")
         tap(By.textContains("Umstieg")); shot("07-liste-zu")
         tap(By.desc("Karte anzeigen"))

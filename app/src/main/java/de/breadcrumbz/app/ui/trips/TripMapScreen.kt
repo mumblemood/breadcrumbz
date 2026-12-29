@@ -202,7 +202,6 @@ import de.breadcrumbz.app.ui.theme.Parchment
 import de.breadcrumbz.app.ui.theme.SealRed
 import de.breadcrumbz.app.ui.theme.SealRedDark
 import de.breadcrumbz.app.ui.theme.Sepia
-import de.breadcrumbz.app.ui.theme.TransportIcon
 import de.breadcrumbz.app.ui.theme.iconRes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -337,14 +336,13 @@ private sealed interface SegmentDialog {
 
 /**
  * Schieberegler zwischen Karte und Zeitleiste: ein Pergamentband mit der
- * gestrichelten Reisespur. Der Griff zeigt das Standard-Verkehrsmittel der
- * Reise; Ziehen bewegt Karte und zl mit.
+ * gestrichelten Reisespur. Ziehen am Griff bewegt Karte und zl mit. Das
+ * Verkehrsmittel zeigt nur die zl, passend zur Bildschirmmitte.
  */
 @Composable
 private fun RouteScrollbar(
     /** Als Funktion: Beim Wischen wird nur neu gezeichnet, nicht neu aufgebaut. */
     fraction: () -> Float,
-    mode: TransportMode,
     onFraction: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -434,7 +432,7 @@ private fun RouteScrollbar(
                 strokeWidth = 2.5.dp.toPx(),
             )
         }
-        // Griff: Papierknopf mit dem Verkehrsmittel der Reise.
+        // Griff: Papierknopf mit drei Griffrillen.
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -445,7 +443,11 @@ private fun RouteScrollbar(
                 .border(2.dp, Ink, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            TransportIcon(mode = mode, size = 22.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                repeat(3) {
+                    Box(Modifier.size(width = 2.dp, height = 14.dp).background(Ink, CircleShape))
+                }
+            }
         }
     }
 }
@@ -1410,7 +1412,7 @@ fun TripMapScreen(
     }
 
     // Symbole auf der Linie: von Hand gewählte Verkehrsmittel und jeder Flug.
-    // Karte, zl und Liste zeigen genau diese.
+    // Karte und Liste zeigen genau diese; die zl zeigt nur das der Bildschirmmitte.
     val stampModes = remember(legs, segmentModes, storedModes, hiddenLegs) {
         val manual = buildSet {
             legs.forEachIndexed { index, leg ->
@@ -2645,7 +2647,6 @@ fun TripMapScreen(
             ) {
                 RouteScrollbar(
                     fraction = { scrollSync.fraction },
-                    mode = trip?.defaultTransportMode ?: TransportMode.CAR,
                     onFraction = { fraction ->
                         syncSeq += 1
                         scrollSync = ScrollSync(fraction, "bar", syncSeq)
@@ -2750,7 +2751,7 @@ fun TripMapScreen(
                         followRoute(previousKey, nextKey, part)
                     },
                     onSettleKey = { key -> settleOn(key) },
-                    segmentModes = stampModes,
+                    segmentModes = segmentModes,
                     segmentStyles = segmentStyles,
                     defaultStyle = defaultStyle,
                     // Das mittlere Element dient nur noch der Markierung.
