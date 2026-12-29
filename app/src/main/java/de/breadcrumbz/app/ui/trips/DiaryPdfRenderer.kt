@@ -20,10 +20,13 @@ import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.withSave
 import de.breadcrumbz.app.R
 import de.breadcrumbz.app.data.weather.Weather
+import de.breadcrumbz.app.domain.model.BookFormat
 import de.breadcrumbz.app.domain.model.Entry
 import de.breadcrumbz.app.domain.model.PAGE_UNITS
 import de.breadcrumbz.app.domain.model.PageDecor
 import de.breadcrumbz.app.domain.model.Photo
+import de.breadcrumbz.app.domain.model.PhotoCrop
+import de.breadcrumbz.app.domain.model.photoWindow
 import de.breadcrumbz.app.domain.util.TripRecap
 import de.breadcrumbz.app.ui.map.PolaroidFormat
 import de.breadcrumbz.app.ui.theme.FontChoice
@@ -43,9 +46,27 @@ internal class DiaryPdfRenderer(
     context: Context,
     /** Schrift der Reise, wie im Buch. */
     font: FontChoice,
-    /** Zweiter Wert: Breite der ganzen Seite in Bildpunkten; mehr braucht kein Foto. */
+    private val format: BookFormat,
+    /** Zweiter Wert: So viele Bildpunkte braucht die längere Seite höchstens. */
     private val loadPhoto: (Photo, Int) -> Bitmap?,
 ) {
+    /** Breite einer randlosen Seite (Karte, Foto) in Einheiten. */
+    val mapWidth: Float = if (format == BookFormat.SQUARE) 1_000f else BOOK_PAGE_WIDTH
+    private val mapHeight = mapWidth * format.ratio
+
+    /**
+     * A5 übernimmt die Seite aus der App. Größere Formate bekommen breitere
+     * Zeilen statt nur größerer Schrift.
+     */
+    private val wide = format != BookFormat.A5
+    private val contentWidth = if (wide) WIDE_CONTENT else PAGE_UNITS
+    private val textRight = contentWidth - (PAGE_UNITS - TEXT_RIGHT)
+    private val pageCenter = contentWidth / 2f
+    private val photosPerPage = if (format == BookFormat.SQUARE) 4 else 6
+    private val coverTitleWidth = (mapWidth - 220f).toInt()
+    private val coverPhotoCenter = if (format == BookFormat.SQUARE) 800f else 865f
+    private val coverPhotoHeight = if (format == BookFormat.SQUARE) 240f else 310f
+
     private val resources = context.resources
     private val fonts = DiaryFonts(context)
     private val decorPainter = PageDecorPainter(context)
@@ -85,24 +106,22 @@ internal class DiaryPdfRenderer(
         BitmapFactory.decodeResource(resources, id, BitmapFactory.Options().apply { inScaled = false })
 
     /**
-     * Eine Druckseite im Format A5/A4, [width] Einheiten breit. [draw] malt sie;
+     * Eine Druckseite, [width] Einheiten breit. [draw] malt sie;
      * es muss wissen, ob sie im Buch links oder rechts liegt.
      */
-    class Page(val width: Float, val draw: (Canvas, Boolean) -> Unit) {
-        val height: Float get() = width * SHEET_RATIO
-    }
+    class Page(val width: Float, val height: Float, val draw: (Canvas, Boolean) -> Unit)
 
     /**
-     * Seite mit Papier, darauf der Inhalt in Handy-Maßen ([PAGE_UNITS] × [height]).
+     * Seite mit Papier, darauf der Inhalt in Handy-Maßen ([contentWidth] × [height]).
      * Er sitzt zum Außenrand versetzt, damit im Falz nichts verschwindet.
      */
     private fun paperPage(height: Float, draw: (Canvas) -> Unit): Page {
-        val width = maxOf(height / SHEET_RATIO, PAGE_UNITS + MIN_SPARE)
-        return Page(width) { canvas, left ->
-            drawPaper(canvas, width, width * SHEET_RATIO, left)
-            val spare = width - PAGE_UNITS
+        val width = maxOf(height / format.ratio, contentWidth + MIN_SPARE)
+        return Page(width, width * format.ratio) { canvas, left ->
+            drawPaper(canvas, width, width * format.ratio, left)
+            val spare = width - contentWidth
             canvas.withSave {
-                translate(spare * if (left) 0.36f else 0.64f, (width * SHEET_RATIO - height) / 2f)
+                translate(spare * if (left) 0.36f else 0.64f, (width * format.ratio - height) / 2f)
                 draw(this)
             }
         }
@@ -118,7 +137,7 @@ internal class DiaryPdfRenderer(
     private fun drawSources(canvas: Canvas, sources: List<String>, height: Float) {
         val paint = centered(metaPaint, SOURCE_SCALE)
         sources.asReversed().forEachIndexed { index, line ->
-            canvas.drawText(line, PAGE_CENTER, height - SOURCES_FROM_BOTTOM - index * SOURCE_STEP, paint)
+            canvas.drawText(line, pageCenter, height - SOURCES_FROM_BOTTOM - index * SOURCE_STEP, paint)
         }
     }
 
@@ -126,7 +145,8 @@ internal class DiaryPdfRenderer(
 
     /** Seitenzahl unten außen. Auf der Karte ([onMap]) liegt sie auf einem Papierschild. */
     fun drawPageNumber(canvas: Canvas, page: Page, number: Int, left: Boolean, onMap: Boolean) {
-        val unit = page.width / BOOK_PAGE_WIDTH
+        // Auf jedem Format gleich groß gedruckt.
+        val unit = page.width / BOOK_PAGE_WIDTH * BookFormat.A5.widthMm / format.widthMm
         val paint = centered(metaPaint, 1f).apply {
             textSize = 25f * unit
             textSkewX = 0f
@@ -147,9 +167,9 @@ internal class DiaryPdfRenderer(
      * Rückseite mit den Zahlen der Reise. Die Karte läuft vom Titelbild aus
      * weiter: Aufgeklappt liegt die Rückseite links daneben ([backView]).
      */
-    fun backCover(recap: TripRecap?, map: BookMapTiles.Loaded?) = Page(BOOK_PAGE_WIDTH) draw@{ canvas, left ->
-        val height = BOOK_PAGE_WIDTH * SHEET_RATIO
-        if (map != null) map.draw(canvas) else drawPaper(canvas, BOOK_PAGE_WIDTH, height, left)
+    fun backCover(recap: TripRecap?, map: BookMapTiles.Loaded?) = Page(mapWidth, mapHeight) draw@{ canvas, left ->
+        val height = mapHeight
+        if (map != null) map.draw(canvas) else drawPaper(canvas, mapWidth, height, left)
         if (recap == null) return@draw
         val days = recap.days?.let { if (it == 1) "1 Tag unterwegs" else "$it Tage unterwegs" }
         val facts = listOfNotNull(
@@ -161,7 +181,7 @@ internal class DiaryPdfRenderer(
         val factsPaint = centered(metaPaint, 1.2f)
         val width = maxOf(days?.let(heading::measureText) ?: 0f, factsPaint.measureText(facts))
         if (width == 0f) return@draw
-        val center = BOOK_PAGE_WIDTH / 2f
+        val center = mapWidth / 2f
         val card = RectF(center - width / 2f - 45f, height / 2f - 75f, center + width / 2f + 45f, height / 2f + 75f)
         drawPlate(canvas, card)
         if (days != null) canvas.drawText(days, center, card.top + if (facts.isEmpty()) 92f else 72f, heading)
@@ -180,28 +200,29 @@ internal class DiaryPdfRenderer(
         title: String,
         period: String?,
         cover: Photo?,
+        crop: PhotoCrop?,
         view: BookView,
         map: BookMapTiles.Loaded,
         route: BookRoute,
-    ) = Page(BOOK_PAGE_WIDTH) { canvas, _ ->
+    ) = Page(mapWidth, mapHeight) { canvas, _ ->
         map.draw(canvas)
         drawPreviewRoute(canvas, view, route.runs, unit = 2f)
 
-        val center = BOOK_PAGE_WIDTH / 2f
+        val center = mapWidth / 2f
         val block = coverTitle(title)
         val card = coverCard(block, period)
         drawPlate(canvas, card)
         canvas.withSave {
-            translate(center - COVER_TITLE_WIDTH / 2f, card.top + 40f)
+            translate(center - coverTitleWidth / 2f, card.top + 40f)
             block.draw(this)
         }
         if (period != null) {
             canvas.drawText(period, center, card.bottom - 24f, centered(metaPaint, 1.2f))
         }
 
-        val bitmap = cover?.let { loadPhoto(it, canvas.width) }
+        val bitmap = cover?.let { loadPhoto(it, polaroidSide(canvas)) }
         if (bitmap != null) {
-            drawPolaroid(canvas, bitmap, center, COVER_PHOTO_CENTER, 470f, COVER_PHOTO_HEIGHT, -3f)
+            drawPolaroid(canvas, bitmap, center, coverPhotoCenter, 470f, coverPhotoHeight, -3f, crop)
             bitmap.recycle()
         }
     }
@@ -211,10 +232,10 @@ internal class DiaryPdfRenderer(
         val name = title.ifBlank { "Reisetagebuch" }
         val paint = TextPaint(titlePaint).apply { textSize *= 1.7f }
         val width = paint.measureText(name)
-        if (width > COVER_TITLE_WIDTH) {
-            paint.textSize *= (COVER_TITLE_WIDTH * 0.98f / width).coerceAtLeast(0.6f)
+        if (width > coverTitleWidth) {
+            paint.textSize *= (coverTitleWidth * 0.98f / width).coerceAtLeast(0.6f)
         }
-        return StaticLayout.Builder.obtain(name, 0, name.length, paint, COVER_TITLE_WIDTH)
+        return StaticLayout.Builder.obtain(name, 0, name.length, paint, coverTitleWidth)
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
             .setIncludePad(false)
             .setMaxLines(2)
@@ -223,23 +244,23 @@ internal class DiaryPdfRenderer(
     }
 
     private fun coverCard(block: StaticLayout, period: String?): RectF =
-        RectF(80f, 84f, BOOK_PAGE_WIDTH - 80f, 84f + 46f + block.height + if (period != null) 58f else 24f)
+        RectF(80f, 84f, mapWidth - 80f, 84f + 46f + block.height + if (period != null) 58f else 24f)
 
     /** Ausschnitt für [mapCover]: Die Route liegt zwischen Titel und Foto. */
     fun coverView(title: String, period: String?, route: BookRoute, withPhoto: Boolean): BookView {
-        val height = BOOK_PAGE_WIDTH * SHEET_RATIO
-        val bottom = if (withPhoto) COVER_PHOTO_CENTER - COVER_PHOTO_HEIGHT / 2f - 60f else height - 130f
+        val height = mapHeight
+        val bottom = if (withPhoto) coverPhotoCenter - coverPhotoHeight / 2f - 60f else height - 130f
         return bookView(
             route.stops.map { GeoPoint(it.latitude, it.longitude) },
-            BOOK_PAGE_WIDTH, height, RectF(100f, coverCard(coverTitle(title), period).bottom + 50f, BOOK_PAGE_WIDTH - 100f, bottom),
+            mapWidth, height, RectF(100f, coverCard(coverTitle(title), period).bottom + 50f, mapWidth - 100f, bottom),
         )
     }
 
     /** Ausschnitt für [mapSpread], über beide Seiten. */
     fun spreadView(route: BookRoute): BookView {
-        val height = BOOK_PAGE_WIDTH * SHEET_RATIO
+        val height = mapHeight
         val points = route.stops.map { GeoPoint(it.latitude, it.longitude) } + route.tracks.flatMap { it.points }
-        return bookView(points, BOOK_PAGE_WIDTH * 2f, height, RectF(150f, 240f, BOOK_PAGE_WIDTH * 2f - 150f, height - 130f))
+        return bookView(points, mapWidth * 2f, height, RectF(150f, 240f, mapWidth * 2f - 150f, height - 130f))
     }
 
     /** Die Karte als Doppelseite: ohne Pins, mit Tagen und Kilometern. */
@@ -268,7 +289,7 @@ internal class DiaryPdfRenderer(
             drawDayTags(
                 canvas, dayTags(route.days, recap?.days, view), view,
                 line = route.tracks.flatMap { it.points }.map { view.point(it.latitude, it.longitude) },
-                fold = BOOK_PAGE_WIDTH, blocked = listOf(card),
+                fold = mapWidth, blocked = listOf(card),
                 titlePaint = TextPaint(captionPaint).apply { textSize *= 1.25f },
                 distancePaint = TextPaint(metaPaint).apply {
                     textSize *= 0.95f
@@ -280,9 +301,9 @@ internal class DiaryPdfRenderer(
             if (facts.isNotEmpty()) canvas.drawText(facts, card.centerX(), card.bottom - 26f, factsPaint)
         }
         return listOf(
-            Page(BOOK_PAGE_WIDTH) { canvas, _ -> draw(canvas) },
-            Page(BOOK_PAGE_WIDTH) { canvas, _ ->
-                canvas.translate(-BOOK_PAGE_WIDTH, 0f)
+            Page(mapWidth, mapHeight) { canvas, _ -> draw(canvas) },
+            Page(mapWidth, mapHeight) { canvas, _ ->
+                canvas.translate(-mapWidth, 0f)
                 draw(canvas)
             },
         )
@@ -309,11 +330,11 @@ internal class DiaryPdfRenderer(
     }
 
     /** Titelseite einer Reise ohne Pins, also ohne Karte. */
-    fun titlePage(title: String, period: String?, cover: Photo?, height: Float) = paperPage(height) { canvas ->
+    fun titlePage(title: String, period: String?, cover: Photo?, crop: PhotoCrop?, height: Float) = paperPage(height) { canvas ->
         val name = title.ifBlank { "Reisetagebuch" }
         val paint = TextPaint(titlePaint).apply { textSize *= 1.64f }
         val block = StaticLayout.Builder
-            .obtain(name, 0, name.length, paint, (TEXT_RIGHT - TEXT_X).toInt())
+            .obtain(name, 0, name.length, paint, (textRight - TEXT_X).toInt())
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
             .setMaxLines(4)
             .setEllipsize(TextUtils.TruncateAt.END)
@@ -329,12 +350,12 @@ internal class DiaryPdfRenderer(
                 textSize *= 1.25f
                 textAlign = Paint.Align.CENTER
             }
-            canvas.drawText(period, PAGE_CENTER, y, periodPaint)
+            canvas.drawText(period, pageCenter, y, periodPaint)
         }
         y += 50f
-        val bitmap = cover?.let { loadPhoto(it, canvas.width) }
+        val bitmap = cover?.let { loadPhoto(it, polaroidSide(canvas)) }
         if (bitmap != null) {
-            drawPolaroid(canvas, bitmap, PAGE_CENTER, (y + height - 60f) / 2f, 460f, height - 60f - y - 70f, -2f)
+            drawPolaroid(canvas, bitmap, pageCenter, (y + height - 60f) / 2f, 460f, height - 60f - y - 70f, -2f, crop)
             bitmap.recycle()
         }
     }
@@ -345,12 +366,15 @@ internal class DiaryPdfRenderer(
         place: String?,
         weather: Weather?,
         photos: List<Photo>,
+        crops: Map<String, PhotoCrop>,
         stickers: Boolean,
         fallbackHeight: Float,
     ): List<Page> {
         val decor = PageDecor.decode(entry.pageDecor)
         // Auf dieser Seitenhöhe wurden die Sticker geklebt – nur so sitzen sie richtig.
         val height = entryHeight(decor, fallbackHeight)
+        // Auf breiteren Seiten wandern die Sticker mit, bleiben aber gleich groß.
+        val items = decor.items.map { it.copy(x = it.x * contentWidth / PAGE_UNITS) }
         val lines = bodyLines(entry.body)
         val bodyBottom = if (photos.isEmpty()) {
             height - LAST_RULE_FROM_BOTTOM
@@ -364,13 +388,13 @@ internal class DiaryPdfRenderer(
         return buildList {
             add(
                 paperPage(height) { canvas ->
-                    canvas.drawLine(TEXT_X, FIRST_RULE, TEXT_RIGHT, FIRST_RULE, rulePaint)
+                    canvas.drawLine(TEXT_X, FIRST_RULE, textRight, FIRST_RULE, rulePaint)
                     drawRules(canvas, BODY_BASELINE, height)
                     drawHead(canvas, entry, place)
                     if (weather != null) drawWeather(canvas, weather)
                     drawLines(canvas, lines.take(firstCount), BODY_BASELINE)
-                    drawStack(canvas, photos, height)
-                    if (stickers) decorPainter.draw(canvas, decor.items, PAGE_UNITS, height)
+                    drawStacks(canvas, photos, crops, height)
+                    if (stickers) decorPainter.draw(canvas, items, PAGE_UNITS, height)
                 },
             )
             rest.chunked(restCount).forEach { part ->
@@ -388,20 +412,51 @@ internal class DiaryPdfRenderer(
      * Fotoseiten eines Eintrags, jede mit ihrem ersten Foto. Im Buch blättert man
      * durch den Stapel; auf Papier geht das nicht.
      */
-    fun photoPages(entry: Entry, photos: List<Photo>, fallbackHeight: Float): List<Pair<Photo, Page>> {
+    fun photoPages(
+        entry: Entry,
+        photos: List<Photo>,
+        crops: Map<String, PhotoCrop>,
+        fallbackHeight: Float,
+    ): List<Pair<Photo, Page>> {
         if (photos.size < 2) return emptyList()
         val height = entryHeight(PageDecor.decode(entry.pageDecor), fallbackHeight)
-        return photos.chunked(PHOTOS_PER_PAGE).map { part ->
-            part.first() to paperPage(height) { canvas -> drawPhotoGrid(canvas, part, height) }
+        return photos.chunked(photosPerPage).map { part ->
+            part.first() to paperPage(height) { canvas -> drawPhotoGrid(canvas, part, crops, height) }
+        }
+    }
+
+    /** Seitenhöhe; [phone]: wie im Buch auf diesem Handy, gilt nur für A5. */
+    fun pageHeight(phone: Float): Float = if (wide) WIDE_PAGE * format.ratio else phone
+
+    /** Ein Foto randlos auf einer eigenen Seite. */
+    fun fullPhotoPage(photo: Photo, crop: PhotoCrop) = Page(mapWidth, mapHeight) draw@{ canvas, left ->
+        drawPaper(canvas, mapWidth, mapHeight, left)
+        val side = (maxOf(canvas.width, canvas.height) * 1.4f).toInt().coerceAtMost(FULL_SIDE)
+        val bitmap = loadPhoto(photo, side) ?: return@draw
+        drawPhoto(canvas, bitmap, RectF(0f, 0f, mapWidth, mapHeight), crop)
+        bitmap.recycle()
+    }
+
+    private fun polaroidSide(canvas: Canvas) = minOf(canvas.width, POLAROID_SIDE)
+
+    /** Malt den Ausschnitt [crop] in [area]; was über das Foto hinausragt, bleibt frei. */
+    private fun drawPhoto(canvas: Canvas, bitmap: Bitmap, area: RectF, crop: PhotoCrop) {
+        val window = photoWindow(bitmap.width, bitmap.height, area.width() / area.height(), crop)
+        val scale = area.width() / window.width
+        val left = area.left - window.left * scale
+        val top = area.top - window.top * scale
+        canvas.withSave {
+            clipRect(area)
+            drawBitmap(bitmap, null, RectF(left, top, left + bitmap.width * scale, top + bitmap.height * scale), smooth)
         }
     }
 
     private fun entryHeight(decor: PageDecor, fallback: Float): Float =
-        decor.pageHeight.takeIf { it > 0f }?.let(::usableDiaryHeight) ?: fallback
+        if (wide) fallback else decor.pageHeight.takeIf { it > 0f }?.let(::usableDiaryHeight) ?: fallback
 
     /** „Reise-Rückblick“: die Reise in Zahlen, wie auf der letzten Seite im Buch. */
     fun recapPage(recap: TripRecap, height: Float, sources: List<String>) = paperPage(height) { canvas ->
-        canvas.drawLine(TEXT_X, FIRST_RULE, TEXT_RIGHT, FIRST_RULE, rulePaint)
+        canvas.drawLine(TEXT_X, FIRST_RULE, textRight, FIRST_RULE, rulePaint)
         drawRules(canvas, BODY_BASELINE, height - sourcesHeight(sources))
         drawSources(canvas, sources, height)
         canvas.drawText("Reise-Rückblick", TEXT_X, TITLE_BASELINE, titlePaint)
@@ -411,7 +466,7 @@ internal class DiaryPdfRenderer(
             val mode = row.mode
             if (mode != null) drawIcon(canvas, mode.iconRes(), TEXT_X + 18f, baseline - 13f, 34f)
             canvas.drawText(row.label, TEXT_X + if (mode != null) 66f else 0f, baseline, bodyPaint)
-            canvas.drawText(row.value, TEXT_RIGHT - bodyPaint.measureText(row.value), baseline, bodyPaint)
+            canvas.drawText(row.value, textRight - bodyPaint.measureText(row.value), baseline, bodyPaint)
             baseline += RULE_STEP
         }
         if (recap.hasDistance) {
@@ -427,7 +482,7 @@ internal class DiaryPdfRenderer(
         val layout = StaticLayout.Builder
             // Etwas Luft: Auf dem Handy passt durch Runden manchmal ein Wort mehr
             // in die Zeile, und die Sticker sollen über demselben Text liegen.
-            .obtain(text, 0, text.length, bodyPaint, (TEXT_RIGHT - TEXT_X).toInt() + 10)
+            .obtain(text, 0, text.length, bodyPaint, (textRight - TEXT_X).toInt() + 10)
             .build()
         return (0 until layout.lineCount).map { line ->
             text.substring(layout.getLineStart(line), layout.getLineEnd(line)).trimEnd()
@@ -456,7 +511,7 @@ internal class DiaryPdfRenderer(
     private fun drawRules(canvas: Canvas, firstBaseline: Float, height: Float) {
         var y = firstBaseline + RULE_BELOW_BASELINE
         while (y <= height - LAST_RULE_FROM_BOTTOM + 1f) {
-            canvas.drawLine(TEXT_X, y, TEXT_RIGHT, y, rulePaint)
+            canvas.drawLine(TEXT_X, y, textRight, y, rulePaint)
             y += RULE_STEP
         }
     }
@@ -465,7 +520,7 @@ internal class DiaryPdfRenderer(
         if (entry.title.isNotBlank()) {
             // Lange Titel werden kleiner statt abgeschnitten.
             val paint = TextPaint(titlePaint)
-            val available = TITLE_RIGHT - TEXT_X
+            val available = textRight - TEXT_X
             val width = paint.measureText(entry.title)
             if (width > available) paint.textSize = (paint.textSize * available / width).coerceAtLeast(30f)
             val title = TextUtils.ellipsize(entry.title, paint, available, TextUtils.TruncateAt.END)
@@ -481,7 +536,7 @@ internal class DiaryPdfRenderer(
         }
         if (!place.isNullOrBlank()) {
             drawIcon(canvas, R.drawable.ic_stop_marker, x, META_CENTER, 22f)
-            val text = TextUtils.ellipsize(place, metaPaint, TEXT_RIGHT - x - 28f, TextUtils.TruncateAt.END)
+            val text = TextUtils.ellipsize(place, metaPaint, textRight - x - 28f, TextUtils.TruncateAt.END)
             canvas.drawText(text.toString(), x + 28f, baseline, metaPaint)
         }
     }
@@ -490,7 +545,7 @@ internal class DiaryPdfRenderer(
     private fun drawWeather(canvas: Canvas, weather: Weather) {
         val paint = TextPaint(metaPaint).apply { textSize = WEATHER_SIZE }
         val text = weather.temperatureText
-        val x = TEXT_RIGHT - paint.measureText(text)
+        val x = textRight - paint.measureText(text)
         canvas.drawText(text, x, WEATHER_CENTER - (paint.ascent() + paint.descent()) / 2f, paint)
         drawIcon(canvas, weatherIcon(weather), x - 8f - WEATHER_ICON, WEATHER_CENTER, WEATHER_ICON)
     }
@@ -512,19 +567,35 @@ internal class DiaryPdfRenderer(
         }
     }
 
+    /** Fotostapel unten auf der Seite; auf breiten Seiten zwei nebeneinander. */
+    private fun drawStacks(canvas: Canvas, photos: List<Photo>, crops: Map<String, PhotoCrop>, height: Float) {
+        if (!wide || photos.size < 2) return drawStack(canvas, photos, crops, height, TEXT_X, PHOTOS_WIDTH - 30f)
+        val room = (textRight - TEXT_X) / 2f
+        photos.withIndex().groupBy({ it.index % 2 }, { it.value }).forEach { (column, part) ->
+            drawStack(canvas, part, crops, height, TEXT_X + column * (room + 15f), room - 65f)
+        }
+    }
+
     /** Fotostapel mit Büroklammer, wie er im Buch liegt. */
-    private fun drawStack(canvas: Canvas, photos: List<Photo>, height: Float) {
+    private fun drawStack(
+        canvas: Canvas,
+        photos: List<Photo>,
+        crops: Map<String, PhotoCrop>,
+        height: Float,
+        x: Float,
+        maxWidth: Float,
+    ) {
         if (photos.isEmpty()) return
         val top = height - PHOTOS_BOTTOM_FROM_BOTTOM - PHOTOS_HEIGHT + 18f
         photos.take(4).withIndex().reversed().forEach { (index, photo) ->
-            val bitmap = loadPhoto(photo, canvas.width) ?: return@forEach
+            val bitmap = loadPhoto(photo, polaroidSide(canvas)) ?: return@forEach
             val ratio = PolaroidFormat.aspect(bitmap.width, bitmap.height)
-            val imageWidth = minOf(260f * ratio, PHOTOS_WIDTH - 30f)
+            val imageWidth = minOf(260f * ratio, maxWidth)
             val imageHeight = imageWidth / ratio
             val sideways = PolaroidFormat.isSideways(bitmap.width, bitmap.height)
             val width = imageWidth + SIDE + if (sideways) THICK else SIDE
             val fullHeight = imageHeight + SIDE + if (sideways) SIDE else THICK
-            val centerX = TEXT_X + index * 6f + width / 2f
+            val centerX = x + index * 6f + width / 2f
             val centerY = top + fullHeight / 2f
             val tilt = floatArrayOf(-2f, 1.5f, -1f, 2.5f)[index]
             if (photos.size == 1) {
@@ -534,7 +605,7 @@ internal class DiaryPdfRenderer(
                     drawCard(this, width, fullHeight)
                 }
             }
-            drawPolaroid(canvas, bitmap, centerX, centerY, imageWidth, imageHeight, tilt)
+            drawPolaroid(canvas, bitmap, centerX, centerY, imageWidth, imageHeight, tilt, crops[photo.id])
             if (index == 0) {
                 canvas.withSave {
                     translate(centerX, centerY)
@@ -547,23 +618,23 @@ internal class DiaryPdfRenderer(
         }
     }
 
-    private fun drawPhotoGrid(canvas: Canvas, photos: List<Photo>, height: Float) {
+    private fun drawPhotoGrid(canvas: Canvas, photos: List<Photo>, crops: Map<String, PhotoCrop>, height: Float) {
         val columns = if (photos.size == 1) 1 else 2
         val rows = (photos.size + columns - 1) / columns
-        val cellWidth = (PAGE_UNITS - 60f) / columns
+        val cellWidth = (contentWidth - 60f) / columns
         val cellHeight = (height - 130f) / maxOf(rows, 2)
         // Wenige Fotos stehen mittig auf der Seite statt oben zu kleben.
         val top = (height - cellHeight * rows) / 2f
         photos.forEachIndexed { index, photo ->
-            val bitmap = loadPhoto(photo, canvas.width) ?: return@forEachIndexed
+            val bitmap = loadPhoto(photo, polaroidSide(canvas)) ?: return@forEachIndexed
             // Ein einzelnes Foto in der letzten Reihe steht in der Mitte.
             val alone = columns == 2 && index == photos.lastIndex && index % 2 == 0
-            val centerX = if (alone) PAGE_CENTER else 30f + cellWidth * (index % columns + 0.5f)
+            val centerX = if (alone) pageCenter else 30f + cellWidth * (index % columns + 0.5f)
             val centerY = top + cellHeight * (index / columns + 0.5f)
             val tilt = floatArrayOf(-2f, 1.5f, 1f, -1.5f, -1f, 2f)[index % 6]
             drawPolaroid(
                 canvas, bitmap, centerX, centerY,
-                cellWidth - 76f, cellHeight - 80f, tilt, photo.caption,
+                cellWidth - 76f, cellHeight - 80f, tilt, crops[photo.id], photo.caption,
             )
             bitmap.recycle()
         }
@@ -578,6 +649,7 @@ internal class DiaryPdfRenderer(
         maxWidth: Float,
         maxHeight: Float,
         tilt: Float,
+        crop: PhotoCrop?,
         caption: String = "",
     ) {
         val ratio = PolaroidFormat.aspect(bitmap.width, bitmap.height)
@@ -587,18 +659,16 @@ internal class DiaryPdfRenderer(
         val imageHeight = imageWidth / ratio
         val width = imageWidth + SIDE + if (sideways) THICK else SIDE
         val height = imageHeight + SIDE + if (sideways) SIDE else THICK
-        val crop = PolaroidFormat.cropRect(bitmap.width, bitmap.height)
         canvas.withSave {
             translate(centerX, centerY)
             rotate(tilt)
             drawCard(this, width, height)
             val left = -width / 2f + SIDE
             val top = -height / 2f + SIDE
-            drawBitmap(
-                bitmap,
-                Rect(crop[0], crop[1], crop[2], crop[3]),
-                RectF(left, top, left + imageWidth, top + imageHeight),
-                smooth,
+            val shown = crop ?: PhotoCrop()
+            drawPhoto(
+                this, bitmap, RectF(left, top, left + imageWidth, top + imageHeight),
+                shown.copy(zoom = shown.zoom.coerceAtLeast(1f)),
             )
             if (caption.isNotBlank()) {
                 val room = if (sideways) imageHeight else imageWidth
@@ -665,24 +735,21 @@ internal class DiaryPdfRenderer(
     }
 
     private companion object {
-        /** A5 und A4: Höhe durch Breite. */
-        const val SHEET_RATIO = 210f / 148f
+        /** Textbreite samt Rand auf Seiten größer als A5. */
+        const val WIDE_CONTENT = 900f
+        const val WIDE_PAGE = 1_000f
+        const val POLAROID_SIDE = 1_600
+        const val FULL_SIDE = 3_600
         /** So viel breiter als die Handyseite ist eine Druckseite mindestens. */
         const val MIN_SPARE = 60f
-        const val COVER_TITLE_WIDTH = 580
-        const val COVER_PHOTO_CENTER = 865f
-        const val COVER_PHOTO_HEIGHT = 310f
         /** Unterste Quellenzeile, Abstand vom Seitenende. */
         const val SOURCES_FROM_BOTTOM = 62f
         const val SOURCE_STEP = 22f
         const val SOURCE_SCALE = 0.72f
         const val ROUTE_TITLE = "Die Route"
         const val PLATE = 0xFFFBF4E4.toInt()
-        const val PAGE_CENTER = PAGE_UNITS / 2f
-        const val TITLE_RIGHT = 555f
         const val SIDE = 15f
         const val THICK = 35f
-        const val PHOTOS_PER_PAGE = 6
         const val ICON_PIXELS = 100
         /** Fortsetzungsseiten beginnen weiter oben, die Linien liegen gleich. */
         const val CONTINUED_BASELINE = BODY_BASELINE - 3 * RULE_STEP

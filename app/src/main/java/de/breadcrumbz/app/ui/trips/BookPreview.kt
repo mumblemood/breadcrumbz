@@ -2,7 +2,6 @@ package de.breadcrumbz.app.ui.trips
 
 import android.content.ClipData
 import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.LruCache
@@ -10,10 +9,12 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,8 +46,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -54,27 +55,39 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import de.breadcrumbz.app.R
 import de.breadcrumbz.app.data.photo.PhotoImporter
 import de.breadcrumbz.app.data.settings.SettingsStore
 import de.breadcrumbz.app.data.weather.WeatherService
+import de.breadcrumbz.app.domain.model.BookFormat
 import de.breadcrumbz.app.domain.model.BookOptions
 import de.breadcrumbz.app.domain.model.Entry
 import de.breadcrumbz.app.domain.model.Photo
+import de.breadcrumbz.app.domain.model.PhotoCrop
 import de.breadcrumbz.app.domain.model.Stop
 import de.breadcrumbz.app.domain.model.Trip
+import de.breadcrumbz.app.domain.model.photoWindow
+import de.breadcrumbz.app.domain.model.wholePhotoZoom
 import de.breadcrumbz.app.domain.util.TripRecap
+import de.breadcrumbz.app.ui.map.PolaroidFormat
 import de.breadcrumbz.app.ui.theme.ActiveLook
 import de.breadcrumbz.app.ui.theme.Ink
 import de.breadcrumbz.app.ui.theme.Look
@@ -93,14 +106,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.OutputStream
-
-private const val PAGE_ASPECT = 148f / 210f
+import kotlin.math.roundToInt
 
 /** Breite der Seiten in Bildpunkten: klein in der Übersicht, groß beim Antippen. */
 private const val SMALL_PAGE = 540
 private const val LARGE_PAGE = 1_080
 
 private enum class BookEdit { MENU, TITLE, SUBTITLE, COVER }
+
+/** Foto, dessen Ausschnitt gerade geändert wird. [full]: für die ganzseitige Ansicht. */
+private class CropTarget(val photo: Photo, val full: Boolean)
 
 /**
  * „Tagebuch als PDF“: zeigt das Fotobuch, bevor es gespeichert oder geteilt
@@ -131,6 +146,9 @@ internal fun BookPreviewScreen(
     var book by remember { mutableStateOf<Book?>(null) }
     var failed by remember { mutableStateOf(false) }
     var edit by remember { mutableStateOf<BookEdit?>(null) }
+    /** Fotos, die gerade in der Fotoauswahl stehen. */
+    var photoSheet by remember { mutableStateOf<List<Photo>?>(null) }
+    var cropTarget by remember { mutableStateOf<CropTarget?>(null) }
     /** Nummer der groß gezeigten Seite. */
     var opened by remember { mutableStateOf<Int?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
@@ -267,9 +285,8 @@ internal fun BookPreviewScreen(
                     Text("Fotobuch", style = MaterialTheme.typography.headlineSmall)
                     Text(
                         when {
-                            shown == null -> "A5, zum Ausdrucken"
-                            shown.pages.size == 1 -> "1 Seite, A5"
-                            else -> "${shown.pages.size} Seiten, A5"
+                            shown == null -> "Zum Ausdrucken"
+                            else -> "${shown.pages.size} Seiten, ${shown.format.label}, ${shown.format.size}"
                         },
                         color = Sepia,
                         style = MaterialTheme.typography.bodySmall,
@@ -291,6 +308,8 @@ internal fun BookPreviewScreen(
                         exporter = exporter,
                         enabled = !working,
                         onEdit = { edit = it },
+                        onPhotos = { photoSheet = it },
+                        onCrop = { photo, full -> cropTarget = CropTarget(photo, full) },
                         onChange = ::change,
                         options = options,
                     )
@@ -359,6 +378,29 @@ internal fun BookPreviewScreen(
         )
         null -> Unit
     }
+    photoSheet?.let { list ->
+        BookPhotosSheet(
+            photos = list,
+            options = options,
+            photoPath = photoPath,
+            onChange = ::change,
+            onCrop = { cropTarget = CropTarget(it, it.id in options.fullPhotos) },
+            onDismiss = { photoSheet = null },
+        )
+    }
+    cropTarget?.let { target ->
+        CropDialog(
+            target = target,
+            pageAspect = 1f / options.format.ratio,
+            initial = options.crops[target.photo.id] ?: PhotoCrop(),
+            photoPath = photoPath,
+            onDone = { crop ->
+                val crops = options.crops - target.photo.id
+                change(options.copy(crops = if (crop == PhotoCrop()) crops else crops + (target.photo.id to crop)))
+            },
+            onDismiss = { cropTarget = null },
+        )
+    }
 }
 
 @Composable
@@ -394,7 +436,7 @@ private fun Spreads(
                         Spacer(Modifier.weight(1f))
                     } else {
                         PageImage(
-                            page, exporter, SMALL_PAGE, drawn,
+                            book.format, page, exporter, SMALL_PAGE, drawn,
                             Modifier
                                 .weight(1f)
                                 .border(0.5.dp, ParchmentEdge)
@@ -414,6 +456,7 @@ private fun Spreads(
 /** Bis die neue Seite gezeichnet ist, bleibt die alte stehen: So flackert nach Änderungen nichts. */
 @Composable
 private fun PageImage(
+    format: BookFormat,
     page: BookPage,
     exporter: DiaryExporter,
     width: Int,
@@ -428,14 +471,14 @@ private fun PageImage(
             return@LaunchedEffect
         }
         val new = try {
-            exporter.render(page, width).asImageBitmap()
+            exporter.render(format, page, width).asImageBitmap()
         } catch (_: OutOfMemoryError) {
             return@LaunchedEffect
         }
         image = new
         drawn?.put(page, new)
     }
-    Box(modifier.aspectRatio(PAGE_ASPECT).background(Color(0xFFF3E6CC))) {
+    Box(modifier.aspectRatio(1f / format.ratio).background(Color(0xFFF3E6CC))) {
         image?.let {
             Image(
                 it,
@@ -456,6 +499,8 @@ private fun LargePages(
     enabled: Boolean,
     options: BookOptions,
     onEdit: (BookEdit) -> Unit,
+    onPhotos: (List<Photo>) -> Unit,
+    onCrop: (Photo, Boolean) -> Unit,
     onChange: (BookOptions) -> Unit,
 ) {
     val pager = rememberPagerState(initialPage = start.coerceIn(0, book.pages.lastIndex)) { book.pages.size }
@@ -469,7 +514,7 @@ private fun LargePages(
         ) { index ->
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 book.pages.getOrNull(index)?.let {
-                    PageImage(it, exporter, LARGE_PAGE, null, Modifier.border(0.5.dp, ParchmentEdge))
+                    PageImage(book.format, it, exporter, LARGE_PAGE, null, Modifier.border(0.5.dp, ParchmentEdge))
                 }
             }
         }
@@ -485,6 +530,13 @@ private fun LargePages(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             @Composable
+            fun photosButton() {
+                if (page.photos.isNotEmpty()) {
+                    TextButton(enabled = enabled, onClick = { onPhotos(page.photos) }) { Text("Fotos") }
+                }
+            }
+
+            @Composable
             fun leaveOut(label: String, new: BookOptions) {
                 TextButton(enabled = enabled, onClick = { onChange(new) }) { Text(label, color = SealRed) }
             }
@@ -493,15 +545,24 @@ private fun LargePages(
                     TextButton(enabled = enabled, onClick = { onEdit(BookEdit.TITLE) }) { Text("Titel") }
                     TextButton(enabled = enabled, onClick = { onEdit(BookEdit.SUBTITLE) }) { Text("Untertitel") }
                     TextButton(enabled = enabled, onClick = { onEdit(BookEdit.COVER) }) { Text("Foto") }
+                    page.photos.firstOrNull()?.let {
+                        TextButton(enabled = enabled, onClick = { onCrop(it, false) }) { Text("Ausschnitt") }
+                    }
                 }
                 BookPageKind.MAP -> leaveOut("Karte weglassen", options.copy(map = false))
                 BookPageKind.RECAP -> leaveOut("Rückblick weglassen", options.copy(recap = false))
                 BookPageKind.BACK -> leaveOut("Rückseite weglassen", options.copy(back = false))
                 BookPageKind.ENTRY -> page.key?.let {
-                    leaveOut("Diesen Eintrag weglassen", options.copy(skipped = options.skipped + it))
+                    photosButton()
+                    leaveOut("Eintrag weglassen", options.copy(skipped = options.skipped + it))
                 }
                 BookPageKind.PHOTOS -> page.key?.let {
-                    leaveOut("Diese Fotoseite weglassen", options.copy(skipped = options.skipped + it))
+                    photosButton()
+                    leaveOut("Fotoseite weglassen", options.copy(skipped = options.skipped + it))
+                }
+                BookPageKind.FULL_PHOTO -> page.photos.firstOrNull()?.let { photo ->
+                    TextButton(enabled = enabled, onClick = { onCrop(photo, true) }) { Text("Ausschnitt") }
+                    leaveOut("Nicht mehr ganzseitig", options.copy(fullPhotos = options.fullPhotos - photo.id))
                 }
                 BookPageKind.BLANK -> Text(
                     "Damit das Buch beim Drucken aufgeht.",
@@ -531,6 +592,15 @@ private fun BookMenu(
         subtitle = "Gilt nur fürs PDF. Deine Reise bleibt, wie sie ist.",
         onDismiss = onDismiss,
     ) {
+        PaperMenuSection("Format") {
+            BookFormat.entries.forEach { format ->
+                PaperMenuItem(
+                    R.drawable.ic_menu_pdf, format.label, { onChange(options.copy(format = format)) },
+                    hint = format.size,
+                    value = if (format == options.format) "gewählt" else null,
+                )
+            }
+        }
         PaperMenuSection("Titelbild") {
             PaperMenuItem(R.drawable.ic_menu_pencil, "Titel", { pick { onEdit(BookEdit.TITLE) } }, value = title)
             PaperMenuItem(
@@ -663,31 +733,214 @@ private fun CoverDialog(
                     modifier = Modifier.heightIn(max = 420.dp),
                 ) {
                     items(photos, key = { it.id }) { photo ->
-                        val image by produceState<Bitmap?>(null, photo.fileName) {
-                            value = withContext(Dispatchers.IO) {
-                                PhotoImporter.decode(photoPath(photo.fileName), maxSide = 260)
-                            }
-                        }
-                        Box(
-                            Modifier
-                                .aspectRatio(1f)
-                                .background(ParchmentEdge)
-                                .border(if (photo.id == selected) 3.dp else 0.dp, if (photo.id == selected) SealRed else Color.Transparent)
-                                .clickable(role = Role.Button) { pick(photo.id) },
-                        ) {
-                            image?.let {
-                                Image(
-                                    it.asImageBitmap(),
-                                    contentDescription = photo.caption.ifBlank { "Foto" },
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize().padding(if (photo.id == selected) 3.dp else 0.dp),
-                                )
-                            }
-                        }
+                        PhotoTile(photo, photoPath, selected = photo.id == selected, onClick = { pick(photo.id) })
                     }
                 }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Schließen") } },
+    )
+}
+
+/** Kleines quadratisches Vorschaubild. [note] steht als Streifen darauf. */
+@Composable
+private fun PhotoTile(
+    photo: Photo,
+    photoPath: (String) -> String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    note: String? = null,
+) {
+    val image by produceState<ImageBitmap?>(null, photo.fileName) {
+        value = withContext(Dispatchers.IO) {
+            PhotoImporter.decode(photoPath(photo.fileName), maxSide = 260)?.asImageBitmap()
+        }
+    }
+    val frame = if (selected) 3.dp else 0.dp
+    Box(
+        modifier
+            .aspectRatio(1f)
+            .background(if (selected) SealRed else ParchmentEdge)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(frame),
+    ) {
+        image?.let {
+            Image(
+                it,
+                contentDescription = photo.caption.ifBlank { "Foto" },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (note != null) {
+            Text(
+                note,
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color(0x99000000))
+                    .padding(vertical = 2.dp),
+            )
+        }
+    }
+}
+
+/** Fotos eines Eintrags: eins antippen, darüber steht, was sich ändern lässt. */
+@Composable
+private fun BookPhotosSheet(
+    photos: List<Photo>,
+    options: BookOptions,
+    photoPath: (String) -> String,
+    onChange: (BookOptions) -> Unit,
+    onCrop: (Photo) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var selected by remember { mutableStateOf(photos.first()) }
+    val id = selected.id
+    val hidden = id in options.hiddenPhotos
+    val full = id in options.fullPhotos
+    PaperSheet(
+        title = "Fotos im Buch",
+        subtitle = "Tippe unten auf ein Foto. Dein Tagebuch bleibt, wie es ist.",
+        onDismiss = onDismiss,
+    ) {
+        PaperMenuSection("Ausgewähltes Foto") {
+            PaperMenuSwitch(
+                R.drawable.ic_menu_photo, "Im Buch zeigen", !hidden,
+                { show ->
+                    onChange(
+                        options.copy(hiddenPhotos = if (show) options.hiddenPhotos - id else options.hiddenPhotos + id),
+                    )
+                },
+            )
+            PaperMenuSwitch(
+                R.drawable.ic_fullscreen, "Ganze Seite", full && !hidden,
+                { on ->
+                    onChange(
+                        options.copy(
+                            fullPhotos = if (on) options.fullPhotos + id else options.fullPhotos - id,
+                            hiddenPhotos = if (on) options.hiddenPhotos - id else options.hiddenPhotos,
+                        ),
+                    )
+                },
+                hint = "Eigene Seite ohne Rand",
+            )
+            PaperMenuItem(
+                R.drawable.ic_fit_all, "Ausschnitt ändern", { onCrop(selected) }, enabled = !hidden,
+            )
+        }
+        photos.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { photo ->
+                    PhotoTile(
+                        photo, photoPath,
+                        selected = photo.id == id,
+                        onClick = { selected = photo },
+                        modifier = Modifier.weight(1f),
+                        note = when (photo.id) {
+                            in options.hiddenPhotos -> "weggelassen"
+                            in options.fullPhotos -> "ganze Seite"
+                            else -> null
+                        },
+                    )
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/** Ausschnitt verschieben und vergrößern. Der Rahmen hat das Format, das im Buch gedruckt wird. */
+@Composable
+private fun CropDialog(
+    target: CropTarget,
+    pageAspect: Float,
+    initial: PhotoCrop,
+    photoPath: (String) -> String,
+    onDone: (PhotoCrop) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val image by produceState<ImageBitmap?>(null, target) {
+        value = withContext(Dispatchers.IO) {
+            PhotoImporter.decode(photoPath(target.photo.fileName), maxSide = 1_400)?.asImageBitmap()
+        }
+    }
+    var crop by remember { mutableStateOf(initial) }
+    PaperAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Ausschnitt") },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    "Mit einem Finger verschieben, mit zwei Fingern vergrößern.",
+                    color = Sepia,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                val photo = image
+                if (photo == null) {
+                    // Platz schon beim Laden freihalten, damit das Fenster nicht nachträglich wächst.
+                    Box(
+                        Modifier.weight(1f, fill = false).heightIn(max = 440.dp).aspectRatio(pageAspect),
+                        contentAlignment = Alignment.Center,
+                    ) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                } else {
+                    val aspect = if (target.full) pageAspect else PolaroidFormat.aspect(photo.width, photo.height)
+                    val whole = wholePhotoZoom(photo.width, photo.height, aspect)
+                    val smallest = if (target.full) whole else 1f
+                    Canvas(
+                        Modifier
+                            .weight(1f, fill = false)
+                            .heightIn(max = 440.dp)
+                            .aspectRatio(aspect)
+                            .background(Color(0xFFF3E6CC))
+                            .border(1.dp, Ink)
+                            .clipToBounds()
+                            .semantics { contentDescription = "Fotoausschnitt" }
+                            .pointerInput(photo, aspect) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    val scaled = crop.copy(zoom = (crop.zoom * zoom).coerceIn(smallest, 4f))
+                                    val window = photoWindow(photo.width, photo.height, aspect, scaled)
+                                    val perPixel = window.width / size.width
+                                    crop = PhotoCrop(
+                                        x = (window.left + window.width / 2f - pan.x * perPixel) / photo.width,
+                                        y = (window.top + window.height / 2f - pan.y * perPixel) / photo.height,
+                                        zoom = scaled.zoom,
+                                    )
+                                }
+                            },
+                    ) {
+                        val shown = crop.copy(zoom = crop.zoom.coerceAtLeast(smallest))
+                        val window = photoWindow(photo.width, photo.height, aspect, shown)
+                        val scale = size.width / window.width
+                        drawImage(
+                            photo,
+                            dstOffset = IntOffset((-window.left * scale).roundToInt(), (-window.top * scale).roundToInt()),
+                            dstSize = IntSize((photo.width * scale).roundToInt(), (photo.height * scale).roundToInt()),
+                            filterQuality = FilterQuality.Medium,
+                        )
+                    }
+                    Row {
+                        if (target.full && whole < 0.99f) {
+                            TextButton(onClick = { crop = PhotoCrop(zoom = whole) }) { Text("Ganzes Foto") }
+                        }
+                        TextButton(onClick = { crop = PhotoCrop() }) {
+                            Text(if (target.full) "Seite füllen" else "Zurücksetzen")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = image != null, onClick = {
+                onDone(crop)
+                onDismiss()
+            }) { Text("Übernehmen") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
     )
 }
