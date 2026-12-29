@@ -191,6 +191,9 @@ import de.breadcrumbz.app.ui.theme.resolveLook
 import de.breadcrumbz.app.ui.theme.themeOf
 import de.breadcrumbz.app.ui.theme.tileMatrix
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.shadow
 import de.breadcrumbz.app.ui.theme.PaperAlertDialog
@@ -2072,14 +2075,24 @@ fun TripMapScreen(
                     if (editingTitle) {
                         // Aus dem Menü geöffnet: gleich lostippen können.
                         val titleFocus = remember { FocusRequester() }
-                        LaunchedEffect(Unit) {
-                            withFrameNanos { }
+                        val windowFocused = LocalWindowInfo.current.isWindowFocused
+                        LaunchedEffect(windowFocused) {
+                            // Erst wenn das Menü weg ist, sonst geht der Cursor verloren.
+                            if (!windowFocused) return@LaunchedEffect
+                            repeat(2) { withFrameNanos { } }
                             titleFocus.requestFocus()
                             keyboardController?.show()
                         }
+                        // Cursor ans Ende des bisherigen Titels.
+                        var titleField by remember {
+                            mutableStateOf(TextFieldValue(titleDraft, TextRange(titleDraft.length)))
+                        }
                         OutlinedTextField(
-                            value = titleDraft,
-                            onValueChange = { titleDraft = it },
+                            value = titleField,
+                            onValueChange = {
+                                titleField = it
+                                titleDraft = it.text
+                            },
                             placeholder = { Text("Reisetitel") },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium,

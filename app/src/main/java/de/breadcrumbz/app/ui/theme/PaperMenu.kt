@@ -39,9 +39,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -105,8 +109,17 @@ fun PaperSheet(
                     .fillMaxWidth()
                     .clip(shape)
                     .background(PaperCard)
-                    // Unten liegt der Rahmen außerhalb des Bildes.
-                    .border(2.dp.themedLine, Ink, shape)
+                    // Rahmen ohne Unterkante; außen schneidet clip die halbe Linie ab.
+                    .drawWithContent {
+                        drawContent()
+                        val line = 4.dp.themedLine.toPx()
+                        drawRoundRect(
+                            color = Ink,
+                            size = Size(size.width, size.height + corner.toPx() + line),
+                            cornerRadius = CornerRadius(corner.toPx()),
+                            style = Stroke(line),
+                        )
+                    }
                     .padding(horizontal = 16.dp),
             ) {
                 Column(
