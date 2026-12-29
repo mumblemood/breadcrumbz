@@ -17,14 +17,9 @@ android {
         targetSdk = 35
         // versionCode zählt still mit (nötig fürs Update über die bestehende
         // Installation). Sichtbar ist nur versionName: jeder Build +0.01.
-<<<<<<< ours
         versionCode = 103
         versionName = "0.86"
-=======
-        versionCode = 97
-        versionName = "0.80"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
->>>>>>> theirs
     }
 
     // Fester Test-Schlüssel: jeder Build bekommt dadurch dieselbe Signatur.
@@ -103,11 +98,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // Android liefert org.json in lokalen Tests nur als leere Hülle.
     testImplementation("org.json:json:20240303")
-<<<<<<< ours
-=======
     androidTestImplementation("androidx.test.ext:junit:1.1.5")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test:runner:1.5.2")
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
->>>>>>> theirs
 }
