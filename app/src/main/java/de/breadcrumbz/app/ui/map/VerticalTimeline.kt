@@ -75,6 +75,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private val LineX = 24.dp
@@ -483,7 +484,7 @@ private fun EntryCard(
     }
 }
 
-private fun aspectOf(bitmap: ImageBitmap?): Float =
+internal fun aspectOf(bitmap: ImageBitmap?): Float =
     if (bitmap != null) {
         PolaroidFormat.aspect(bitmap.width, bitmap.height)
     } else {
@@ -523,14 +524,17 @@ private fun PhotoTile(
 
 /** Zeigt sofort das kleine Bild und tauscht es gegen ein scharfes aus. */
 @Composable
-private fun SharpPhoto(
+internal fun SharpPhoto(
     photoId: String,
     maxSide: Int,
     photoBitmap: (String) -> ImageBitmap?,
     photoPath: (String) -> String?,
+    /** Erst nach dieser Pause laden: Beim schnellen Wischen fliegen viele Bilder vorbei. */
+    waitMs: Long = 0L,
 ) {
     val path = photoPath(photoId)
     val sharp by produceState<ImageBitmap?>(initialValue = null, path, maxSide) {
+        if (waitMs > 0L) delay(waitMs)
         value = path?.let {
             withContext(Dispatchers.IO) {
                 PhotoImporter.decode(it, maxSide = maxSide)?.asImageBitmap()

@@ -1,6 +1,7 @@
 package de.breadcrumbz.app.data.settings
 
 import android.content.Context
+import de.breadcrumbz.app.domain.model.TimelineStyle
 import de.breadcrumbz.app.domain.model.TripLook
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +31,18 @@ class SettingsStore(context: Context) {
     fun setWeather(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_WEATHER, enabled).apply()
         _weather.value = enabled
+    }
+
+    private val _timelineStyle = MutableStateFlow(
+        TimelineStyle.entries.firstOrNull { it.name == prefs.getString(KEY_TIMELINE_STYLE, null) }
+            ?: TimelineStyle.KLASSISCH,
+    )
+    /** Art der Zeitleiste, gilt für alle Reisen. */
+    val timelineStyle: StateFlow<TimelineStyle> = _timelineStyle.asStateFlow()
+
+    fun setTimelineStyle(style: TimelineStyle) {
+        prefs.edit().putString(KEY_TIMELINE_STYLE, style.name).apply()
+        _timelineStyle.value = style
     }
 
     private val _look = MutableStateFlow(
@@ -110,6 +123,7 @@ class SettingsStore(context: Context) {
     private companion object {
         const val KEY_ONLINE_ROUTING = "online_routing"
         const val KEY_WEATHER = "diary_weather"
+        const val KEY_TIMELINE_STYLE = "timeline_style"
         const val KEY_THEME = "theme"
         const val KEY_FONT = "font"
         const val KEY_COLORS = "colors"

@@ -137,6 +137,7 @@ import de.breadcrumbz.app.domain.model.RouteMode
 import de.breadcrumbz.app.domain.model.defaultRouteChoice
 import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.model.TimelineKind
+import de.breadcrumbz.app.domain.model.TimelineStyle
 import de.breadcrumbz.app.domain.util.visibleRuns
 import de.breadcrumbz.app.domain.util.tripDays
 import de.breadcrumbz.app.domain.util.TripEnd
@@ -173,6 +174,9 @@ import de.breadcrumbz.app.ui.map.CityLoopOverlay
 import de.breadcrumbz.app.ui.map.CityRoutes
 import de.breadcrumbz.app.ui.map.MapCamera
 import de.breadcrumbz.app.ui.map.ScrollSync
+import de.breadcrumbz.app.ui.map.StyledTimeline
+import de.breadcrumbz.app.ui.map.TimelineActions
+import de.breadcrumbz.app.ui.map.TimelineLink
 import de.breadcrumbz.app.ui.map.DraftPinOverlay
 import de.breadcrumbz.app.ui.map.PinInteractionOverlay
 import de.breadcrumbz.app.ui.map.ModeStampOverlay
@@ -671,6 +675,13 @@ fun TripMapScreen(
             .groupBy { it.entryId.orEmpty() }
             .mapValues { entry -> entry.value.map { it.id } }
     }
+    val timelinePhotoPath = remember(photos) {
+        val names = photos.associate { it.id to it.fileName }
+        val path = { id: String -> names[id]?.let { viewModel.photoPath(it) } }
+        path
+    }
+    val timelineStyle by settingsStore.timelineStyle.collectAsStateWithLifecycle()
+    var timelineStyleOpen by remember { mutableStateOf(false) }
     val entryBodies = remember(allEntries) { allEntries.associate { it.id to it.body } }
     val photoTimes = remember(photos) {
         photos.associate { it.id to (it.capturedAt ?: it.createdAt) }
@@ -2286,6 +2297,13 @@ fun TripMapScreen(
                                 },
                             )
                           }
+                            DropdownMenuItem(
+                                text = { Text("Zeitleiste: ${timelineStyle.label} …") },
+                                onClick = {
+                                    tripMenuExpanded = false
+                                    timelineStyleOpen = true
+                                },
+                            )
                           if (readOnly) {
                             DropdownMenuItem(
                                 text = {
@@ -2708,6 +2726,64 @@ fun TripMapScreen(
                         modifier = Modifier.align(Alignment.Center).padding(24.dp),
                     )
                 }
+                val onTimelineScroll = { fraction: Float, fromUser: Boolean ->
+                    timelineFraction[0] = fraction
+                    if (fromUser) {
+                        syncSeq += 1
+                        scrollSync = ScrollSync(fraction, "timeline", syncSeq)
+                        syncTarget = null
+                        focusKey = null
+                    }
+                }
+                val onTimelineSegment = { fromId: String, toId: String ->
+                    routeSegments.firstOrNull { it.key == segmentKey(fromId, toId) }
+                        ?.takeIf { !readOnly }
+                        ?.let { segmentDialog = SegmentDialog.Detail(it) }
+                    Unit
+                }
+                if (timelineStyle != TimelineStyle.KLASSISCH) {
+                    StyledTimeline(
+                        style = timelineStyle,
+                        items = timeline,
+                        allItems = allTimeline,
+                        stops = routeStations,
+                        photosByEntry = photosByEntry,
+                        entryBodies = entryBodies,
+                        photoBitmap = bitmapForPhoto,
+                        photoPath = timelinePhotoPath,
+                        segmentModes = segmentModes,
+                        segmentStyles = segmentStyles,
+                        defaultStyle = defaultStyle,
+                        transitLegs = transitLegs,
+                        pinHosts = pinHosts,
+                        openPinEntries = openPinEntries,
+                        actions = TimelineActions(
+                            onItemClick = { handleTimelineClick(it) },
+                            onPhotoClick = { focusPhoto(it, moveMap = true) },
+                            onPhotoLongPress = { if (!readOnly) photoMenuId = it },
+                            onPinClick = { stopId ->
+                                viewModel.selectStop(stopId)
+                                fullscreenKey = "stop-$stopId"
+                            },
+                            onSegmentClick = onTimelineSegment,
+                            onTogglePins = { togglePins(it) },
+                            onTransitClick = { onTransitClick(it) },
+                        ),
+                        link = TimelineLink(
+                            externalKey = syncTarget?.key ?: focusKey,
+                            externalSeq = syncTarget?.seq ?: 0L,
+                            externalOrigin = syncTarget?.origin,
+                            externalScroll = { scrollSync },
+                            onScrollFraction = onTimelineScroll,
+                            onCenterBetween = { a, b, part -> followRoute(a, b, part) },
+                            onSettleKey = { settleOn(it) },
+                            onCenterKeyChange = { centerKey = it },
+                        ),
+                        onCreatePin = { before, after, part, dayTime ->
+                            if (!readOnly) createPinBetween(before, after, part, dayTime)
+                        },
+                    )
+                } else {
                 AdventureTimeline(
                     items = timeline,
                     allItems = allTimeline,
@@ -2725,11 +2801,7 @@ fun TripMapScreen(
                     onCreatePin = { before, after, part, dayTime ->
                         if (!readOnly) createPinBetween(before, after, part, dayTime)
                     },
-                    onSegmentClick = { fromId, toId ->
-                        routeSegments.firstOrNull { it.key == segmentKey(fromId, toId) }
-                            ?.takeIf { !readOnly }
-                            ?.let { segmentDialog = SegmentDialog.Detail(it) }
-                    },
+                    onSegmentClick = onTimelineSegment,
                     photoBitmap = bitmapForPhoto,
                     photoTimes = photoTimes,
                     externalKey = syncTarget?.key ?: focusKey,
@@ -2743,14 +2815,7 @@ fun TripMapScreen(
                     highlightPhotoId = highlightedPhotoId,
                     // Fortlaufende Scrollposition: Karte und Regler folgen dem
                     // Finger während des Wischens, nicht erst beim Loslassen.
-                    onScrollFraction = { fraction, fromUser ->
-                        timelineFraction[0] = fraction
-                        if (!fromUser) return@AdventureTimeline
-                        syncSeq += 1
-                        scrollSync = ScrollSync(fraction, "timeline", syncSeq)
-                        syncTarget = null
-                        focusKey = null
-                    },
+                    onScrollFraction = onTimelineScroll,
                     // Die Karte folgt der gezeichneten Route zwischen zwei Elementen.
                     onCenterBetween = { previousKey, nextKey, part ->
                         followRoute(previousKey, nextKey, part)
@@ -2821,6 +2886,7 @@ fun TripMapScreen(
                     onCenterKeyChange = { key -> centerKey = key },
                     modifier = Modifier.fillMaxHeight(),
                 )
+                }
                 }
             }
         }
@@ -3218,6 +3284,14 @@ fun TripMapScreen(
                 onDismiss = { lookPickerOpen = false },
             )
         }
+    }
+
+    if (timelineStyleOpen) {
+        TimelineStyleDialog(
+            chosen = timelineStyle,
+            onChange = { settingsStore.setTimelineStyle(it) },
+            onDismiss = { timelineStyleOpen = false },
+        )
     }
 
     if (coverPickerOpen) {
