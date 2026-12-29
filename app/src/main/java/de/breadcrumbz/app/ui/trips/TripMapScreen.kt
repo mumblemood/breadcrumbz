@@ -192,6 +192,7 @@ import de.breadcrumbz.app.ui.theme.AppTheme
 import de.breadcrumbz.app.ui.theme.Copper
 import de.breadcrumbz.app.ui.theme.Ink
 import de.breadcrumbz.app.ui.theme.InkIconTint
+import de.breadcrumbz.app.ui.theme.Look
 import de.breadcrumbz.app.ui.theme.MutedInk
 import de.breadcrumbz.app.ui.theme.PhotoEmpty
 import de.breadcrumbz.app.ui.theme.resolveLook
@@ -263,8 +264,8 @@ private fun contrastTiles() = XYTileSource(
     "© OpenStreetMap-Mitwirkende, HOT",
 )
 
-/** Färbt die OSM-Kacheln passend zum Theme, siehe [tileMatrix]. */
-internal fun tileFilter(theme: AppTheme) = ColorMatrixColorFilter(ColorMatrix(tileMatrix(theme)))
+/** Färbt die OSM-Kacheln passend zum Aussehen, siehe [tileMatrix]. */
+internal fun tileFilter(look: Look) = ColorMatrixColorFilter(ColorMatrix(tileMatrix(look)))
 
 /** Ein gemeinsames Ziel für beide Richtungen der Karten-/Zeitleisten-Synchronisation. */
 private data class SyncTarget(
@@ -652,7 +653,7 @@ fun TripMapScreen(
     var tripMenuExpanded by remember { mutableStateOf(false) }
     val look = ActiveLook.current
     var appliedOverlayMode by remember { mutableStateOf<OverlayMode?>(null) }
-    var appliedTheme by remember { mutableStateOf<AppTheme?>(null) }
+    var appliedLook by remember { mutableStateOf<Look?>(null) }
     val keyboardController = LocalSoftwareKeyboardController.current
     val undoState by viewModel.undoState.collectAsStateWithLifecycle()
     val undoMessages = remember { SnackbarHostState() }
@@ -2359,7 +2360,9 @@ fun TripMapScreen(
                                         if (trip?.overlayMode == OverlayMode.POSTER) {
                                             "Karte: Kontrast"
                                         } else {
-                                            if (look.theme == AppTheme.REISEKARTE) {
+                                            if (look.colors != null) {
+                                                "Karte: Eigene Farben"
+                                            } else if (look.theme == AppTheme.REISEKARTE) {
                                                 "Karte: Altes Papier"
                                             } else {
                                                 "Karte: ${look.theme.label}"
@@ -2450,14 +2453,14 @@ fun TripMapScreen(
                                 if (mode == OverlayMode.POSTER) contrastTiles() else standardTiles(),
                             )
                         }
-                        if (appliedOverlayMode != mode || appliedTheme != look.theme) {
+                        if (appliedOverlayMode != mode || appliedLook != look) {
                             // Standard = Farben des Themes (Reisekarte: altes Papier).
                             // Kontrast bleibt farbig und gut lesbar.
                             view.overlayManager.tilesOverlay.setColorFilter(
-                                if (mode == OverlayMode.POSTER) null else tileFilter(look.theme),
+                                if (mode == OverlayMode.POSTER) null else tileFilter(look),
                             )
                             appliedOverlayMode = mode
-                            appliedTheme = look.theme
+                            appliedLook = look
                             view.invalidate()
                         }
 
@@ -3210,6 +3213,7 @@ fun TripMapScreen(
                 title = "Aussehen dieser Reise",
                 chosen = current.look,
                 inherited = resolveLook(appLook, null),
+                settingsStore = settingsStore,
                 onChange = { viewModel.setLook(it) },
                 onDismiss = { lookPickerOpen = false },
             )

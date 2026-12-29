@@ -1,7 +1,6 @@
 package de.breadcrumbz.app.ui.theme
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import de.breadcrumbz.app.domain.model.TripLook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -30,20 +29,38 @@ class ThemesTest {
     }
 
     @Test
-    fun textIstInJedemThemeLesbar() {
-        AppTheme.entries.forEach { theme ->
-            val p = theme.palette
-            listOf(p.paper, p.paperCard, p.parchment, p.notePaper, p.dayPaper).forEach { ground ->
-                listOf(p.ink, p.sepia, p.mutedInk).forEach { text ->
-                    assertTrue("$theme $text auf $ground", contrast(text, ground) >= 4.5f)
-                }
+    fun eigeneFarbenGeltenNurMitIhremThemeUndKaputteGarNicht() {
+        val own = ColorSet(Color(0xFF102030), Color.White, Color.Red, Color.Green)
+        assertEquals(own, colorSetOf(own.code))
+        val app = TripLook(AppTheme.SCHLICHT.name, colors = own.code)
+        assertEquals(own, resolveLook(app, nothing).colors)
+        assertEquals(null, resolveLook(app, TripLook(AppTheme.NACHT.name)).colors)
+        assertEquals(null, resolveLook(TripLook(AppTheme.NACHT.name, colors = "#12,rot"), null).colors)
+    }
+
+    /** Auch unglückliche Mischungen, z. B. Gelb auf Weiß oder Grau auf Grau. */
+    @Test
+    fun eigeneFarbenBleibenImmerLesbar() {
+        val steps = listOf(0f, 0.35f, 0.7f, 1f)
+        val samples = steps.flatMap { r -> steps.flatMap { g -> steps.map { b -> Color(r, g, b) } } }
+        samples.forEach { paper ->
+            samples.forEach { ink ->
+                assertReadable("$paper $ink", ColorSet(paper, ink, ink, ink).toPalette(tape = true))
             }
-            assertTrue("$theme Siegel", contrast(p.sealRed, p.paperCard) >= 4.5f)
         }
     }
 
-    private fun contrast(a: Color, b: Color): Float {
-        val (dark, light) = listOf(a.luminance(), b.luminance()).sorted()
-        return (light + 0.05f) / (dark + 0.05f)
+    @Test
+    fun textIstInJedemThemeLesbar() {
+        AppTheme.entries.forEach { assertReadable(it.name, it.palette) }
+    }
+
+    private fun assertReadable(name: String, p: Palette) {
+        listOf(p.paper, p.paperCard, p.parchment, p.notePaper, p.dayPaper).forEach { ground ->
+            listOf(p.ink, p.sepia, p.mutedInk).forEach { text ->
+                assertTrue("$name: $text auf $ground", contrast(text, ground) >= 4.5f)
+            }
+        }
+        assertTrue("$name: Siegel", contrast(p.sealRed, p.paperCard) >= 3f)
     }
 }

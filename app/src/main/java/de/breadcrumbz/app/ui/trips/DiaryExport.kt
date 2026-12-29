@@ -47,6 +47,7 @@ import de.breadcrumbz.app.domain.model.Trip
 import de.breadcrumbz.app.domain.util.TripRecap
 import de.breadcrumbz.app.ui.theme.ActiveLook
 import de.breadcrumbz.app.ui.theme.FontChoice
+import de.breadcrumbz.app.ui.theme.Look
 import de.breadcrumbz.app.ui.theme.PaperAlertDialog
 import de.breadcrumbz.app.ui.theme.Sepia
 import kotlinx.coroutines.CancellationException
@@ -249,7 +250,9 @@ internal fun ExportDiaryDialog(
     val working = job != null
     val exporter = remember {
         val look = ActiveLook.current
-        DiaryExporter(context.applicationContext, look.font, tileFilter(look.theme), weatherService, photoPath)
+        // Dunkle Karten sind für den Bildschirm: Gedruckt wird auf hellem Papier.
+        val mapLook = if (look.dark) Look() else look
+        DiaryExporter(context.applicationContext, look.font, tileFilter(mapLook), weatherService, photoPath)
     }
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()

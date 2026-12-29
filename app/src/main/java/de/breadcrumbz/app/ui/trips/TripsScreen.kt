@@ -67,6 +67,7 @@ import de.breadcrumbz.app.ui.theme.PaperAlertDialog
 import de.breadcrumbz.app.ui.theme.PaperCard
 import de.breadcrumbz.app.ui.theme.SealRed
 import de.breadcrumbz.app.ui.theme.SealRedDark
+import de.breadcrumbz.app.ui.theme.resolveLook
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -303,6 +304,9 @@ fun TripsScreen(
                         }
                         TripMapCard(
                             overview = overview,
+                            look = remember(appLook, overview.trip.look) {
+                                resolveLook(appLook, overview.trip.look)
+                            },
                             coverPath = coverPath,
                             onOpen = { onOpenTrip(overview.trip.id) },
                             onEdit = { openEditor(overview.trip) },
@@ -344,6 +348,7 @@ fun TripsScreen(
             title = "Aussehen",
             chosen = appLook,
             inherited = null,
+            settingsStore = settingsStore,
             onChange = { settingsStore.setLook(it) },
             onDismiss = { showLook = false },
         )
