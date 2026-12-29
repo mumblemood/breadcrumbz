@@ -2759,7 +2759,7 @@ fun TripMapScreen(
                     PaperMenuItem(
                         icon = R.drawable.ic_menu_palette,
                         label = "Aussehen dieser Reise",
-                        value = themeOf(trip?.theme)?.label ?: "Wie die App",
+                        value = themeOf(trip?.look?.theme)?.label ?: "Wie die App",
                         onClick = { pick { lookPickerOpen = true } },
                     )
                     PaperMenuSwitch(

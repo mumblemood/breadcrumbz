@@ -17,8 +17,8 @@ android {
         targetSdk = 35
         // versionCode zählt still mit (nötig fürs Update über die bestehende
         // Installation). Sichtbar ist nur versionName: jeder Build +0.01.
-        versionCode = 103
-        versionName = "0.86"
+        versionCode = 104
+        versionName = "0.87"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
