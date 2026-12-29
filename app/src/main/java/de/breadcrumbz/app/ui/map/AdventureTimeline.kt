@@ -234,7 +234,7 @@ private val dayMarker: Color get() = DayPaper
 data class ScrollSync(
     /** 0 = Anfang, 1 = Ende der Reise. */
     val fraction: Float,
-    /** "timeline" bedeutet: Die Zeitleiste führt gerade selbst. */
+    /** "timeline": Die Zeitleiste führt gerade selbst. "style": Ihre Ansicht wurde gewechselt. */
     val origin: String,
     val seq: Long,
 )
