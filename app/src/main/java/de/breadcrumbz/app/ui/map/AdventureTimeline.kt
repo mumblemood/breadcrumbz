@@ -1508,10 +1508,11 @@ fun AdventureTimeline(
                     point.pin?.let { pin ->
                         Icon(
                             painter = painterResource(
-                                if (pin.stopId in parkingIds) {
-                                    R.drawable.ic_parking_marker
-                                } else {
-                                    R.drawable.ic_stop_marker
+                                when {
+                                    pin.stopId in parkingIds -> R.drawable.ic_parking_marker
+                                    // Umstieg im Transit, wie auf der Karte.
+                                    pin.transitId != null -> R.drawable.ic_transfer_marker
+                                    else -> R.drawable.ic_stop_marker
                                 },
                             ),
                             contentDescription = pin.title.ifBlank { null }

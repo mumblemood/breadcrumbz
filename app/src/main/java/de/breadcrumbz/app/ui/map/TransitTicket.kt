@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -25,11 +26,20 @@ import de.breadcrumbz.app.ui.theme.BodyFont
 import de.breadcrumbz.app.ui.theme.Ink
 import de.breadcrumbz.app.ui.theme.PaperCard
 import de.breadcrumbz.app.ui.theme.Sepia
-import de.breadcrumbz.app.ui.theme.TitleScriptFont
+import de.breadcrumbz.app.ui.theme.perFont
 import de.breadcrumbz.app.ui.trips.kilometerText
 
 /** Breite des Tickets in der waagerechten zl. */
 val TransitTicketWidth = 132.dp
+
+private val TicketTitle by perFont {
+    TextStyle(
+        fontFamily = it.title,
+        fontWeight = FontWeight.Bold,
+        fontSize = (20f * it.titleScale).sp,
+        lineHeight = 22.sp,
+    )
+}
 
 /** Fahrkarte: links und rechts in der Mitte gelocht. */
 private val TicketShape = GenericShape { size, _ ->
@@ -80,10 +90,7 @@ fun TransitTicket(
         Text(
             text = item.title,
             color = Ink,
-            fontFamily = TitleScriptFont,
-            fontWeight = FontWeight.Bold,
-            fontSize = (20f * ActiveFonts.titleScale).sp,
-            lineHeight = 22.sp,
+            style = TicketTitle,
             maxLines = 1,
         )
         TicketText(kilometerText(item.kilometers), bold = true)

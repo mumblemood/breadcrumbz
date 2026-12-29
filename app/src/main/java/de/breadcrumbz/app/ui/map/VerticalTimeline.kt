@@ -327,7 +327,11 @@ private fun ElementRow(
         } else {
             Icon(
                 painter = painterResource(
-                    if (isParking) R.drawable.ic_parking_marker else R.drawable.ic_stop_marker,
+                    when {
+                        isParking -> R.drawable.ic_parking_marker
+                        item.transitId != null -> R.drawable.ic_transfer_marker
+                        else -> R.drawable.ic_stop_marker
+                    },
                 ),
                 contentDescription = null,
                 tint = Color.Unspecified,
