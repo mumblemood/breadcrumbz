@@ -203,7 +203,7 @@ internal class DiaryPdfRenderer(
             canvas.drawText(row.value, TEXT_RIGHT - bodyPaint.measureText(row.value), baseline, bodyPaint)
             baseline += RULE_STEP
         }
-        if (recap.kilometers.isNotEmpty()) {
+        if (recap.hasDistance) {
             canvas.drawText("Luftlinie von Pin zu Pin, ohne An- und Abreise", TEXT_X, baseline, metaPaint)
         }
     }

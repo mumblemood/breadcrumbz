@@ -9,7 +9,7 @@ import org.osmdroid.views.overlay.Overlay
 data class TrackPath(
     val points: List<GeoPoint>,
     val style: TrackStyle,
-    /** An-/Abreise: blasser. */
+    /** An-/Abreise und Transit: blasser. */
     val subtle: Boolean,
     /** Abschnitt (Start>Ziel), zu dem das Stück gehört. */
     val key: String,

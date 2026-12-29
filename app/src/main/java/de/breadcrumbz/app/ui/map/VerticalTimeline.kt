@@ -126,6 +126,9 @@ fun VerticalTimeline(
     /** Zwischenstationen je Pin (Pin-ID → Eintrag-ID), wie in der zl. */
     pinHosts: Map<String, String>,
     openPinEntries: List<String>,
+    /** Transit-Abschnitte (Start>Ziel) und Tippen auf ihr Ticket, wie in der zl. */
+    transitLegs: Set<String>,
+    onTransitClick: (TimelineItem) -> Unit,
     onTogglePins: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -136,8 +139,8 @@ fun VerticalTimeline(
     fun keyOf(leg: Int) = segmentKey(stops[leg].id, stops[leg + 1].id)
     fun lineOf(leg: Int?) = LegLine(
         style = leg?.let { segmentStyles[keyOf(it)] } ?: defaultStyle,
-        // An- und Abreise sind wie auf der Karte dünner und blasser.
-        subtle = leg != null && leg in outer,
+        // An- und Abreise und Transit sind wie auf der Karte dünner und blasser.
+        subtle = leg != null && (leg in outer || keyOf(leg) in transitLegs),
     )
     Box(modifier = modifier.background(MaterialTheme.colorScheme.surface)) {
         LazyColumn(
@@ -191,6 +194,16 @@ fun VerticalTimeline(
                                     pinCount = pinCounts[row.item.entryId] ?: 0,
                                     pinsOpen = row.item.entryId in openPinEntries,
                                     onTogglePins = { row.item.entryId?.let(onTogglePins) },
+                                )
+                                TimelineKind.TRANSIT -> TransitTicket(
+                                    item = row.item,
+                                    open = rows.any {
+                                        it is TimelineRow.Element && it.item.id != row.item.id &&
+                                            it.item.transitId == row.item.transitId
+                                    },
+                                    onClick = { onTransitClick(row.item) },
+                                    vertical = true,
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                                 TimelineKind.PHOTO -> row.item.photoId?.let { id ->
                                     LoosePhoto(
@@ -303,7 +316,7 @@ private fun ElementRow(
                 }
             },
     ) {
-        if (item.kind == TimelineKind.PHOTO) {
+        if (item.kind == TimelineKind.PHOTO || item.kind == TimelineKind.TRANSIT) {
             Box(
                 modifier = Modifier
                     .offset(x = LineX - 7.dp, y = 16.dp)

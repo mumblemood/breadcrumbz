@@ -35,6 +35,9 @@ import de.breadcrumbz.app.domain.util.clusterPhotos
 import de.breadcrumbz.app.domain.util.haversineMeters
 import de.breadcrumbz.app.domain.util.insideTripEnd
 import de.breadcrumbz.app.domain.util.outerContent
+import de.breadcrumbz.app.domain.util.TransitRun
+import de.breadcrumbz.app.domain.util.transitRuns
+import de.breadcrumbz.app.domain.util.withTransit
 import de.breadcrumbz.app.domain.util.PhotoOriginal
 import de.breadcrumbz.app.domain.util.photoMatchesStop
 import de.breadcrumbz.app.domain.util.photoOriginal
@@ -242,12 +245,27 @@ class TripMapViewModel(
         .markLoaded(RoutePart.ENTRIES)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** Stationen, Einträge und Fotos gemeinsam nach Zeit sortiert. */
+    /** Transit-Fahrten innerhalb der Reise. */
+    val transit: StateFlow<List<TransitRun>> = combine(
+        stops, allEntries, photos, segmentModes, trip,
+    ) { list, entries, photoList, modes, currentTrip ->
+        val keys = modes.filter { it.transit }.mapTo(mutableSetOf()) { it.id }
+        if (keys.isEmpty()) return@combine emptyList()
+        val visits = routeVisits(
+            chronologicalStops(list, entries, photoList),
+            modes.associate { it.id to it.mode },
+            currentTrip?.defaultTransportMode ?: TransportMode.CAR,
+        )
+        transitRuns(visits, keys, entries, photoList)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Stationen, Einträge und Fotos gemeinsam nach Zeit sortiert, dazu die Transit-Tickets. */
     val timeline = combine(
         stops,
         repository.observeEntriesForTrip(tripId),
         photos,
-    ) { allStops, allEntries, allPhotos ->
+        transit,
+    ) { allStops, allEntries, allPhotos, transitRuns ->
         // Alles, was an An-/Abreise-Pins hängt, bleibt auf der Karte sichtbar,
         // gehört aber nicht zur eigentlichen Reise in der Zeitleiste.
         val outer = outerContent(allStops, allEntries, allPhotos)
@@ -343,40 +361,19 @@ class TripMapViewModel(
                     ),
                 )
             }
-        }.sortedBy { it.time }
+        }.sortedBy { it.time }.let { withTransit(it, transitRuns) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    /** Live-Luftlinie in km in der gleichen Reihenfolge wie die gezeichnete Route. */
-    val distanceKm = combine(
-        stops, allEntries, photos, segmentModes, trip,
-    ) { list, entries, photoList, modes, currentTrip ->
-        // Erst in Zeitreihenfolge bringen, dann die markierten Außenpins
-        // entfernen. So zählt auch ein markierter Mittelpin nicht mit, ohne
-        // die Strecke davor und danach künstlich zu unterbrechen.
-        // Der Rückweg zum Parkplatz zählt mit.
-        val ordered = routeVisits(
-            chronologicalStops(list, entries, photoList),
-            modes.associate { it.id to it.mode },
-            currentTrip?.defaultTransportMode ?: TransportMode.CAR,
-        )
-            .filterNot { it.isArrivalDeparture }
-        val meters = (1 until ordered.size).sumOf { index ->
-            val previous = ordered[index - 1]
-            val current = ordered[index]
-            haversineMeters(
-                previous.latitude, previous.longitude,
-                current.latitude, current.longitude,
-            )
-        }
-        meters / 1_000.0
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0.0)
 
     /** Zahlen für die Rückblick-Seite am Ende des Tagebuchs. */
     val recap: StateFlow<TripRecap?> = combine(
         stops, allEntries, photos, segmentModes, trip,
     ) { stopList, entryList, photoList, modes, currentTrip ->
         currentTrip?.let {
-            tripRecap(it, stopList, entryList, photoList, modes.associate { mode -> mode.id to mode.mode })
+            tripRecap(
+                it, stopList, entryList, photoList,
+                storedModes = modes.associate { mode -> mode.id to mode.mode },
+                transit = modes.filter { mode -> mode.transit }.mapTo(mutableSetOf()) { mode -> mode.id },
+            )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -1430,7 +1427,9 @@ class TripMapViewModel(
                 val id = segmentKey(fromStopId, toStopId)
                 val existing = repository.observeSegmentModes(tripId).first()
                     .firstOrNull { it.id == id }
-                if (mode == automatic && existing?.routing == null && existing?.hidden != true) {
+                if (mode == automatic && existing?.routing == null &&
+                    existing?.hidden != true && existing?.transit != true
+                ) {
                     repository.deleteSegmentMode(id)
                     return@withLock
                 }
@@ -1447,6 +1446,7 @@ class TripMapViewModel(
                         // Eine selbst gewählte Routenführung bleibt erhalten.
                         routing = existing?.routing,
                         hidden = existing?.hidden ?: false,
+                        transit = existing?.transit ?: false,
                     ),
                 )
             }
@@ -1481,6 +1481,7 @@ class TripMapViewModel(
                         updatedAt = now,
                         routing = routing,
                         hidden = existing?.hidden ?: false,
+                        transit = existing?.transit ?: false,
                     ),
                 )
             }
@@ -1500,29 +1501,48 @@ class TripMapViewModel(
         automatic: TransportMode,
     ) {
         change(if (hidden) "Abschnitt ausgeblendet" else "Abschnitt eingeblendet") {
-            segmentLock.withLock {
-                val id = segmentKey(fromStopId, toStopId)
-                val existing = repository.observeSegmentModes(tripId).first()
-                    .firstOrNull { it.id == id }
-                if ((existing?.hidden ?: false) == hidden) return@withLock
-                if (!hidden && existing?.mode == automatic && existing.routing == null) {
-                    repository.deleteSegmentMode(id)
-                    return@withLock
-                }
-                val now = System.currentTimeMillis()
-                repository.upsertSegmentMode(
-                    existing?.copy(hidden = hidden) ?: SegmentMode(
-                        id = id,
-                        tripId = tripId,
-                        fromStopId = fromStopId,
-                        toStopId = toStopId,
-                        mode = currentMode,
-                        createdAt = now,
-                        updatedAt = now,
-                        hidden = hidden,
-                    ),
-                )
-            }
+            markSegment(fromStopId, toStopId, currentMode, automatic) { it.copy(hidden = hidden) }
+        }
+    }
+
+    /** Abschnitt als Transit zählen oder wieder als Teil der Reise. */
+    fun setSegmentTransit(
+        fromStopId: String,
+        toStopId: String,
+        transit: Boolean,
+        currentMode: TransportMode,
+        automatic: TransportMode,
+    ) {
+        change(if (transit) "Als Transit markiert" else "Transit aufgehoben") {
+            markSegment(fromStopId, toStopId, currentMode, automatic) { it.copy(transit = transit) }
+        }
+    }
+
+    private suspend fun markSegment(
+        fromStopId: String,
+        toStopId: String,
+        currentMode: TransportMode,
+        automatic: TransportMode,
+        edit: (SegmentMode) -> SegmentMode,
+    ) = segmentLock.withLock {
+        val id = segmentKey(fromStopId, toStopId)
+        val existing = repository.observeSegmentModes(tripId).first().firstOrNull { it.id == id }
+        val now = System.currentTimeMillis()
+        val before = existing ?: SegmentMode(
+            id = id,
+            tripId = tripId,
+            fromStopId = fromStopId,
+            toStopId = toStopId,
+            mode = currentMode,
+            createdAt = now,
+            updatedAt = now,
+        )
+        val after = edit(before)
+        when {
+            after == before -> Unit
+            after.mode == automatic && after.routing == null && !after.hidden && !after.transit ->
+                repository.deleteSegmentMode(id)
+            else -> repository.upsertSegmentMode(after)
         }
     }
 

@@ -71,13 +71,19 @@ internal fun recapDates(recap: TripRecap): String {
 
 internal fun recapRows(recap: TripRecap): List<RecapRow> = buildList {
     recap.days?.let { add(RecapRow(if (it == 1) "Tag" else "Tage", "$it")) }
+    if (recap.transitDays > 0) {
+        add(RecapRow("davon nur Transit", if (recap.transitDays == 1) "1 Tag" else "${recap.transitDays} Tage"))
+    }
     add(RecapRow(if (recap.places == 1) "Ort" else "Orte", "${recap.places}"))
     add(RecapRow(if (recap.photos == 1) "Foto" else "Fotos", "${recap.photos}"))
     add(RecapRow(if (recap.entries == 1) "Tagebucheintrag" else "Tagebucheinträge", "${recap.entries}"))
-    if (recap.kilometers.isNotEmpty()) {
+    if (recap.hasDistance) {
         add(RecapRow("Strecke", kilometerText(recap.totalKilometers)))
         recap.kilometers.forEach { (mode, kilometers) ->
             add(RecapRow(mode.label, kilometerText(kilometers), mode))
+        }
+        if (recap.transitKilometers > 0.0) {
+            add(RecapRow("Transit, extra gezählt", kilometerText(recap.transitKilometers)))
         }
     }
 }
@@ -161,7 +167,7 @@ internal fun DiaryRecapContent(
                     )
                 }
             }
-            if (recap.kilometers.isNotEmpty()) {
+            if (recap.hasDistance) {
                 Box(
                     contentAlignment = Alignment.BottomStart,
                     modifier = Modifier.fillMaxWidth().height(dp(RULE_STEP * s)),
