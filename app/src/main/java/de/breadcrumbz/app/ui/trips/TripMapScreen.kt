@@ -43,9 +43,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -192,7 +189,6 @@ import de.breadcrumbz.app.ui.map.TimelineTab
 import de.breadcrumbz.app.ui.map.VerticalTimeline
 import de.breadcrumbz.app.ui.theme.ActiveFonts
 import de.breadcrumbz.app.ui.theme.ActiveLook
-import de.breadcrumbz.app.ui.theme.AppTheme
 import de.breadcrumbz.app.ui.theme.Copper
 import de.breadcrumbz.app.ui.theme.Ink
 import de.breadcrumbz.app.ui.theme.InkIconTint
@@ -200,11 +196,22 @@ import de.breadcrumbz.app.ui.theme.Look
 import de.breadcrumbz.app.ui.theme.MutedInk
 import de.breadcrumbz.app.ui.theme.PhotoEmpty
 import de.breadcrumbz.app.ui.theme.resolveLook
+import de.breadcrumbz.app.ui.theme.themeOf
 import de.breadcrumbz.app.ui.theme.tileMatrix
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.shadow
 import de.breadcrumbz.app.ui.theme.PaperAlertDialog
 import de.breadcrumbz.app.ui.theme.PaperCard
+import de.breadcrumbz.app.ui.theme.PaperCheckRow
 import de.breadcrumbz.app.ui.theme.PaperIconButton
+import de.breadcrumbz.app.ui.theme.PaperMenuItem
+import de.breadcrumbz.app.ui.theme.PaperMenuSection
+import de.breadcrumbz.app.ui.theme.PaperMenuSwitch
+import de.breadcrumbz.app.ui.theme.PaperSheet
 import de.breadcrumbz.app.ui.theme.Parchment
 import de.breadcrumbz.app.ui.theme.SealRed
 import de.breadcrumbz.app.ui.theme.SealRedDark
@@ -2113,48 +2120,6 @@ fun TripMapScreen(
                 )
             }
         }
-        DropdownMenu(
-            expanded = addMenuOpen,
-            onDismissRequest = { addMenuOpen = false },
-        ) {
-            DropdownMenuItem(
-                text = { Text("📝  Neuer Eintrag") },
-                onClick = {
-                    addMenuOpen = false
-                    openNewEntry()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text("📍  Pin setzen") },
-                onClick = {
-                    addMenuOpen = false
-                    viewModel.beginNewStop()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text("🖼  Bild einfügen") },
-                onClick = {
-                    addMenuOpen = false
-                    photoTargetEntryId = null
-                    pickLoosePhotos = true
-                    startGalleryPick()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text("🗓  Fotos aus dem Reisezeitraum") },
-                onClick = {
-                    addMenuOpen = false
-                    startPeriodImport()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text("📁  Fotos aus einem Ordner") },
-                onClick = {
-                    addMenuOpen = false
-                    startFolderImport()
-                },
-            )
-        }
         }
     }
 
@@ -2174,15 +2139,32 @@ fun TripMapScreen(
             if (!placing) TopAppBar(
                 title = {
                     if (editingTitle) {
+                        // Aus dem Menü geöffnet: gleich lostippen können.
+                        val titleFocus = remember { FocusRequester() }
+                        val windowFocused = LocalWindowInfo.current.isWindowFocused
+                        LaunchedEffect(windowFocused) {
+                            // Erst wenn das Menü weg ist, sonst geht der Cursor verloren.
+                            if (!windowFocused) return@LaunchedEffect
+                            repeat(2) { withFrameNanos { } }
+                            titleFocus.requestFocus()
+                            keyboardController?.show()
+                        }
+                        // Cursor ans Ende des bisherigen Titels.
+                        var titleField by remember {
+                            mutableStateOf(TextFieldValue(titleDraft, TextRange(titleDraft.length)))
+                        }
                         OutlinedTextField(
-                            value = titleDraft,
-                            onValueChange = { titleDraft = it },
+                            value = titleField,
+                            onValueChange = {
+                                titleField = it
+                                titleDraft = it.text
+                            },
                             placeholder = { Text("Reisetitel") },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = { commitTitle() }),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().focusRequester(titleFocus),
                         )
                     } else {
                         // Nur der Reisetitel – das Datum steht in der zl.
@@ -2259,188 +2241,11 @@ fun TripMapScreen(
                             },
                         )
                     }
-                    Box {
-                        IconButton(onClick = { tripMenuExpanded = true }) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_menu),
-                                contentDescription = "Reise-Einstellungen",
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = tripMenuExpanded,
-                            onDismissRequest = { tripMenuExpanded = false },
-                        ) {
-                          undoState.undoLabel?.let { label ->
-                            DropdownMenuItem(
-                                text = { Text("Rückgängig: $label") },
-                                onClick = {
-                                    tripMenuExpanded = false
-                                    stepBack()
-                                },
-                            )
-                          }
-                          undoState.redoLabel?.let { label ->
-                            DropdownMenuItem(
-                                text = { Text("Wiederholen: $label") },
-                                onClick = {
-                                    tripMenuExpanded = false
-                                    stepBack(again = true)
-                                },
-                            )
-                          }
-                          if (recap != null) {
-                            DropdownMenuItem(
-                                text = { Text("Reise-Rückblick") },
-                                onClick = {
-                                    tripMenuExpanded = false
-                                    fullscreenKey = "entry-$RECAP_PAGE_ID"
-                                },
-                            )
-                          }
-                            DropdownMenuItem(
-                                text = { Text("Zeitleiste: ${timelineStyle.label} …") },
-                                onClick = {
-                                    tripMenuExpanded = false
-                                    timelineStyleOpen = true
-                                },
-                            )
-                          if (readOnly) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        "Empfangen" +
-                                            trip?.receivedFrom?.let { " von $it" }.orEmpty() +
-                                            " – nur ansehen",
-                                    )
-                                },
-                                enabled = false,
-                                onClick = {},
-                            )
-                          } else {
-                            DropdownMenuItem(
-                                text = { Text("An- und Abreise …") },
-                                onClick = {
-                                    tripMenuExpanded = false
-                                    tripEndsOpen = true
-                                },
-                            )
-                            if (hiddenLegs.isNotEmpty()) DropdownMenuItem(
-                                text = { Text("Ausgeblendete Abschnitte (${hiddenLegs.size}) …") },
-                                onClick = {
-                                    tripMenuExpanded = false
-                                    hiddenLegsOpen = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Reise verschicken …") },
-                                onClick = {
-                                    tripMenuExpanded = false
-                                    shareDialogOpen = true
-                                },
-                            )
-                            // Platzhalter, siehe NearbySync: noch ohne Funktion.
-                            DropdownMenuItem(
-                                text = { Text("Abgleichen (kommt später)") },
-                                enabled = NearbySync.AVAILABLE,
-                                onClick = {},
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Tagebuch als PDF …") },
-                                onClick = {
-                                    tripMenuExpanded = false
-                                    diaryExportOpen = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (trip?.routeMode == RouteMode.DIRECT) {
-                                            "Linie: direkt"
-                                        } else {
-                                            "Linie: automatisch"
-                                        },
-                                    )
-                                },
-                                onClick = {
-                                    tripMenuExpanded = false
-                                    viewModel.setRouteMode(
-                                        if (trip?.routeMode == RouteMode.DIRECT) {
-                                            RouteMode.AUTO
-                                        } else {
-                                            RouteMode.DIRECT
-                                        },
-                                    )
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (trip?.overlayMode == OverlayMode.POSTER) {
-                                            "Karte: Kontrast"
-                                        } else {
-                                            if (look.colors != null) {
-                                                "Karte: Eigene Farben"
-                                            } else if (look.theme == AppTheme.REISEKARTE) {
-                                                "Karte: Altes Papier"
-                                            } else {
-                                                "Karte: ${look.theme.label}"
-                                            }
-                                        },
-                                    )
-                                },
-                                onClick = {
-                                    tripMenuExpanded = false
-                                    viewModel.setOverlayMode(
-                                        if (trip?.overlayMode == OverlayMode.POSTER) {
-                                            OverlayMode.STANDARD
-                                        } else {
-                                            OverlayMode.POSTER
-                                        },
-                                    )
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Aussehen dieser Reise") },
-                                onClick = {
-                                    tripMenuExpanded = false
-                                    lookPickerOpen = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Titelbild wählen") },
-                                onClick = {
-                                    tripMenuExpanded = false
-                                    coverPickerOpen = true
-                                },
-                            )
-                            if (!readOnly) DropdownMenuItem(
-                                text = { Text("Doppelte Fotos aufräumen") },
-                                onClick = {
-                                    tripMenuExpanded = false
-                                    Toast.makeText(
-                                        context,
-                                        "Suche doppelte Fotos …",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                    scope.launch {
-                                        duplicateCheck = viewModel.findDuplicates()
-                                    }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    val current = trip?.defaultTransportMode ?: TransportMode.CAR
-                                    Text(
-                                        "Standardverkehrsmittel: ${current.label}",
-                                    )
-                                },
-                                onClick = {
-                                    tripMenuExpanded = false
-                                    defaultModePickerOpen = true
-                                },
-                            )
-                          }
-                        }
+                    IconButton(onClick = { tripMenuExpanded = true }) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_menu),
+                            contentDescription = "Reise-Menü",
+                        )
                     }
                 },
             )
@@ -2939,6 +2744,197 @@ fun TripMapScreen(
         }
     }
 
+    if (addMenuOpen) {
+        PaperSheet(title = "Hinzufügen", onDismiss = { addMenuOpen = false }) {
+            PaperMenuSection {
+                PaperMenuItem(
+                    icon = R.drawable.ic_menu_entry,
+                    label = "Neuer Eintrag",
+                    hint = "Eine Seite im Tagebuch schreiben",
+                    onClick = { pick { openNewEntry() } },
+                )
+                PaperMenuItem(
+                    icon = R.drawable.ic_menu_pin,
+                    label = "Pin setzen",
+                    hint = "Einen Ort auf der Karte markieren",
+                    onClick = { pick { viewModel.beginNewStop() } },
+                )
+            }
+            PaperMenuSection("Fotos") {
+                PaperMenuItem(
+                    icon = R.drawable.ic_menu_photo,
+                    label = "Einzeln auswählen",
+                    onClick = {
+                        pick {
+                            photoTargetEntryId = null
+                            pickLoosePhotos = true
+                            startGalleryPick()
+                        }
+                    },
+                )
+                PaperMenuItem(
+                    icon = R.drawable.ic_menu_calendar,
+                    label = "Alle aus dem Reisezeitraum",
+                    onClick = { pick { startPeriodImport() } },
+                )
+                PaperMenuItem(
+                    icon = R.drawable.ic_menu_folder,
+                    label = "Alle aus einem Ordner",
+                    onClick = { pick { startFolderImport() } },
+                )
+            }
+        }
+    }
+
+    if (tripMenuExpanded) {
+        PaperSheet(
+            title = trip?.title?.ifBlank { null } ?: "Reise",
+            subtitle = if (readOnly) {
+                "Empfangen" + trip?.receivedFrom?.let { " von $it" }.orEmpty() + " – nur ansehen"
+            } else {
+                null
+            },
+            onDismiss = { tripMenuExpanded = false },
+        ) {
+            if (undoState.undoLabel != null || undoState.redoLabel != null) {
+                PaperMenuSection {
+                    undoState.undoLabel?.let { label ->
+                        PaperMenuItem(
+                            icon = R.drawable.ic_menu_undo,
+                            label = "Rückgängig",
+                            value = label,
+                            onClick = { pick { stepBack() } },
+                        )
+                    }
+                    undoState.redoLabel?.let { label ->
+                        PaperMenuItem(
+                            icon = R.drawable.ic_menu_redo,
+                            label = "Wiederholen",
+                            value = label,
+                            onClick = { pick { stepBack(again = true) } },
+                        )
+                    }
+                }
+            }
+            PaperMenuSection("Ansehen und teilen") {
+                if (recap != null) PaperMenuItem(
+                    icon = R.drawable.ic_menu_recap,
+                    label = "Reise-Rückblick",
+                    onClick = { pick { fullscreenKey = "entry-$RECAP_PAGE_ID" } },
+                )
+                PaperMenuItem(
+                    icon = R.drawable.ic_menu_film,
+                    label = "Zeitleiste",
+                    value = timelineStyle.label,
+                    onClick = { pick { timelineStyleOpen = true } },
+                )
+                if (!readOnly) {
+                    PaperMenuItem(
+                        icon = R.drawable.ic_menu_pdf,
+                        label = "Tagebuch als PDF",
+                        onClick = { pick { diaryExportOpen = true } },
+                    )
+                    PaperMenuItem(
+                        icon = R.drawable.ic_menu_send,
+                        label = "Reise verschicken",
+                        onClick = { pick { shareDialogOpen = true } },
+                    )
+                    // Platzhalter, siehe NearbySync: noch ohne Funktion.
+                    PaperMenuItem(
+                        icon = R.drawable.ic_menu_sync,
+                        label = "Abgleichen",
+                        value = "kommt später",
+                        enabled = NearbySync.AVAILABLE,
+                        onClick = {},
+                    )
+                }
+            }
+            if (!readOnly) {
+                PaperMenuSection("Route") {
+                    PaperMenuItem(
+                        icon = R.drawable.ic_menu_home,
+                        label = "An- und Abreise",
+                        onClick = { pick { tripEndsOpen = true } },
+                    )
+                    val defaultMode = trip?.defaultTransportMode ?: TransportMode.CAR
+                    PaperMenuItem(
+                        icon = defaultMode.iconRes(),
+                        label = "Standardverkehrsmittel",
+                        value = defaultMode.label,
+                        onClick = { pick { defaultModePickerOpen = true } },
+                    )
+                    if (hiddenLegs.isNotEmpty()) PaperMenuItem(
+                        icon = R.drawable.ic_eye_off,
+                        label = "Ausgeblendete Abschnitte",
+                        value = "${hiddenLegs.size}",
+                        onClick = { pick { hiddenLegsOpen = true } },
+                    )
+                    PaperMenuSwitch(
+                        icon = R.drawable.ic_menu_straight,
+                        label = "Alles als Luftlinie",
+                        checked = trip?.routeMode == RouteMode.DIRECT,
+                        onChange = {
+                            viewModel.setRouteMode(if (it) RouteMode.DIRECT else RouteMode.AUTO)
+                        },
+                    )
+                }
+                PaperMenuSection("Gestalten") {
+                    PaperMenuItem(
+                        icon = R.drawable.ic_menu_pencil,
+                        label = "Titel ändern",
+                        onClick = {
+                            pick {
+                                titleDraft = trip?.title.orEmpty()
+                                editingTitle = true
+                            }
+                        },
+                    )
+                    PaperMenuItem(
+                        icon = R.drawable.ic_menu_cover,
+                        label = "Titelbild wählen",
+                        onClick = { pick { coverPickerOpen = true } },
+                    )
+                    PaperMenuItem(
+                        icon = R.drawable.ic_menu_palette,
+                        label = "Aussehen dieser Reise",
+                        value = when {
+                            themeOf(trip?.look?.theme) == null -> "Wie die App"
+                            look.colors != null -> "Eigene Farben"
+                            else -> look.theme.label
+                        },
+                        onClick = { pick { lookPickerOpen = true } },
+                    )
+                    PaperMenuSwitch(
+                        icon = R.drawable.ic_menu_contrast,
+                        label = "Karte in kräftigen Farben",
+                        checked = trip?.overlayMode == OverlayMode.POSTER,
+                        onChange = {
+                            viewModel.setOverlayMode(
+                                if (it) OverlayMode.POSTER else OverlayMode.STANDARD,
+                            )
+                        },
+                    )
+                }
+                PaperMenuSection("Aufräumen") {
+                    PaperMenuItem(
+                        icon = R.drawable.ic_menu_duplicates,
+                        label = "Doppelte Fotos finden",
+                        onClick = {
+                            pick {
+                                Toast.makeText(
+                                    context,
+                                    "Suche doppelte Fotos …",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                scope.launch { duplicateCheck = viewModel.findDuplicates() }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+
     // Standardverkehrsmittel: genau ein Menüeintrag öffnet dieses Pop-up.
     if (defaultModePickerOpen) {
         var pickedDefault by remember { mutableStateOf(tripDefaultMode) }
@@ -3096,8 +3092,9 @@ fun TripMapScreen(
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         Text(
-                            "Verkehrsmittel in diesem Abschnitt",
-                            style = MaterialTheme.typography.bodySmall,
+                            "Verkehrsmittel",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Sepia,
                         )
                         TransportModeWheel(
                             initial = effectiveMode,
@@ -3115,16 +3112,17 @@ fun TripMapScreen(
                             val shownChoice = ownChoice ?: effectiveMode.defaultRouteChoice()
                             Text(
                                 "Routenführung",
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Sepia,
                                 modifier = Modifier.padding(top = 10.dp),
                             )
                             RouteChoice.entries.filter {
                                 it != RouteChoice.RAILS || effectiveMode == TransportMode.TRAIN
                             }.forEach { choice ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(
+                                    PaperCheckRow(
+                                        label = choice.label,
                                         checked = shownChoice == choice,
-                                        onCheckedChange = { checked ->
+                                        onChange = { checked ->
                                             val mode = pickedMode ?: effectiveMode
                                             savePickedMode()
                                             // Häkchen weg = wieder automatisch. Gleise sind
@@ -3141,8 +3139,6 @@ fun TripMapScreen(
                                             }
                                         },
                                     )
-                                    Text(choice.label, style = MaterialTheme.typography.bodySmall)
-                                }
                             }
                             val hint = when {
                                 shownChoice == null ->
@@ -3178,23 +3174,21 @@ fun TripMapScreen(
                             )
                         }
                         val hidden = segment.key in hiddenLegs
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(top = 6.dp),
-                        ) {
-                            Checkbox(
-                                checked = hidden,
-                                onCheckedChange = { checked ->
-                                    val mode = pickedMode ?: effectiveMode
-                                    savePickedMode()
-                                    setHidden(segment, checked, mode)
-                                },
-                            )
-                            Text(
-                                "Auf der Karte ausblenden",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
+                        Text(
+                            "Karte und Zählung",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Sepia,
+                            modifier = Modifier.padding(top = 10.dp),
+                        )
+                        PaperCheckRow(
+                            label = "Auf der Karte ausblenden",
+                            checked = hidden,
+                            onChange = { checked ->
+                                val mode = pickedMode ?: effectiveMode
+                                savePickedMode()
+                                setHidden(segment, checked, mode)
+                            },
+                        )
                         if (hidden) {
                             Text(
                                 "Pins, Fotos und Kilometer bleiben. Wieder einblenden: auf das " +
@@ -3209,20 +3203,15 @@ fun TripMapScreen(
                         } == true
                         if (inner) {
                             val counts = segment.key in transitLegs
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(
-                                    checked = counts,
-                                    onCheckedChange = { checked ->
-                                        val mode = pickedMode ?: effectiveMode
-                                        savePickedMode()
-                                        setTransit(segment, checked, mode)
-                                    },
-                                )
-                                Text(
-                                    "Transit (zählt extra)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
+                            PaperCheckRow(
+                                label = "Transit (zählt extra)",
+                                checked = counts,
+                                onChange = { checked ->
+                                    val mode = pickedMode ?: effectiveMode
+                                    savePickedMode()
+                                    setTransit(segment, checked, mode)
+                                },
+                            )
                             if (counts) {
                                 Text(
                                     "Die Kilometer zählen nicht zur Reise, sondern extra. Mehrere " +
@@ -3239,26 +3228,19 @@ fun TripMapScreen(
                             val from = segment.fromStopId
                             val to = segment.arrivalStopId
                             legCountsTo(end, from, to, orderedRouteStops)?.let { counts ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(
-                                        checked = counts,
-                                        onCheckedChange = { checked ->
-                                            viewModel.setOuterStops(
-                                                withLegCounting(
-                                                    end, from, to, checked, orderedRouteStops,
-                                                ),
-                                            )
-                                        },
-                                    )
-                                    Text(
-                                        if (end == TripEnd.ARRIVAL) {
-                                            "Zählt zur Anreise"
-                                        } else {
-                                            "Zählt zur Abreise"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
+                                PaperCheckRow(
+                                    label = if (end == TripEnd.ARRIVAL) {
+                                        "Zählt zur Anreise"
+                                    } else {
+                                        "Zählt zur Abreise"
+                                    },
+                                    checked = counts,
+                                    onChange = { checked ->
+                                        viewModel.setOuterStops(
+                                            withLegCounting(end, from, to, checked, orderedRouteStops),
+                                        )
+                                    },
+                                )
                             }
                         }
                     }
@@ -3453,7 +3435,7 @@ fun TripMapScreen(
             text = {
                 val menuPhoto = photos.firstOrNull { it.id == id }
                 val inEntry = menuPhoto?.entryId != null
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(
                         if (inEntry) {
                             "Neuen Tagebucheintrag mit diesem Foto anlegen? Das Foto " +
@@ -3477,31 +3459,35 @@ fun TripMapScreen(
                             Text(placeHint, fontStyle = FontStyle.Italic)
                         }
                     }
+                    Spacer(Modifier.height(12.dp))
+                    PaperMenuSection {
+                        PaperMenuItem(
+                            icon = R.drawable.ic_menu_entry,
+                            label = "Neuer Eintrag",
+                            onClick = {
+                                photoMenuId = null
+                                scope.launch {
+                                    val entry = viewModel.createEntryFromPhoto(id)
+                                    if (entry != null) fullscreenKey = "entry-${entry.id}"
+                                }
+                            },
+                        )
+                        val canPlace = menuPhoto != null && !inEntry &&
+                            (menuPhoto.latitude == null || menuPhoto.longitude == null ||
+                                menuPhoto.locationEstimated)
+                        if (canPlace) PaperMenuItem(
+                            icon = R.drawable.ic_menu_pin,
+                            label = "Ort setzen",
+                            onClick = {
+                                photoMenuId = null
+                                viewModel.beginPlacement(id)
+                            },
+                        )
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    photoMenuId = null
-                    scope.launch {
-                        val entry = viewModel.createEntryFromPhoto(id)
-                        if (entry != null) fullscreenKey = "entry-${entry.id}"
-                    }
-                }) { Text("Neuer Eintrag") }
-            },
-            dismissButton = {
-                val menuPhoto = photos.firstOrNull { it.id == id }
-                val canPlace = menuPhoto != null && menuPhoto.entryId == null &&
-                    (menuPhoto.latitude == null || menuPhoto.longitude == null ||
-                        menuPhoto.locationEstimated)
-                Row {
-                    if (canPlace) {
-                        TextButton(onClick = {
-                            photoMenuId = null
-                            viewModel.beginPlacement(id)
-                        }) { Text("Ort setzen") }
-                    }
-                    TextButton(onClick = { photoMenuId = null }) { Text("Abbrechen") }
-                }
+                TextButton(onClick = { photoMenuId = null }) { Text("Abbrechen") }
             },
         )
     }
@@ -3541,7 +3527,7 @@ fun TripMapScreen(
                     if (fullscreenKey == "photo-$id") fullscreenKey = null
                     stackPhotoIds = stackPhotoIds.filterNot { it == id }
                     photoToDelete = null
-                }) { Text("Löschen") }
+                }) { Text("Löschen", color = SealRed) }
             },
             dismissButton = {
                 TextButton(onClick = { photoToDelete = null }) { Text("Abbrechen") }

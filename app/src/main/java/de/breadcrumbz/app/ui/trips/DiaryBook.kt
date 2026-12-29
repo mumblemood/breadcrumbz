@@ -108,6 +108,9 @@ import de.breadcrumbz.app.ui.map.PolaroidFormat
 import de.breadcrumbz.app.ui.theme.ActiveFonts
 import de.breadcrumbz.app.ui.theme.BodyFont
 import de.breadcrumbz.app.ui.theme.PaperAlertDialog
+import de.breadcrumbz.app.ui.theme.PaperMenuItem
+import de.breadcrumbz.app.ui.theme.PaperMenuSection
+import de.breadcrumbz.app.ui.theme.SealRed
 import de.breadcrumbz.app.ui.theme.TitleScriptFont
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -1082,7 +1085,7 @@ private fun DiaryPageContent(
                     confirmDelete = false
                     viewModel.deleteEntry(entry.id)
                     onClose()
-                }) { Text("Löschen") }
+                }) { Text("Löschen", color = SealRed) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }) { Text("Abbrechen") }
@@ -1093,29 +1096,40 @@ private fun DiaryPageContent(
     if (placePickerOpen) {
         PaperAlertDialog(
             onDismissRequest = { placePickerOpen = false },
-            title = { Text("Pin auswählen") },
+            title = { Text("Ort des Eintrags") },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    stops.forEach { stop ->
-                        TextButton(onClick = {
-                            viewModel.assignEntryToStop(entry.id, stop.id)
-                            placePickerOpen = false
-                        }) {
-                            Text(stop.title.ifBlank { "Pin" })
-                        }
-                    }
-                    TextButton(onClick = {
-                        viewModel.beginEntryPlacement(entry.id)
-                        placePickerOpen = false
-                        onClose()
-                    }) {
-                        Text(
-                            if (entry.stopId != null) {
-                                "Ort auf der Karte ändern oder suchen"
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PaperMenuSection {
+                        PaperMenuItem(
+                            icon = R.drawable.ic_map,
+                            label = if (entry.stopId != null) {
+                                "Ort auf der Karte ändern"
                             } else {
-                                "Ort auf der Karte setzen oder suchen"
+                                "Ort auf der Karte setzen"
+                            },
+                            hint = "Verschieben oder nach einer Adresse suchen",
+                            onClick = {
+                                viewModel.beginEntryPlacement(entry.id)
+                                placePickerOpen = false
+                                onClose()
                             },
                         )
+                    }
+                    if (stops.isNotEmpty()) PaperMenuSection("Vorhandener Pin") {
+                        stops.forEach { stop ->
+                            PaperMenuItem(
+                                icon = R.drawable.ic_menu_pin,
+                                label = stop.title.ifBlank { "Pin" },
+                                value = if (stop.id == entry.stopId) "gewählt" else null,
+                                onClick = {
+                                    viewModel.assignEntryToStop(entry.id, stop.id)
+                                    placePickerOpen = false
+                                },
+                            )
+                        }
                     }
                 }
             },
