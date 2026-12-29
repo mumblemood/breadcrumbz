@@ -47,7 +47,7 @@ class TmpTransitTest {
         tap(By.desc("Karte anzeigen"))
         repeat(3) { dev.swipe(dev.displayWidth * 9 / 10, dev.displayHeight * 9 / 10, dev.displayWidth / 10, dev.displayHeight * 9 / 10, 25) }
         Thread.sleep(2500); shot("08-schild")
-        dev.findObject(By.desc("Reise-Menü"))?.click() ?: shot("MENUE")
+        dev.findObject(By.desc("Reise-Einstellungen"))?.click() ?: shot("MENUE")
         Thread.sleep(900); shot("09-menue")
         dev.findObject(By.textContains("ückblick"))?.click(); Thread.sleep(3000); shot("10-rueckblick")
     }
