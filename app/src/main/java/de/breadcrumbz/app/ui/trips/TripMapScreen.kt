@@ -3641,7 +3641,8 @@ fun TripMapScreen(
         )
     }
     if (diaryExportOpen && shareTrip != null && !readOnly) {
-        ExportDiaryDialog(
+        BookPreviewScreen(
+            settings = settingsStore,
             trip = shareTrip,
             entries = allEntries,
             stops = stops,
