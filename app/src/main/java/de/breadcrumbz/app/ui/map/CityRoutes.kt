@@ -24,7 +24,7 @@ class CityRoutes private constructor(internal val cities: List<City>) {
 
     internal class City(
         val keys: Set<String>,
-        points: List<GeoPoint>,
+        val points: List<GeoPoint>,
         val style: TrackStyle,
         places: Int,
     ) {
@@ -35,7 +35,10 @@ class CityRoutes private constructor(internal val cities: List<City>) {
 
         fun isGathered(mapView: MapView): Boolean =
             mapView.zoomLevelDouble < ALWAYS_REAL_ZOOM &&
-                path.extent * mapView.projection.worldMapSize <= mapView.width * share
+                isSmall(mapView.projection.worldMapSize, mapView.width)
+
+        /** Passt die Stadt bei dieser Größe der Weltkarte gut ins Bild? */
+        fun isSmall(world: Double, screenWidth: Int): Boolean = path.extent * world <= screenWidth * share
 
         /** Kleinster Zoom, der die echten Wege zeigt, plus etwas Luft. */
         fun openZoom(mapView: MapView): Double {

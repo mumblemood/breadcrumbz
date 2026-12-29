@@ -137,6 +137,8 @@ import de.breadcrumbz.app.domain.model.RouteMode
 import de.breadcrumbz.app.domain.model.defaultRouteChoice
 import de.breadcrumbz.app.domain.model.TransportMode
 import de.breadcrumbz.app.domain.model.TimelineKind
+import de.breadcrumbz.app.domain.util.visibleRuns
+import de.breadcrumbz.app.domain.util.tripDays
 import de.breadcrumbz.app.domain.util.TripEnd
 import de.breadcrumbz.app.domain.util.content
 import de.breadcrumbz.app.domain.util.legKeys
@@ -3580,6 +3582,31 @@ fun TripMapScreen(
             stops = stops,
             photos = photos,
             recap = recap,
+            route = remember(routeLines, routeStations, hiddenLegs, transitLegs, allEntries, photos, recap) {
+                val inner = routeStations.filterNot { it.isArrivalDeparture }
+                val start = recap?.startDate
+                if (inner.isEmpty()) {
+                    null
+                } else {
+                    BookRoute(
+                        stops = inner,
+                        runs = visibleRuns(
+                            routeStations,
+                            legs.filter { it.key in hiddenLegs }.mapTo(mutableSetOf()) { it.storedKey },
+                        ),
+                        tracks = trackPaths.filter { !it.subtle || it.key in transitLegs },
+                        cities = cityRoutes,
+                        days = if (start == null) {
+                            emptyList()
+                        } else {
+                            tripDays(
+                                routeStations, stopTimes(stops, allEntries, photos),
+                                start, recap?.endDate ?: start, transitLegs,
+                            )
+                        },
+                    )
+                }
+            },
             weatherService = viewModel.weatherService.takeIf { viewModel.weatherEnabled.value },
             photoPath = viewModel::photoPath,
             onDismiss = { diaryExportOpen = false },

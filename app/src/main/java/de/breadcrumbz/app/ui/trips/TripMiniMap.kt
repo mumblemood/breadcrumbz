@@ -149,25 +149,18 @@ private class PreviewLine(stops: List<Stop>) : Overlay() {
         if (shadow) return
         val density = mapView.resources.displayMetrics.density
         val path = Path()
-        lines.forEach { points -> path.addLine(points, mapView, density) }
+        lines.forEach { points ->
+            path.addCalmLine(
+                points.map { point ->
+                    mapView.projection.toPixels(point, null).let { LinePoint(it.x.toFloat(), it.y.toFloat()) }
+                },
+                minGap = 7f * density,
+            )
+        }
         under.strokeWidth = 5.5f * density
         ink.strokeWidth = 2.5f * density
         canvas.drawPath(path, under)
         canvas.drawPath(path, ink)
-    }
-
-    private fun Path.addLine(points: List<GeoPoint>, mapView: MapView, density: Float) {
-        val line = thinLine(
-            points.map { point ->
-                mapView.projection.toPixels(point, null).let { LinePoint(it.x.toFloat(), it.y.toFloat()) }
-            },
-            minGap = 7f * density,
-        )
-        if (line.size < 2) return
-        moveTo(line.first().x, line.first().y)
-        curvesThrough(line).forEach { (control1, control2, end) ->
-            cubicTo(control1.x, control1.y, control2.x, control2.y, end.x, end.y)
-        }
     }
 
     private fun linePaint(lineColor: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -175,5 +168,15 @@ private class PreviewLine(stops: List<Stop>) : Overlay() {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
+    }
+}
+
+/** Hängt eine weiche Linie durch die Punkte an; zu dichte Punkte fallen weg. */
+internal fun Path.addCalmLine(points: List<LinePoint>, minGap: Float) {
+    val line = thinLine(points, minGap)
+    if (line.size < 2) return
+    moveTo(line.first().x, line.first().y)
+    curvesThrough(line).forEach { (control1, control2, end) ->
+        cubicTo(control1.x, control1.y, control2.x, control2.y, end.x, end.y)
     }
 }

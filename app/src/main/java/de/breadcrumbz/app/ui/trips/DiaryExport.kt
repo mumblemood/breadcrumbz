@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorFilter
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -39,7 +40,6 @@ import de.breadcrumbz.app.data.weather.Weather
 import de.breadcrumbz.app.data.weather.WeatherService
 import de.breadcrumbz.app.data.weather.weatherQueryFor
 import de.breadcrumbz.app.domain.model.Entry
-import de.breadcrumbz.app.domain.model.PAGE_UNITS
 import de.breadcrumbz.app.domain.model.PageDecor
 import de.breadcrumbz.app.domain.model.Photo
 import de.breadcrumbz.app.domain.model.Stop
@@ -47,6 +47,7 @@ import de.breadcrumbz.app.domain.model.Trip
 import de.breadcrumbz.app.domain.util.TripRecap
 import de.breadcrumbz.app.ui.theme.ActiveLook
 import de.breadcrumbz.app.ui.theme.FontChoice
+import de.breadcrumbz.app.ui.theme.Look
 import de.breadcrumbz.app.ui.theme.PaperAlertDialog
 import de.breadcrumbz.app.ui.theme.Sepia
 import kotlinx.coroutines.CancellationException
@@ -61,7 +62,6 @@ import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
 
 /** Reihenfolge der Seiten im Tagebuch – im Buch und im PDF gleich. */
 internal fun diaryOrder(entries: List<Entry>): List<Entry> =
@@ -77,12 +77,18 @@ internal fun diaryFileName(title: String): String {
 internal class DiaryExporter(
     private val context: Context,
     private val font: FontChoice,
+    /** Färbt die Karte passend zum Aussehen der Reise. */
+    private val mapFilter: ColorFilter?,
     /** null = Wetter ist ausgeschaltet. */
     private val weatherService: WeatherService?,
     private val photoPath: (String) -> String,
 ) {
+    /** [mapComplete]: Alle Kartenteile waren da (oder es gibt keine Karte). */
+    class Result(val pages: Int, val mapComplete: Boolean)
+
     /**
-     * Gibt die Zahl der Seiten zurück. [progress] meldet 0 … 1 und kommt vom
+     * Schreibt das Buch: Titelbild, Karte als Doppelseite, Einträge, Rückblick.
+     * Seite 1 liegt rechts, danach wechseln linke und rechte Seiten. [progress] meldet 0 … 1 und kommt vom
      * Hintergrund-Thread.
      */
     suspend fun write(
@@ -92,9 +98,11 @@ internal class DiaryExporter(
         stops: List<Stop>,
         photos: List<Photo>,
         recap: TripRecap?,
+        /** null = Reise ohne Pins, dann ohne Karte. */
+        route: BookRoute?,
         allPhotos: Boolean,
         progress: (Float) -> Unit,
-    ): Int = withContext(Dispatchers.Default) {
+    ): Result = withContext(Dispatchers.Default) {
         // Doppelte Sicherung zum fehlenden Menüpunkt: Fotos empfangener Reisen
         // dürfen die App nicht verlassen.
         check(!trip.isReceived) { "Empfangene Reisen können nicht exportiert werden." }
@@ -110,25 +118,39 @@ internal class DiaryExporter(
 
         val weather = weatherOf(ordered, stops, photos)
 
+        val tiles = BookMapTiles(mapFilter, MAP_PAPER)
+        val pixels = PAGE_PIXELS / BOOK_PAGE_WIDTH
+
         var count = 0
+        var mapComplete = true
         JpegPdfWriter(target, "Tagebuch ${trip.title}".trim()).use { pdf ->
             fun add(page: DiaryPdfRenderer.Page) {
                 ensureActive()
-                val width = PAGE_PIXELS
-                val scale = width / PAGE_UNITS
-                val pixelHeight = (page.height * scale).roundToInt()
-                val bitmap = Bitmap.createBitmap(width, pixelHeight, Bitmap.Config.ARGB_8888)
+                val scale = PAGE_PIXELS / page.width
+                val bitmap = Bitmap.createBitmap(PAGE_PIXELS, PAGE_PIXELS_HIGH, Bitmap.Config.ARGB_8888)
                 val jpeg = try {
-                    page.draw(Canvas(bitmap).apply { scale(scale, scale) })
-                    ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                    page.draw(Canvas(bitmap).apply { scale(scale, scale) }, count % 2 == 1)
+                    ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
                         .toByteArray()
                 } finally {
                     bitmap.recycle()
                 }
-                pdf.addPage(jpeg, width, pixelHeight, PAGE_POINTS, PAGE_POINTS * page.height / PAGE_UNITS)
+                pdf.addPage(jpeg, PAGE_PIXELS, PAGE_PIXELS_HIGH, PAGE_POINTS, PAGE_POINTS_HIGH)
                 count++
             }
-            add(renderer.titlePage(trip.title, period(ordered), cover, WEATHER_CREDIT.takeIf { weather.isNotEmpty() }, height))
+            val weatherCredit = WEATHER_CREDIT.takeIf { weather.isNotEmpty() }
+            if (route == null) {
+                add(renderer.titlePage(trip.title, period(ordered), cover, weatherCredit, height))
+            } else {
+                val coverView = renderer.coverView(trip.title, period(ordered), route, withPhoto = cover != null)
+                val coverMap = tiles.load(coverView, pixels)
+                val credit = listOfNotNull(MAP_CREDIT, weatherCredit).joinToString(" · ")
+                add(renderer.mapCover(trip.title, period(ordered), cover, credit, coverView, coverMap, route))
+                val spreadView = renderer.spreadView(route)
+                val spreadMap = tiles.load(spreadView, pixels)
+                renderer.mapSpread(recap, MAP_CREDIT, spreadView, spreadMap, route).forEach(::add)
+                mapComplete = coverMap.complete && spreadMap.complete
+            }
             ordered.forEachIndexed { index, entry ->
                 renderer.entryPages(
                     entry = entry,
@@ -141,9 +163,10 @@ internal class DiaryExporter(
                 progress((index + 1f) / ordered.size)
             }
             if (recap != null) add(renderer.recapPage(recap, height))
+            if (count % 2 == 1) add(renderer.emptyPage(height))
             pdf.finish()
         }
-        count
+        Result(count, mapComplete)
     }
 
     /** Wetter je Eintrag, wie es im Buch steht. */
@@ -188,17 +211,22 @@ internal class DiaryExporter(
     }
 
     private companion object {
-        /** Breite einer Seite im Bild; bei A5-Breite rund 230 Punkte pro Zoll. */
-        const val PAGE_PIXELS = 1334
-        /** A5-Breite (148 mm) in Punkt. */
+        /** A5 mit 300 Bildpunkten pro Zoll; auf A4 vergrößert noch gut 200. */
+        const val PAGE_PIXELS = 1748
+        const val PAGE_PIXELS_HIGH = 2480
+        /** A5 (148 × 210 mm) in Punkt. */
         const val PAGE_POINTS = 419.53f
-        const val PHOTO_SIDE = 1000
+        const val PAGE_POINTS_HIGH = 595.28f
+        const val PHOTO_SIDE = 1600
+        const val MAP_PAPER = 0xFFF4E9D2.toInt()
+        /** Die Lizenz der Karte verlangt diese Angabe. */
+        const val MAP_CREDIT = "Karte: © OpenStreetMap-Mitwirkende"
         /** Die Lizenz der Wetterdaten verlangt diese Angabe. */
         const val WEATHER_CREDIT = "Wetterdaten: Open-Meteo.com (CC BY 4.0)"
     }
 }
 
-/** „Tagebuch als PDF“: speichern oder über das Teilen-Menü verschicken. */
+/** „Tagebuch als PDF“: Fotobuch speichern oder über das Teilen-Menü verschicken. */
 @Composable
 internal fun ExportDiaryDialog(
     trip: Trip,
@@ -207,6 +235,8 @@ internal fun ExportDiaryDialog(
     photos: List<Photo>,
     /** Letzte Seite; null = keine. */
     recap: TripRecap?,
+    /** Für Titelbild und Karte; null = Reise ohne Pins. */
+    route: BookRoute?,
     /** null = Wetter ist ausgeschaltet. */
     weatherService: WeatherService?,
     photoPath: (String) -> String,
@@ -218,20 +248,28 @@ internal fun ExportDiaryDialog(
     var job by remember { mutableStateOf<Job?>(null) }
     var progress by remember { mutableFloatStateOf(0f) }
     val working = job != null
-    val exporter = remember { DiaryExporter(context.applicationContext, ActiveLook.current.font, weatherService, photoPath) }
+    val exporter = remember {
+        val look = ActiveLook.current
+        // Dunkle Karten sind für den Bildschirm: Gedruckt wird auf hellem Papier.
+        val mapLook = if (look.dark) Look() else look
+        DiaryExporter(context.applicationContext, look.font, tileFilter(mapLook), weatherService, photoPath)
+    }
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
 
     /** Führt den Export aus; [cleanUp] räumt eine halbe Datei weg. */
-    fun run(open: () -> OutputStream?, cleanUp: () -> Unit, done: (Int) -> Unit) {
+    fun run(open: () -> OutputStream?, cleanUp: () -> Unit, done: (DiaryExporter.Result) -> Unit) {
         progress = 0f
         job = scope.launch {
             try {
-                val pages = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     val stream = open() ?: error("Datei nicht schreibbar")
-                    stream.use { exporter.write(it, trip, entries, stops, photos, recap, allPhotos) { p -> progress = p } }
+                    stream.use { exporter.write(it, trip, entries, stops, photos, recap, route, allPhotos) { p -> progress = p } }
                 }
-                done(pages)
+                done(result)
+                if (!result.mapComplete) {
+                    toast("Die Karte im PDF hat Lücken. Versuch es mit Internet noch einmal.")
+                }
                 onDismiss()
             } catch (cancelled: CancellationException) {
                 cleanUp()
@@ -253,7 +291,7 @@ internal fun ExportDiaryDialog(
         cleanUp = {
             runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
         },
-        done = { pages -> toast("Tagebuch gespeichert ($pages Seiten).") },
+        done = { toast("Tagebuch gespeichert (${it.pages} Seiten).") },
     )
 
     val saveLauncher = rememberLauncherForActivityResult(
@@ -296,10 +334,11 @@ internal fun ExportDiaryDialog(
                     if (entries.isEmpty()) {
                         "Diese Reise hat noch keinen Tagebucheintrag."
                     } else {
-                        "Aus „${trip.title}“ wird ein PDF mit Titelseite und " +
-                            (if (entries.size == 1) "einem Eintrag" else "${entries.size} Einträgen") +
-                            ", samt Fotos, Stickern und freien Texten. Jeder kann es öffnen, " +
-                            "auch ohne Breadcrumbz."
+                        "Aus „${trip.title}“ wird ein Fotobuch zum Ausdrucken: Titelseite, " +
+                            (if (route != null) "Karte als Doppelseite, " else "") +
+                            "dann linke und rechte Seiten mit " +
+                            (if (entries.size == 1) "deinem Eintrag" else "deinen ${entries.size} Einträgen") +
+                            ". Das Format ist A5 und passt auch auf A4."
                     },
                 )
                 if (entries.isNotEmpty()) {
