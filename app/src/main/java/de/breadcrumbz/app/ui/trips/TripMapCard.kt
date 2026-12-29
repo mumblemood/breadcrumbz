@@ -47,21 +47,12 @@ import androidx.compose.ui.unit.sp
 import de.breadcrumbz.app.R
 import de.breadcrumbz.app.data.photo.PhotoImporter
 import de.breadcrumbz.app.state.TripOverview
-import de.breadcrumbz.app.ui.theme.ActiveFonts
-import de.breadcrumbz.app.ui.theme.BodyFont
-import de.breadcrumbz.app.ui.theme.HandFont
-import de.breadcrumbz.app.ui.theme.Ink
-import de.breadcrumbz.app.ui.theme.InkIconTint
-import de.breadcrumbz.app.ui.theme.Paper
-import de.breadcrumbz.app.ui.theme.PaperCard
-import de.breadcrumbz.app.ui.theme.ParchmentEdge
+import de.breadcrumbz.app.ui.theme.Look
+import de.breadcrumbz.app.ui.theme.Palette
 import de.breadcrumbz.app.ui.theme.PhotoFrame
 import de.breadcrumbz.app.ui.theme.PolaroidWhite
-import de.breadcrumbz.app.ui.theme.RiverBlue
-import de.breadcrumbz.app.ui.theme.SealRed
-import de.breadcrumbz.app.ui.theme.Sepia
-import de.breadcrumbz.app.ui.theme.themedCorner
-import de.breadcrumbz.app.ui.theme.themedLine
+import de.breadcrumbz.app.ui.theme.fontSetOf
+import de.breadcrumbz.app.ui.theme.inkIconTint
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -83,11 +74,15 @@ private val MAP_HEIGHT = 150.dp
 @Composable
 fun TripMapCard(
     overview: TripOverview,
+    /** Aussehen dieser Reise – die Kachel zeigt es schon in der Liste. */
+    look: Look,
     coverPath: String?,
     onOpen: () -> Unit,
     onEdit: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(16.dp.themedCorner)
+    val colors = look.palette
+    val fonts = fontSetOf(look.font)
+    val shape = RoundedCornerShape(16.dp * look.theme.roundness)
     val coverBitmap = remember(coverPath) {
         coverPath?.let { PhotoImporter.decode(it, sampleSize = 4) }?.asImageBitmap()
     }
@@ -98,8 +93,8 @@ fun TripMapCard(
             .fillMaxWidth()
             .shadow(6.dp, shape)
             .clip(shape)
-            .background(PaperCard)
-            .border(2.dp.themedLine, Ink, shape)
+            .background(colors.paperCard)
+            .border(2.dp * look.theme.lineWeight, colors.ink, shape)
             .combinedClickable(onClick = onOpen, onLongClick = onEdit),
     ) {
         if (hasMap) {
@@ -109,6 +104,7 @@ fun TripMapCard(
                 runs = overview.routeRuns,
                 leaveRoomLeft = coverBitmap != null,
                 routeHeight = MAP_HEIGHT,
+                look = look,
                 modifier = Modifier.matchParentSize(),
             )
             // Fängt die Gesten ab: Tippen öffnet, Halten bearbeitet die Reise.
@@ -124,13 +120,14 @@ fun TripMapCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(MAP_HEIGHT)
-                    .then(if (hasMap) Modifier else Modifier.background(Paper)),
+                    .then(if (hasMap) Modifier else Modifier.background(colors.paper)),
             ) {
                 if (!hasMap) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawMapBackground()
+                        drawMapBackground(colors)
                         val left = if (coverBitmap != null) size.width * 0.44f else 28.dp.toPx()
                         drawRouteSketch(
+                            colors = colors,
                             points = points,
                             left = left,
                             right = size.width - 28.dp.toPx(),
@@ -144,7 +141,7 @@ fun TripMapCard(
                 Icon(
                     painter = painterResource(R.drawable.ic_compass),
                     contentDescription = null,
-                    tint = InkIconTint,
+                    tint = look.inkIconTint,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(10.dp)
@@ -178,8 +175,8 @@ fun TripMapCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.dp.themedLine)
-                    .background(Ink),
+                    .height(2.dp * look.theme.lineWeight)
+                    .background(colors.ink),
             )
 
             // Etikett.
@@ -191,17 +188,17 @@ fun TripMapCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     // Heller Schleier, damit Text auf der Karte lesbar bleibt.
-                    .then(if (hasMap) Modifier.background(PaperCard.copy(alpha = 0.55f)) else Modifier)
+                    .then(if (hasMap) Modifier.background(colors.paperCard.copy(alpha = 0.55f)) else Modifier)
                     .padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = overview.trip.title.ifBlank { "Neue Reise" },
-                        color = if (overview.trip.title.isBlank()) Sepia else Ink,
-                        fontFamily = HandFont,
+                        color = if (overview.trip.title.isBlank()) colors.sepia else colors.ink,
+                        fontFamily = fonts.title,
                         fontWeight = FontWeight.Bold,
-                        fontSize = (28f * ActiveFonts.titleScale).sp,
+                        fontSize = (28f * fonts.titleScale).sp,
                         lineHeight = 30.sp,
                         fontStyle = if (overview.trip.titleIsAuto) FontStyle.Italic else FontStyle.Normal,
                         maxLines = 2,
@@ -214,8 +211,8 @@ fun TripMapCard(
                     if (details.isNotBlank()) {
                         Text(
                             text = details,
-                            color = Sepia,
-                            fontFamily = BodyFont,
+                            color = colors.sepia,
+                            fontFamily = fonts.body,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp,
                             maxLines = 1,
@@ -228,8 +225,8 @@ fun TripMapCard(
                             text = "✉ empfangen" +
                                 overview.trip.receivedFrom?.let { " von $it" }.orEmpty() +
                                 " · nur ansehen",
-                            color = SealRed,
-                            fontFamily = BodyFont,
+                            color = colors.sealRed,
+                            fontFamily = fonts.body,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -244,15 +241,15 @@ fun TripMapCard(
                         modifier = Modifier
                             .size(58.dp)
                             .rotate(-8f)
-                            .border(2.dp, SealRed, RoundedCornerShape(50))
+                            .border(2.dp, colors.sealRed, RoundedCornerShape(50))
                             .padding(4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text(
                             text = "${overview.distanceKm.toInt().coerceAtLeast(1)}",
-                            color = SealRed,
-                            fontFamily = BodyFont,
+                            color = colors.sealRed,
+                            fontFamily = fonts.body,
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp,
                             lineHeight = 17.sp,
@@ -260,8 +257,8 @@ fun TripMapCard(
                         )
                         Text(
                             text = "km",
-                            color = SealRed,
-                            fontFamily = BodyFont,
+                            color = colors.sealRed,
+                            fontFamily = fonts.body,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
                             lineHeight = 12.sp,
@@ -274,8 +271,8 @@ fun TripMapCard(
 }
 
 /** Leise Höhenlinien, ein Fluss und feine Gitterlinien wie auf einer alten Karte. */
-private fun DrawScope.drawMapBackground() {
-    val grid = Sepia.copy(alpha = 0.10f)
+private fun DrawScope.drawMapBackground(colors: Palette) {
+    val grid = colors.sepia.copy(alpha = 0.10f)
     val step = 28.dp.toPx()
     var x = step
     while (x < size.width) {
@@ -288,7 +285,7 @@ private fun DrawScope.drawMapBackground() {
         y += step
     }
 
-    val contour = Sepia.copy(alpha = 0.18f)
+    val contour = colors.sepia.copy(alpha = 0.18f)
     for (i in 0..3) {
         val base = size.height * (0.22f + i * 0.17f)
         val wave = Path().apply {
@@ -313,13 +310,14 @@ private fun DrawScope.drawMapBackground() {
     }
     drawPath(
         river,
-        RiverBlue.copy(alpha = 0.35f),
+        colors.riverBlue.copy(alpha = 0.35f),
         style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
     )
 }
 
 /** Skizze der Route aus den Pins – mit Längengrad-Korrektur, damit nichts verzerrt. */
 private fun DrawScope.drawRouteSketch(
+    colors: Palette,
     points: List<Pair<Double, Double>>,
     left: Float,
     right: Float,
@@ -329,8 +327,8 @@ private fun DrawScope.drawRouteSketch(
     if (points.isEmpty()) return
     if (points.size == 1) {
         val center = Offset((left + right) / 2f, (top + bottom) / 2f)
-        drawCircle(SealRed, radius = 7.dp.toPx(), center = center)
-        drawCircle(Ink, radius = 7.dp.toPx(), center = center, style = Stroke(1.5.dp.toPx()))
+        drawCircle(colors.sealRed, radius = 7.dp.toPx(), center = center)
+        drawCircle(colors.ink, radius = 7.dp.toPx(), center = center, style = Stroke(1.5.dp.toPx()))
         return
     }
     val midLat = points.map { it.first }.average()
@@ -376,11 +374,11 @@ private fun DrawScope.drawRouteSketch(
     )
     // Zwischenhalte als kleine Tintenpunkte, Start und Ziel als rote Siegel.
     projected.drop(1).dropLast(1).forEach { stop ->
-        drawCircle(PaperCard, radius = 3.5.dp.toPx(), center = stop)
-        drawCircle(Ink, radius = 3.5.dp.toPx(), center = stop, style = Stroke(1.5.dp.toPx()))
+        drawCircle(colors.paperCard, radius = 3.5.dp.toPx(), center = stop)
+        drawCircle(colors.ink, radius = 3.5.dp.toPx(), center = stop, style = Stroke(1.5.dp.toPx()))
     }
     listOf(projected.first(), projected.last()).forEach { end ->
-        drawCircle(SealRed, radius = 6.dp.toPx(), center = end)
-        drawCircle(Ink, radius = 6.dp.toPx(), center = end, style = Stroke(1.5.dp.toPx()))
+        drawCircle(colors.sealRed, radius = 6.dp.toPx(), center = end)
+        drawCircle(colors.ink, radius = 6.dp.toPx(), center = end, style = Stroke(1.5.dp.toPx()))
     }
 }

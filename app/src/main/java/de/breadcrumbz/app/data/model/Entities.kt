@@ -35,6 +35,8 @@ data class TripEntity(
     val theme: String? = null,
     /** v20: eigene Schrift der Reise, null = passend zum Theme. */
     val font: String? = null,
+    /** v24: eigene Farben der Reise, null = Farben des Themes. */
+    val colors: String? = null,
 )
 
 @Entity(
