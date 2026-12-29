@@ -18,11 +18,13 @@ class TmpTimelineTest {
     private val app = inst.targetContext.applicationContext as BreadcrumbzApp
     private val dev = UiDevice.getInstance(inst)
     private val dir = app.getExternalFilesDir(null)!!
-    private fun shot(n: String, wait: Long = 1200) { Thread.sleep(wait); dev.takeScreenshot(File(dir, "$n.png")) }
+    private fun shot(n: String, wait: Long = 1200) { Thread.sleep(wait); if (dismiss()) Thread.sleep(1000); dev.takeScreenshot(File(dir, "$n.png")) }
+    private fun dismiss() = dev.findObject(By.text("Wait"))?.let { it.click(); true } ?: false
     private fun step(name: String, block: () -> Unit) {
         try { block() } catch (e: Throwable) { android.util.Log.e("TMPSTEP", "$name: $e"); println("STEP $name $e"); shot("FEHLER-$name") }
     }
     private fun tap(sel: BySelector) {
+        if (dismiss()) Thread.sleep(1000)
         (dev.wait(Until.findObject(sel), 6000) ?: error("fehlt $sel")).click(); Thread.sleep(1200)
     }
     private fun jpg(w: Int, h: Int, sky: Int, land: Int): ByteArray {
@@ -65,6 +67,7 @@ class TmpTimelineTest {
         repo.upsertSegmentMode(SegmentMode(segmentKey(stops[1].id, stops[2].id), trip.id, stops[1].id, stops[2].id, TransportMode.WALK, t, t))
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         dev.wait(Until.findObject(By.text("Später")), 5000)?.click()
+        repeat(4) { Thread.sleep(1500); dismiss() }
         step("oeffnen") { tap(By.textContains("Herbst")); Thread.sleep(8000); shot("01-klassisch") }
         step("menue") { tap(By.desc("Reise-Menü")); shot("02-menue"); tap(By.text("Zeitleiste")); shot("03-auswahl"); tap(By.text("Filmstreifen")); tap(By.text("Fertig")); shot("04-film-start") }
         step("film") {
