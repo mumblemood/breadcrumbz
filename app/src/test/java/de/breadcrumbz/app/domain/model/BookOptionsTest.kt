@@ -9,6 +9,8 @@ class BookOptionsTest {
         val changed = BookOptions(
             title = "Java „und“ Bali", subtitle = "", coverPhotoId = "p1", map = false, weather = false,
             skipped = setOf(BookOptions.entryKey("e1"), BookOptions.photosKey("p7")),
+            format = BookFormat.SQUARE, hiddenPhotos = setOf("p2"), fullPhotos = setOf("p3"),
+            crops = mapOf("p3" to PhotoCrop(0.25f, 0.5f, 1.5f)),
         )
         assertEquals(changed, BookOptions.decode(changed.encode()))
         assertEquals(BookOptions(), BookOptions.decode(BookOptions().encode()))
@@ -24,5 +26,17 @@ class BookOptionsTest {
                 if (sources && !takes) assertEquals(true, blanks > 0)
             }
         }
+    }
+
+    @Test
+    fun `Fotoausschnitt bleibt im Bild und passt zum Rahmen`() {
+        // Querformat auf hoher Seite, ganz nach rechts geschoben.
+        val right = photoWindow(4000, 3000, 0.5f, PhotoCrop(x = 1f))
+        assertEquals(listOf(2500f, 0f, 1500f, 3000f), listOf(right.left, right.top, right.width, right.height))
+        // Ganzes Foto: mittig, oben und unten bleibt Papier.
+        val whole = photoWindow(4000, 3000, 0.5f, PhotoCrop(x = 1f, zoom = wholePhotoZoom(4000, 3000, 0.5f)))
+        assertEquals(0f, whole.left, 0.5f)
+        assertEquals(4000f, whole.width, 0.5f)
+        assertEquals(-2500f, whole.top, 0.5f)
     }
 }
