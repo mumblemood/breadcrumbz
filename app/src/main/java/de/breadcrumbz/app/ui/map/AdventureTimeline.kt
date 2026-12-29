@@ -76,6 +76,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.breadcrumbz.app.R
@@ -117,6 +118,8 @@ import kotlin.math.cos
 // Die Linie schwingt deutlich, aber ruhig: 12 dp hoch und runter.
 private const val WAVE_DP = 12f
 private const val WAVE_FREQUENCY = 0.7f
+/** So tief sitzt das Verkehrsmittel-Symbol unter der Linie, wenn ein Pin darüber steht. */
+private const val STAMP_DUCK_DP = 13f
 /** So lange nach dem letzten Wischen führt noch die zl. */
 private const val USER_LEAD_MS = 600L
 
@@ -394,7 +397,7 @@ fun AdventureTimeline(
     onCenterBetween: (String, String, Float) -> Unit = { _, _, _ -> },
     /** Die zl ist auf einem Element eingerastet. */
     onSettleKey: (String) -> Unit = {},
-    /** Symbole auf der Linie je Abschnitt (Start>Ziel) – dieselben wie auf der Karte. */
+    /** Verkehrsmittel jedes Abschnitts (Start>Ziel) für das Symbol in der Bildschirmmitte. */
     segmentModes: Map<String, TransportMode> = emptyMap(),
     /** Linienart je Abschnitt (Start>Ziel) – dieselbe wie auf der Karte. */
     segmentStyles: Map<String, TrackStyle> = emptyMap(),
@@ -432,7 +435,7 @@ fun AdventureTimeline(
         with(density) { 320.dp.toPx() }
     }
     // Feste Ebenen von oben nach unten: Lasche (ab 4 dp), Tagesrahmen (ab 24 dp),
-    // geschwungene Linie mit Pins und km-Steinen (38–62 dp), Eintragsrahmen
+    // geschwungene Linie mit Pins und km-Steinen (35–59 dp), Eintragsrahmen
     // (ab 70 dp), Karten (ab 78 dp).
     // Alle Karten beginnen auf derselben Höhe – sie folgen nicht mehr der
     // Welle der Linie, sonst ragen sie unten aus ihrem Rahmen.
@@ -504,7 +507,8 @@ fun AdventureTimeline(
     var programmaticScrollUntil by remember { mutableStateOf(0L) }
     var lastUserCenterAt by remember { mutableStateOf(0L) }
     val startPx = with(density) { 34.dp.toPx() }
-    val baseY = with(density) { 50.dp.toPx() }
+    // Knapp unter dem oberen Rand: Unter den Pins ist Platz für das Symbol.
+    val baseY = with(density) { 47.dp.toPx() }
     // Groß genug, dass die Rahmen der Nachbarn sich nicht berühren, selbst
     // wenn beide 10 dp Innenabstand zum Kartenrand haben.
     val itemGapPx = with(density) { 30.dp.toPx() }
@@ -1321,54 +1325,25 @@ fun AdventureTimeline(
                     }
                 }
 
-                // Verkehrsmittel: dasselbe Stempel-Symbol wie auf der Karte, mitten
-                // auf dem Abschnitt, genau auf der Linie.
-                // Je nach Länge des Abschnitts mehrfach: etwa alle 140 dp ein
-                // Stempel, mit Abstand zu den Pins an beiden Enden.
-                val stampSpacingPx = with(density) { 140.dp.toPx() }
-                val stampEndGapPx = with(density) { 30.dp.toPx() }
-                // Abstand, damit kein Bilderfaden durch einen Stempel läuft.
-                val stampThreadGapPx = with(density) { (ModeStampSize.CIRCLE / 2f + 6f).dp.toPx() }
+                // Ausgeblendete Abschnitte: das Auge mitten auf dem Abschnitt.
+                // Abstand, damit kein Bilderfaden durch das Auge läuft.
+                val eyeThreadGapPx = with(density) { (ModeStampSize.CIRCLE / 2f + 6f).dp.toPx() }
                 val threads = remember(points) {
                     points.flatMap { if (it.kind == 3) listOf(it.x) else it.photoXs }
                 }
                 if (points.size > 1) segmentHits.forEach { hit ->
-                    val legKey = segmentKey(hit.fromStopId, hit.toStopId)
-                    if (segmentStyles[legKey] == TrackStyle.HIDDEN) {
-                        val eyeX = besideThreads(hit.center, threads, stampThreadGapPx)
-                        if (shown(eyeX, eyeX)) {
-                            val half = (ModeStampSize.CIRCLE / 2f).dp
-                            HiddenStamp(
-                                Modifier.offset(
-                                    x = with(density) { eyeX.toDp() } - half,
-                                    y = with(density) { lineYAt(eyeX).toDp() } - half,
-                                ),
-                            )
-                        }
+                    if (segmentStyles[segmentKey(hit.fromStopId, hit.toStopId)] != TrackStyle.HIDDEN) {
                         return@forEach
                     }
-                    val mode = segmentModes[legKey]
-                        ?: return@forEach
-                    val usable = (hit.right - hit.left - 2 * stampEndGapPx).coerceAtLeast(0f)
-                    val count = 1 + (usable / stampSpacingPx).toInt()
-                    repeat(count) { stampIndex ->
-                    val wishedX = if (count == 1) {
-                        hit.center
-                    } else {
-                        hit.left + stampEndGapPx + usable * stampIndex / (count - 1)
-                    }
-                    val stampX = besideThreads(wishedX, threads, stampThreadGapPx)
-                    if (!shown(stampX, stampX)) return@repeat
+                    val eyeX = besideThreads(hit.center, threads, eyeThreadGapPx)
+                    if (!shown(eyeX, eyeX)) return@forEach
                     val half = (ModeStampSize.CIRCLE / 2f).dp
-                    ModeStamp(
-                        mode = mode,
-                        heading = 0f,
-                        modifier = Modifier.offset(
-                            x = with(density) { stampX.toDp() } - half,
-                            y = with(density) { lineYAt(stampX).toDp() } - half,
+                    HiddenStamp(
+                        Modifier.offset(
+                            x = with(density) { eyeX.toDp() } - half,
+                            y = with(density) { lineYAt(eyeX).toDp() } - half,
                         ),
                     )
-                    }
                 }
 
                 // Holzschild mit der Gesamtstrecke, rechts neben dem letzten Eintrag.
@@ -2032,6 +2007,50 @@ fun AdventureTimeline(
                     }
                 }
 
+                // Das eine Verkehrsmittel-Symbol: steht fest in der Mitte des
+                // Bildschirms, während die Reise darunter durchläuft.
+                if (points.isNotEmpty() && stops.size > 1) {
+                    fun centerX(): Float = (scrollState.value + viewportPx / 2f)
+                        // Kurze Reisen füllen den Bildschirm nicht: auf der Linie bleiben.
+                        .coerceIn(lineStartX, maxOf(lineStartX, lineEndX))
+                    // An einem Pin gilt schon der Abschnitt, der dort losgeht.
+                    val reachPx = with(density) { 8.dp.toPx() }
+                    val centerLeg by remember(stops, stopXs, viewportPx, lineStartX, lineEndX) {
+                        derivedStateOf {
+                            stopXs.indexOfLast { it <= centerX() + reachPx }
+                                .coerceIn(0, stops.size - 2)
+                        }
+                    }
+                    val leg = centerLeg.coerceIn(0, stops.size - 2)
+                    val pinXs = remember(points) {
+                        points.filter { it.pin != null }.map { it.hangX }
+                    }
+                    val halfPx = with(density) { (ModeStampSize.CIRCLE / 2f).dp.toPx() }
+                    val duckPx = with(density) { STAMP_DUCK_DP.dp.toPx() }
+                    segmentModes[segmentKey(stops[leg].id, stops[leg + 1].id)]?.let { mode ->
+                        ModeStamp(
+                            mode = mode,
+                            heading = 0f,
+                            // Lage erst beim Anordnen lesen, sonst baut sich die
+                            // zl beim Wischen in jedem Bild neu auf.
+                            modifier = Modifier
+                                .zIndex(5f)
+                                .offset {
+                                    val x = centerX()
+                                    // Unter einem Pin taucht das Symbol weich ab,
+                                    // damit es ihn nicht verdeckt.
+                                    val gap = pinXs.nearestTo(x) { it }?.let { abs(it - x) }
+                                        ?: Float.MAX_VALUE
+                                    val near = (1f - gap / (2f * halfPx)).coerceIn(0f, 1f)
+                                    val duck = near * near * (3f - 2f * near) * duckPx
+                                    IntOffset(
+                                        (x - halfPx).roundToInt(),
+                                        (lineYAt(x) + duck - halfPx).roundToInt(),
+                                    )
+                                },
+                        )
+                    }
+                }
             }
         }
     }
