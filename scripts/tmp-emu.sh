@@ -1,4 +1,5 @@
 set -x
+adb shell settings put global hide_error_dialogs 1
 P=de.breadcrumbz.app
 mkdir -p shots
 A="timeout 60 adb"

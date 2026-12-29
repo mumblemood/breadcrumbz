@@ -26,7 +26,7 @@ class TmpDiaryTest {
         k.drawCircle(w / 2f, h / 2f, h / 4f, Paint().apply { color = Color.WHITE })
         return ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
     }
-    private fun tap(sel: BySelector) { val o = dev.wait(Until.findObject(sel), 8000); if (o == null) shot("FEHLT"); assertNotNull("$sel", o); o.click(); Thread.sleep(700) }
+    private fun tap(sel: BySelector) { dev.findObject(By.text("Wait"))?.click(); val o = dev.wait(Until.findObject(sel), 8000); if (o == null) shot("FEHLT"); assertNotNull("$sel", o); o.click(); Thread.sleep(700) }
 
     @Test fun alles() = runBlocking {
         val repo = app.container.repository
