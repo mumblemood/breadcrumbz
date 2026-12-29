@@ -3,6 +3,7 @@ P=de.breadcrumbz.app
 mkdir -p shots
 A="timeout 60 adb"
 $A root; sleep 3; $A wait-for-device
+$A shell settings put global hide_error_dialogs 1
 (adb logcat > shots/logcat.txt) &
 $A install -r app/build/outputs/apk/debug/app-debug.apk
 $A install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
