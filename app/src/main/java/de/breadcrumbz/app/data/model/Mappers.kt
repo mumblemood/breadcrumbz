@@ -33,7 +33,7 @@ fun TripEntity.toDomain() = Trip(
     isReceived = isReceived,
     receivedFrom = receivedFrom,
     receivedAt = receivedAt,
-    look = TripLook(theme = theme, font = font),
+    look = TripLook(theme = theme, font = font, colors = colors),
 )
 
 fun Trip.toEntity() = TripEntity(
@@ -54,6 +54,7 @@ fun Trip.toEntity() = TripEntity(
     receivedAt = receivedAt,
     theme = look.theme,
     font = look.font,
+    colors = look.colors,
 )
 
 fun StopEntity.toDomain() = Stop(
@@ -194,6 +195,7 @@ fun RouteSegmentModeEntity.toDomain() = SegmentMode(
     updatedAt = updatedAt,
     routing = routing?.let { name -> RouteChoice.entries.firstOrNull { it.name == name } },
     hidden = hidden,
+    transit = transit,
 )
 
 fun SegmentMode.toEntity() = RouteSegmentModeEntity(
@@ -206,4 +208,5 @@ fun SegmentMode.toEntity() = RouteSegmentModeEntity(
     updatedAt = updatedAt,
     routing = routing?.name,
     hidden = hidden,
+    transit = transit,
 )

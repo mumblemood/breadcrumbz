@@ -57,15 +57,15 @@ fun BreadcrumbzTheme(
     val view = LocalView.current
     SideEffect {
         window ?: return@SideEffect
-        val paper = look.theme.palette.paper.toArgb()
+        val paper = look.palette.paper.toArgb()
         @Suppress("DEPRECATION")
         window.statusBarColor = paper
         window.setBackgroundDrawable(ColorDrawable(paper))
-        WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !look.theme.dark
+        WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !look.dark
     }
 
     MaterialTheme(
-        colorScheme = remember(look.theme) { look.theme.palette.toColorScheme() },
+        colorScheme = remember(look.palette) { look.palette.toColorScheme() },
         typography = remember(look.font) { typographyOf(fontSetOf(look.font)) },
         content = content,
     )

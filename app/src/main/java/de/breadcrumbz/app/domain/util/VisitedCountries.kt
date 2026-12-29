@@ -18,21 +18,23 @@ data class VisitedCountry(val country: Country, val tripTitles: List<String>)
 
 /**
  * Pins und Fotos einer Reise. Wie überall zählen An- und Abreise nicht mit,
- * ebenso wenig geschätzte Foto-Orte.
+ * ebenso wenig Umstiege im Transit ([transit]) und geschätzte Foto-Orte.
  */
 fun visitedPlaces(
     stops: List<Stop>,
     entries: List<Entry>,
     photos: List<Photo>,
+    transit: List<TransitRun> = emptyList(),
 ): List<VisitedPlace> {
     val outer = outerContent(stops, entries, photos)
-    val pins = stops.filterNot { it.isArrivalDeparture }
+    val underway = transit.content
+    val pins = stops.filterNot { it.isArrivalDeparture || it.id in underway.stopIds }
         .map { VisitedPlace(it.latitude, it.longitude, it.title) }
     val shots = photos.mapNotNull { photo ->
         val latitude = photo.latitude
         val longitude = photo.longitude
         if (latitude == null || longitude == null || photo.locationEstimated ||
-            photo.id in outer.photoIds
+            photo.id in outer.photoIds || photo.id in underway.photoIds
         ) {
             null
         } else {

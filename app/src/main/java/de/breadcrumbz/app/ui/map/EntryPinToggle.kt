@@ -93,7 +93,7 @@ private fun ToggleText(text: String) {
 
 /** Derselbe Pfeil wie an der Lasche der zl; 0° zeigt nach unten. */
 @Composable
-private fun Chevron(degrees: Float) {
+internal fun Chevron(degrees: Float) {
     Canvas(modifier = Modifier.size(14.dp).rotate(degrees)) {
         val halfWidth = 5.dp.toPx()
         val halfHeight = 3.dp.toPx()

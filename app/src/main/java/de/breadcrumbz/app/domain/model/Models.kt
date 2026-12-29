@@ -75,6 +75,8 @@ data class SegmentMode(
     val routing: RouteChoice? = null,
     /** Die Linie dieses Abschnitts fehlt auf der Karte; gezählt wird er weiter. */
     val hidden: Boolean = false,
+    /** Nur Durchreise: zählt getrennt von der Reise, siehe transitRuns. */
+    val transit: Boolean = false,
 )
 
 /**

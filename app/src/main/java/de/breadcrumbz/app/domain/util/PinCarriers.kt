@@ -17,7 +17,7 @@ fun pinCarriers(items: List<TimelineItem>): Map<String, String> {
     fun carrier(stopId: String, steps: IntProgression): TimelineItem? {
         for (index in steps) {
             val item = items[index]
-            if (item.kind == TimelineKind.STOP) return null
+            if (item.kind == TimelineKind.STOP || item.kind == TimelineKind.TRANSIT) return null
             if (item.stopId == stopId) return item
             if (item.kind == TimelineKind.ENTRY) return null
         }

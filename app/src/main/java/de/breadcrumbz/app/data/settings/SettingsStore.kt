@@ -5,6 +5,7 @@ import de.breadcrumbz.app.domain.model.TripLook
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
 
 /** Kleine, rein lokale App-Einstellungen – ohne Konto und ohne Cloud. */
 class SettingsStore(context: Context) {
@@ -32,15 +33,39 @@ class SettingsStore(context: Context) {
     }
 
     private val _look = MutableStateFlow(
-        TripLook(prefs.getString(KEY_THEME, null), prefs.getString(KEY_FONT, null)),
+        TripLook(
+            theme = prefs.getString(KEY_THEME, null),
+            font = prefs.getString(KEY_FONT, null),
+            colors = prefs.getString(KEY_COLORS, null),
+        ),
     )
     /** Aussehen der App. Reisen können davon abweichen. */
     val look: StateFlow<TripLook> = _look.asStateFlow()
 
     fun setLook(look: TripLook) {
-        prefs.edit().putString(KEY_THEME, look.theme).putString(KEY_FONT, look.font).apply()
+        prefs.edit().putString(KEY_THEME, look.theme).putString(KEY_FONT, look.font)
+            .putString(KEY_COLORS, look.colors).apply()
         _look.value = look
     }
+
+    private val _colorSets = MutableStateFlow(readColorSets())
+    /** Gemerkte Farbsets (Name → Farben), zum Wiederverwenden in anderen Reisen. */
+    val colorSets: StateFlow<Map<String, String>> = _colorSets.asStateFlow()
+
+    /** Gleicher Name ersetzt das alte Set. Reisen behalten ihre eigene Kopie der Farben. */
+    fun saveColorSet(name: String, colors: String) = writeColorSets(_colorSets.value + (name to colors))
+
+    fun deleteColorSet(name: String) = writeColorSets(_colorSets.value - name)
+
+    private fun writeColorSets(sets: Map<String, String>) {
+        prefs.edit().putString(KEY_COLOR_SETS, JSONObject(sets).toString()).apply()
+        _colorSets.value = sets
+    }
+
+    private fun readColorSets(): Map<String, String> = runCatching {
+        val json = JSONObject(prefs.getString(KEY_COLOR_SETS, null) ?: "{}")
+        json.keys().asSequence().associateWith { json.getString(it) }
+    }.getOrDefault(emptyMap())
 
     /** Name, mit dem verschickte Reisen beim Empfänger angezeigt werden. */
     var senderName: String
@@ -87,6 +112,8 @@ class SettingsStore(context: Context) {
         const val KEY_WEATHER = "diary_weather"
         const val KEY_THEME = "theme"
         const val KEY_FONT = "font"
+        const val KEY_COLORS = "colors"
+        const val KEY_COLOR_SETS = "color_sets"
         const val KEY_SENDER_NAME = "sender_name"
         const val KEY_AUTO_UPDATE_CHECK = "auto_update_check"
         const val KEY_LAST_UPDATE_CHECK = "last_update_check"

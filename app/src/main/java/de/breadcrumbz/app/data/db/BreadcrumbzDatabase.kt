@@ -24,7 +24,7 @@ import java.util.UUID
         RouteWaypointEntity::class,
         RouteSegmentModeEntity::class,
     ],
-    version = 22,
+    version = 24,
     exportSchema = true,
 )
 abstract class BreadcrumbzDatabase : RoomDatabase() {
@@ -461,5 +461,21 @@ val MIGRATION_21_22 = object : Migration(21, 22) {
         db.execSQL(
             "ALTER TABLE `route_segment_modes` ADD COLUMN `hidden` INTEGER NOT NULL DEFAULT 0",
         )
+    }
+}
+
+/** v23: Abschnitte können Transit sein. Alle vorhandenen zählen weiter normal. */
+val MIGRATION_22_23 = object : Migration(22, 23) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE `route_segment_modes` ADD COLUMN `transit` INTEGER NOT NULL DEFAULT 0",
+        )
+    }
+}
+
+/** v24: Reisen können eigene Farben haben. Leer = Farben des Themes, wie bisher. */
+val MIGRATION_23_24 = object : Migration(23, 24) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `trips` ADD COLUMN `colors` TEXT")
     }
 }

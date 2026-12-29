@@ -240,6 +240,9 @@ fun TripsScreen(
                         }
                         TripMapCard(
                             overview = overview,
+                            look = remember(appLook, overview.trip.look) {
+                                resolveLook(appLook, overview.trip.look)
+                            },
                             coverPath = coverPath,
                             onOpen = { onOpenTrip(overview.trip.id) },
                             onEdit = { openEditor(overview.trip) },
@@ -281,6 +284,7 @@ fun TripsScreen(
             title = "Aussehen",
             chosen = appLook,
             inherited = null,
+            settingsStore = settingsStore,
             onChange = { settingsStore.setLook(it) },
             onDismiss = { showLook = false },
         )
@@ -322,7 +326,9 @@ fun TripsScreen(
                 PaperMenuItem(
                     icon = R.drawable.ic_menu_palette,
                     label = "Aussehen",
-                    value = resolveLook(appLook, null).theme.label,
+                    value = resolveLook(appLook, null).let {
+                        if (it.colors != null) "Eigene Farben" else it.theme.label
+                    },
                     onClick = { pick { showLook = true } },
                 )
                 PaperMenuItem(

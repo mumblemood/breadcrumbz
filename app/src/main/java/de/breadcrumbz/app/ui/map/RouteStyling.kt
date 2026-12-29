@@ -64,6 +64,8 @@ object RouteStyling {
         segmentRouting: Map<String, RouteChoice> = emptyMap(),
         /** Ausgeblendete Abschnitte: kommen in [legPaths], werden aber nicht gezeichnet. */
         hidden: Set<String> = emptySet(),
+        /** Transit: dünner und blasser, wie An- und Abreise. */
+        transit: Set<String> = emptySet(),
         /** Selbst gesetzte Punkte pro Abschnitt – auch offline sichtbar. */
         waypoints: Map<String, List<GeoPoint>> = emptyMap(),
         onLineClick: (GeoPoint) -> Unit = {},
@@ -106,8 +108,8 @@ object RouteStyling {
             val perStep = (points.size - 1) / (via.size - 1)
             return (1 until ordered.size).mapNotNull { index ->
                 val leg = points.subList(stopAt[index - 1] * perStep, stopAt[index] * perStep + 1)
-                val subtle = index - 1 in outer
                 val key = segmentKey(ordered[index - 1].id, ordered[index].id)
+                val subtle = index - 1 in outer || key in transit
                 legPaths?.put(key, leg)
                 if (key in hidden) return@mapNotNull null
                 trackPaths.add(TrackPath(leg, TrackStyle.DASHED, subtle, key))
@@ -166,7 +168,7 @@ object RouteStyling {
                 legPaths?.put(key, points)
                 if (key in hidden) continue
                 // An- und Abreise sind nur Rahmen der Reise: dünner und blasser.
-                val subtle = index - 1 in outer
+                val subtle = index - 1 in outer || key in transit
                 val track = trackStyle(mode, routeMode)
                 if (track != TrackStyle.DASHED && pieces != null && pieces.any { it.offroad }) {
                     // Straße – Luftlinie – Straße: Spur nur, wo es Weg gibt,
@@ -191,7 +193,7 @@ object RouteStyling {
             !isHidden() && super.onSingleTapConfirmed(event, mapView)
     }
 
-    /** Blasse, dünne Variante für An- und Abreise. */
+    /** Blasse, dünne Variante für An- und Abreise und Transit. */
     val SUBTLE_LINE_COLOR = 0x803B2B20.toInt()
     val SUBTLE_UNDER_COLOR = 0x99FFFFFF.toInt()
     const val SUBTLE_LINE_WIDTH = 6f
