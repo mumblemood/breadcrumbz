@@ -2,11 +2,11 @@
 # Legt eine gebaute APK unter „Interner Speicher/mumblemood“ ab.
 # Der Dateiname enthält nur die Version (versionName). Jeder neue Build zählt
 # sie um eins hoch (0.19 -> 0.20 -> 0.21 ...); versionCode zählt still mit.
-# 0.84 / code 101 -> Breadcrumbz_v0.84.apk
+# 0.89 / code 106 -> Breadcrumbz_v0.89.apk
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-VERSION=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' "$ROOT/app/build.gradle.kts" | head -n 1)
+VERSION=$(sed -n 's/.*versionName = "0.89"]*\)".*/\1/p' "$ROOT/app/build.gradle.kts" | head -n 1)
 CODE=$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' "$ROOT/app/build.gradle.kts" | head -n 1)
 MAJOR=$(printf '%s' "$VERSION" | cut -d. -f1)
 MINOR=$(printf '%s' "$VERSION" | cut -d. -f2)

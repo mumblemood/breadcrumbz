@@ -53,6 +53,7 @@ class TmpDiaryTest {
         entry(12, "Letzter Abend", "Füße im Sand, Bintang in der Hand.", 2)
         repo.setCoverPhoto(trip.id, "p0")
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        dev.wait(Until.findObject(By.text("Später")), 6000)?.click(); Thread.sleep(800)
         tap(By.textContains("Java und Bali")); Thread.sleep(25000); shot("02-karte")
         tap(By.desc("Reise-Einstellungen")); shot("03-menue"); tap(By.text("Tagebuch als PDF …")); shot("04-dialog")
         val begin = System.currentTimeMillis()
