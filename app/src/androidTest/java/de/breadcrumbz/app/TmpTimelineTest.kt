@@ -74,13 +74,15 @@ class TmpTimelineTest {
         repeat(4) { Thread.sleep(1500); dismiss() }
         step("oeffnen") { tap(By.textContains("Herbst")); Thread.sleep(8000); shot("01-klassisch") }
         fun pick(name: String) { tap(By.desc("Reise-Menü")); tap(By.text("Zeitleiste")); tap(By.text(name)); tap(By.text("Fertig")) }
-        step("film") { pick("Filmstreifen"); repeat(4) { swipe(.8f, .80f, 5) }; shot("02-film") }
-        step("lupe") { pick("Lupe"); shot("03-lupe-gleiche-stelle"); repeat(9) { swipe(.7f, .85f, 6) }; shot("04-lupe-ende") }
-        step("ende") {
-            pick("Filmstreifen"); shot("05-film-ende"); swipe(.8f, .80f, 5); shot("06-film-ende")
-            for (i in 0..6) { if (dev.hasObject(By.text("Transit"))) break; swipe(-.4f, .80f, 20) }
-            Thread.sleep(900); shot("07-ticket"); tap(By.text("Transit")); shot("08-ticket-getippt"); dev.pressBack(); Thread.sleep(800)
+        fun fling(n: String) {
+            val w = dev.displayWidth.toFloat(); val y = dev.displayHeight * .82f; val a = inst.uiAutomation
+            val t0 = android.os.SystemClock.uptimeMillis() - 90
+            fun ev(action: Int, k: Int) { val e = android.view.MotionEvent.obtain(t0, t0 + k * 10L, action, w * (.85f - .06f * k), y, 0); e.source = android.view.InputDevice.SOURCE_TOUCHSCREEN; a.injectInputEvent(e, false); e.recycle() }
+            ev(0, 0); for (k in 1..8) ev(2, k); ev(1, 8)
+            shot(n, 3500)
         }
-        step("foto") { swipe(-.5f, .80f, 20); Thread.sleep(900); dev.click(dev.displayWidth / 2, dev.displayHeight * 80 / 100); shot("09-foto-getippt", 2500) }
+        step("k") { fling("02-klassisch-schwung") }
+        step("f") { pick("Filmstreifen"); repeat(9) { swipe(-.8f, .80f, 6) }; shot("03-film-vorher"); fling("04-film-schwung") }
+        step("l") { pick("Lupe"); repeat(9) { swipe(-.8f, .85f, 6) }; shot("05-lupe-vorher"); fling("06-lupe-schwung") }
     }
 }
